@@ -4,6 +4,7 @@ import { RESOURCES } from "./resources";
 
 const STAFF = ["admin", "teacher", "accountant", "librarian", "receptionist", "hostel_manager"];
 const ALL = [...STAFF, "student", "parent"];
+const WORKERS = ["driver", "support"]; // see access.ts
 const FAMILY = ["student", "parent"];
 type Page = { label: string; roles: string[]; module?: Module; familyLabel?: string; adminLabel?: string };
 
@@ -13,7 +14,7 @@ export const PAGES: Record<string, Page> = {
   promotion: { label: "Promotion", roles: ["admin"] },
   "id-cards": { label: "ID cards", roles: ["admin", "receptionist"] },
   "staff-placement": { label: "Place workers", roles: ["admin"] },
-  team: { label: "My department", adminLabel: "Department dashboards", roles: STAFF },
+  team: { label: "My department", adminLabel: "Department dashboards", roles: [...STAFF, ...WORKERS] },
   attendance: { label: "Attendance register", roles: ["admin", "teacher", ...FAMILY], module: "attendance", familyLabel: "Attendance" },
   "attendance-report": { label: "Attendance report", roles: ["admin", "teacher"], module: "attendance" },
   "staff-attendance": { label: "Staff attendance", roles: ["admin"], module: "attendance" },
@@ -28,10 +29,10 @@ export const PAGES: Record<string, Page> = {
   "mobile-money": { label: "Mobile money", roles: ["admin", "accountant"], module: "finance" },
   accounts: { label: "Income and expenses", roles: ["admin", "accountant"], module: "finance" },
   payroll: { label: "Payroll", roles: ["admin", "accountant"], module: "hr" },
-  "my-payslips": { label: "My payslips", roles: STAFF, module: "hr" },
+  "my-payslips": { label: "My payslips", roles: [...STAFF, ...WORKERS], module: "hr" },
   "book-loans": { label: "Borrowed books", roles: ["admin", "librarian", ...FAMILY], module: "library" },
-  calendar: { label: "Calendar", roles: ALL },
-  messages: { label: "Messages", roles: ALL },
+  calendar: { label: "Calendar", roles: [...ALL, ...WORKERS] },
+  messages: { label: "Messages", roles: [...ALL, ...WORKERS] },
   reports: { label: "Reports", roles: ["admin"] },
   users: { label: "Logins", roles: ["admin"] },
   activity: { label: "Activity log", roles: ["admin"] },

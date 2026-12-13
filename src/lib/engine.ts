@@ -330,7 +330,7 @@ async function afterSave(ctx: Ctx, db: DB, res: Resource, row: any, old: any | n
       if (!row.userId || !old) break; // keep the login in step with the record
       const set: Record<string, any> = { name: row.name ?? `${row.firstName} ${row.lastName}` };
       if (row.status) set.active = row.status === "active";
-      if (res.table === (s.staff as any)) { if (["driver", "support"].includes(row.role)) set.active = false; else set.role = row.role; }
+      if (res.table === (s.staff as any)) set.role = row.role;
       await db.update(s.users).set(set).where(and(eq(s.users.id, row.userId), eq(s.users.schoolId, ctx.sid)));
       if (set.active === false || (set.role && set.role !== old.role)) await db.delete(s.userSessions).where(eq(s.userSessions.userId, row.userId));
       break;

@@ -2,7 +2,7 @@
    Needs the demo data and a running app: node tests/crawl.mjs http://localhost:3000 [role] [phone] */
 import { chromium } from "playwright-core";
 const base = process.argv[2] ?? "http://localhost:3000"; const only = process.argv[3]; const phone = process.argv[4] === "phone";
-const who = { admin: "admin@demo.local", teacher: "teacher@demo.local", accountant: "accountant@demo.local", librarian: "librarian@demo.local", receptionist: "receptionist@demo.local", hostel: "hostel@demo.local", parent: "parent@demo.local", student: "0001@greenhill-academy", owner: "owner@demo.local" };
+const who = { admin: "admin@demo.local", teacher: "teacher@demo.local", accountant: "accountant@demo.local", librarian: "librarian@demo.local", receptionist: "receptionist@demo.local", hostel: "hostel@demo.local", parent: "parent@demo.local", student: "0001@greenhill-academy", driver: "driver@demo.local", owner: "owner@demo.local" };
 const browser = await chromium.launch({ channel: "chrome" }); let bad = 0, n = 0;
 for (const [role, login] of Object.entries(who)) {
   if (only && only !== role) continue;

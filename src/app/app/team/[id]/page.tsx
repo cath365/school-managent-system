@@ -48,7 +48,7 @@ export default async function Team({ params }: { params: Promise<{ id: string }>
   const waiting = leaves.filter((l) => l.status === "pending"); const coming = leaves.filter((l) => l.status === "approved");
 
   return <><Head title={dep.name} back={admin ? "/app/team" : undefined} backLabel={t("Department dashboards")}>
-      {(office || ctx.departmentId === id) && <Link className="btn" href={`/app/messages?box=new&group=d:${id}`}>{t("Write to the department")}</Link>}
+      {ctx.isStaff && <Link className="btn" href={`/app/messages?box=new&group=d:${id}`}>{t("Write to the department")}</Link>}
       {office && <Link className="btn" href={`/app/notices/new?audience=department&departmentId=${id}`}>{t("Post a notice")}</Link>}
       {admin && <Link className="btn" href={`/app/departments/${id}/edit`}>{t("Edit")}</Link>}
       {admin && <Link className="btn primary" href={`/app/staff/new?departmentId=${id}`}>{t("Add a worker")}</Link>}

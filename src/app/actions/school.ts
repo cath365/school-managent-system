@@ -5,7 +5,7 @@ import { and, count, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { s, type DB } from "@/db";
 import { UserError, action, audit, requireSchool, saveFile, str, teacherClassIds, underLimit } from "@/lib/core";
 import { checkStudentLimit, freeNumber } from "@/lib/engine";
-import { CYCLES, STAFF_ROLES, type Cycle } from "@/lib/access";
+import { ALL_STAFF_ROLES, CYCLES, type Cycle } from "@/lib/access";
 import { CURRENCIES } from "@/lib/currencies";
 import { parseCsv } from "@/lib/csv";
 import { isDay, isUuid, round2, safeTz } from "@/lib/format";
@@ -50,9 +50,9 @@ export const sendMessage = action(async (f) => {
   let ids: string[] = [];
   if (group) {
     const own = await teacherClassIds(ctx); const cls = group.replace(/^[sd]:/, ""); const office = ["admin", "receptionist"].includes(ctx.role);
-    if (group.startsWith("d:") ? !(office || (ctx.isStaff && cls === ctx.departmentId)) : !office && !(own && isUuid(cls) && own.includes(cls))) throw new UserError("Only the office can write to a whole group.");
+    if (group.startsWith("d:") ? !ctx.isStaff : !office && !(own && isUuid(cls) && own.includes(cls))) throw new UserError("Only the office can write to a whole group.");
     const base = and(eq(s.users.schoolId, ctx.sid), eq(s.users.active, true));
-    if (group === "staff") ids = (await ctx.db.select({ id: s.users.id }).from(s.users).where(and(base, inArray(s.users.role, STAFF_ROLES)))).map((r) => r.id);
+    if (group === "staff") ids = (await ctx.db.select({ id: s.users.id }).from(s.users).where(and(base, inArray(s.users.role, ALL_STAFF_ROLES)))).map((r) => r.id);
     else if (group === "parent" || group === "student") ids = (await ctx.db.select({ id: s.users.id }).from(s.users).where(and(base, eq(s.users.role, group)))).map((r) => r.id);
     else if (group.startsWith("d:") && isUuid(cls)) ids = (await ctx.db.select({ id: s.users.id }).from(s.users).innerJoin(s.staff, eq(s.staff.userId, s.users.id)).where(and(base, eq(s.staff.departmentId, cls), eq(s.staff.schoolId, ctx.sid), eq(s.staff.status, "active")))).map((r) => r.id);
     else if (group.startsWith("s:") && isUuid(cls)) ids = (await ctx.db.select({ id: s.users.id }).from(s.users).innerJoin(s.students, eq(s.students.userId, s.users.id)).where(and(base, eq(s.students.classId, cls), eq(s.students.schoolId, ctx.sid), eq(s.students.status, "active")))).map((r) => r.id);

@@ -1,6 +1,6 @@
 /** Rental status, modules and roles. Pure functions: no database, safe to unit test. */
 
-export const ROLES = ["admin", "teacher", "accountant", "librarian", "receptionist", "hostel_manager", "student", "parent"] as const;
+export const ROLES = ["admin", "teacher", "accountant", "librarian", "receptionist", "hostel_manager", "student", "parent", "driver", "support"] as const;
 export type Role = (typeof ROLES)[number];
 export const ROLE_LABEL: Record<string, string> = {
   admin: "Administrator", teacher: "Teacher", accountant: "Accountant", librarian: "Librarian",
@@ -9,6 +9,10 @@ export const ROLE_LABEL: Record<string, string> = {
 };
 export const STAFF_ROLES: Role[] = ["admin", "teacher", "accountant", "librarian", "receptionist", "hostel_manager"];
 export const isStaffRole = (r: string) => (STAFF_ROLES as string[]).includes(r);
+/** Drivers and support staff (cooks, cleaners, guards, nurses…) sign in to a small part: their department, messages, notices, payslips and leave. */
+export const WORKER_ROLES: Role[] = ["driver", "support"];
+export const isWorkerRole = (r: string) => (WORKER_ROLES as string[]).includes(r);
+export const ALL_STAFF_ROLES: Role[] = [...STAFF_ROLES, ...WORKER_ROLES];
 
 /** Parts of the system a plan can include. Students, staff, classes and notices are always included. */
 export const MODULES = {

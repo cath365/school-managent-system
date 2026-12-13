@@ -10,7 +10,6 @@ import { invoiceState } from "@/lib/money";
 
 export async function LoginPanel({ ctx, kind, row }: { ctx: Ctx; kind: "staff" | "students" | "parents"; row: any }) {
   const { t } = ctx; if (ctx.role !== "admin" && !(ctx.role === "teacher" && kind === "students")) return null;
-  if (kind === "staff" && ["driver", "support"].includes(row.role)) return null;
   const [u] = row.userId ? await ctx.db.select().from(s.users).where(and(eq(s.users.id, row.userId), eq(s.users.schoolId, ctx.sid))) : [];
   return <section className="card stack"><h2>{t("Login")}</h2>
     {u ? <p>{t("Signs in as")} <b>{u.login}</b>. {u.lastLoginAt ? `${t("Last sign-in")}: ${fmtMoment(u.lastLoginAt, ctx.tz, ctx.lang)}` : t("Hasn't signed in yet.")}</p> : <p className="muted">{t("This person can't sign in yet.")}</p>}

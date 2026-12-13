@@ -38,7 +38,6 @@ async function loginFor(ctx: Ctx, kind: string, id: string) {
   if (kind === "staff") {
     const [r] = await db.select().from(s.staff).where(and(eq(s.staff.id, id), eq(s.staff.schoolId, sid)));
     if (!r) throw new UserError("This record no longer exists.");
-    if (["driver", "support"].includes(r.role)) throw new UserError("Drivers and support staff don't sign in.");
     if (r.status !== "active") throw new UserError("This person has left. Set them to Active first.");
     const login = r.email ?? r.phone; if (!login && !r.userId) throw new UserError("Add an email or phone number first. It becomes their login.");
     const out = await issueLogin(ctx, { userId: r.userId, login: login ?? "", name: `${r.firstName} ${r.lastName}`, role: r.role });
@@ -166,7 +165,7 @@ export const addUsualDepartments = action(async () => {
 
 /** Approves or turns down a leave request. The administrator decides any; a head of department, those of their own workers. */
 export const decideLeave = action(async (f) => {
-  const ctx = await requireSchool({ roles: ["admin", "teacher", "accountant", "librarian", "receptionist", "hostel_manager"], module: "hr" });
+  const ctx = await requireSchool({ roles: ["admin", "teacher", "accountant", "librarian", "receptionist", "hostel_manager", "driver", "support"], module: "hr" });
   const id = str(f, "id", 40); const decision = str(f, "decision", 10); const reply = str(f, "reply", 300) || null;
   if (!isUuid(id) || !["approved", "rejected"].includes(decision)) throw new UserError("This record no longer exists.");
   const [l] = await ctx.db.select({ l: s.leaves, dep: s.staff.departmentId, name: s.staff.firstName }).from(s.leaves).innerJoin(s.staff, eq(s.staff.id, s.leaves.staffId)).where(and(eq(s.leaves.id, id), eq(s.leaves.schoolId, ctx.sid)));
