@@ -1,0 +1,82 @@
+"use server";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { and, eq } from "drizzle-orm";
+import { s, getDb, type DB } from "@/db";
+import { UserError, action, audit, createSession, endSession, getSession, requireOwner, str } from "@/lib/core";
+import { ALL_MODULES, CYCLES, nextPeriod, type Cycle } from "@/lib/access";
+import { CURRENCIES } from "@/lib/currencies";
+import { isDay, isUuid, round2 } from "@/lib/format";
+
+/* Actions of the platform owner. Each one starts with requireOwner(). */
+const done = () => revalidatePath("/platform", "layout");
+const num = (raw: string, what: string) => { if (!/^\d{1,9}(\.\d{1,2})?$/.test(raw)) throw new UserError(`${what}: enter a number.`); return Number(raw); };
+async function getSchool(db: DB, id: string) { const [x] = isUuid(id) ? await db.select().from(s.schools).where(eq(s.schools.id, id)).for("update") : []; if (!x) throw new UserError("This school no longer exists."); return x; }
+
+export const decidePayment = action(async (f) => {
+  const { db, user } = await requireOwner(); const id = str(f, "id", 40); const yes = str(f, "decision", 10) === "approve"; const note = str(f, "note", 300) || null;
+  if (!yes && !note) throw new UserError("Write why, so the school knows what to fix.");
+  await db.transaction(async (tx) => {
+    const t = tx as unknown as DB; const [p] = isUuid(id) ? await t.select().from(s.rentPayments).where(eq(s.rentPayments.id, id)).for("update") : [];
+    if (!p || p.status !== "pending") throw new UserError("This payment was already decided."); const school = await getSchool(t, p.schoolId); const period = yes ? nextPeriod(school, p.cycle as Cycle) : null;
+    await t.update(s.rentPayments).set({ status: yes ? "approved" : "rejected", note, decidedAt: new Date(), periodStart: period?.start, periodEnd: period?.end }).where(eq(s.rentPayments.id, id));
+    if (period) await t.update(s.schools).set({ planId: p.planId, paidUntil: period.end }).where(eq(s.schools.id, school.id));
+    await audit({ db: t, sid: school.id, user }, yes ? "Confirmed the subscription payment" : "Rejected the subscription payment", `${p.planName}, ${p.currency} ${p.amount}`);
+  });
+  done(); return { ok: yes ? "Payment confirmed. The school's time was extended." : "Payment rejected. The school can see your note." };
+});
+/** For money received outside the system, such as cash. */
+export const recordRent = action(async (f) => {
+  const { db, user, platform } = await requireOwner(); const planId = str(f, "plan", 40); const cycle = str(f, "cycle", 10) as Cycle; const amount = num(str(f, "amount", 14), "Amount");
+  const [plan] = isUuid(planId) ? await db.select().from(s.plans).where(eq(s.plans.id, planId)) : []; if (!plan || !(cycle in CYCLES)) throw new UserError("Choose a plan and a period.");
+  await db.transaction(async (tx) => {
+    const t = tx as unknown as DB; const school = await getSchool(t, str(f, "school", 40)); const p = nextPeriod(school, cycle);
+    await t.insert(s.rentPayments).values({ schoolId: school.id, planId, planName: plan.name, cycle, amount, currency: platform.currency, method: str(f, "method", 10) || "cash", reference: str(f, "reference", 100) || null, status: "approved", decidedAt: new Date(), periodStart: p.start, periodEnd: p.end });
+    await t.update(s.schools).set({ planId, paidUntil: p.end }).where(eq(s.schools.id, school.id)); await audit({ db: t, sid: school.id, user }, "Recorded a subscription payment", `${plan.name}, ${platform.currency} ${amount}`);
+  });
+  done(); return { ok: "Payment recorded. The school's time was extended." };
+});
+export const changeSchool = action(async (f) => {
+  const { db, user } = await requireOwner(); const what = str(f, "what", 20);
+  const msg = await db.transaction(async (tx) => {
+    const t = tx as unknown as DB; const school = await getSchool(t, str(f, "school", 40)); const where = eq(s.schools.id, school.id); const log = (a: string, d?: string) => audit({ db: t, sid: school.id, user }, a, d);
+    if (what === "trial") { const days = Math.trunc(num(str(f, "days", 4), "Days")); if (days < 1 || days > 365) throw new UserError("Enter 1 to 365 days."); const from = school.trialEndsAt > new Date() ? school.trialEndsAt : new Date(); const end = new Date(from.getTime() + days * 86_400_000); await t.update(s.schools).set({ trialEndsAt: end }).where(where); await log("Extended the free trial", `${days} days`); return "Free trial extended."; }
+    if (what === "pause") { const why = str(f, "reason", 300); if (!why) throw new UserError("Write the reason. The school's administrator will see it."); await t.update(s.schools).set({ suspendedAt: new Date(), suspendReason: why }).where(where); await log("Paused the school", why); return "School paused. Nobody there can use the system until you reopen it."; }
+    if (what === "reopen") { await t.update(s.schools).set({ suspendedAt: null, suspendReason: null }).where(where); await log("Reopened the school"); return "School reopened."; }
+    if (what === "notes") { await t.update(s.schools).set({ ownerNotes: str(f, "notes", 5000) || null }).where(where); return "Notes saved."; }
+    if (what === "delete") { if (str(f, "confirm", 200) !== school.name) throw new UserError("Type the school's name exactly to delete it."); await t.delete(s.schools).where(where); await audit({ db: t, user }, "Deleted a school", school.name); return "deleted"; }
+    throw new UserError("Unknown action.");
+  });
+  done(); if (msg === "deleted") redirect("/platform/schools"); return { ok: msg };
+});
+/** Opens a school as its administrator to help them. It lasts two hours, shows a banner and is written in the school's activity log. */
+export const enterSchool = action(async (f) => {
+  const { db, user } = await requireOwner(); const id = str(f, "school", 40); if (!isUuid(id)) throw new UserError("This school no longer exists.");
+  const [admin] = await db.select().from(s.users).where(and(eq(s.users.schoolId, id), eq(s.users.role, "admin"), eq(s.users.active, true))).orderBy(s.users.createdAt).limit(1); if (!admin) throw new UserError("This school has no active administrator.");
+  await audit({ db, sid: id, user }, "Platform support opened the school", str(f, "why", 200) || undefined); await endSession(); await createSession(admin.id, user.id); redirect("/app");
+});
+export async function endSupport() {
+  const session = await getSession(); const owner = session?.supportBy; await endSession(); if (!owner) redirect("/login");
+  const [u] = await (await getDb()).select().from(s.users).where(and(eq(s.users.id, owner), eq(s.users.role, "owner"), eq(s.users.active, true))); if (!u) redirect("/login"); await createSession(u.id); redirect("/platform/schools");
+}
+export const resetSchoolAdmin = action(async (f) => {
+  const { db, user } = await requireOwner(); const { issueLogin } = await import("@/lib/core"); const id = str(f, "user", 40); const [u] = isUuid(id) ? await db.select().from(s.users).where(and(eq(s.users.id, id), eq(s.users.role, "admin"))) : []; if (!u?.schoolId) throw new UserError("This login no longer exists.");
+  const r = await issueLogin({ db, sid: u.schoolId }, { userId: u.id, login: u.login, name: u.name, role: "admin" }); await audit({ db, sid: u.schoolId, user }, "Reset an administrator's password", u.login); return { secret: { login: r.login, password: r.password } };
+});
+export const savePlan = action(async (f) => {
+  const { db, user } = await requireOwner(); const id = str(f, "id", 40); const name = str(f, "name", 60); if (!name) throw new UserError("Give the plan a name."); const limit = str(f, "studentLimit", 7);
+  const v = { name, description: str(f, "description", 300) || null, monthlyPrice: round2(num(str(f, "monthlyPrice", 14), "Monthly price")), termPrice: round2(num(str(f, "termPrice", 14), "Term price")), yearlyPrice: round2(num(str(f, "yearlyPrice", 14), "Yearly price")), studentLimit: limit ? Math.trunc(num(limit, "Student limit")) || null : null, sort: Math.trunc(num(str(f, "sort", 4) || "0", "Order")), active: f.get("active") === "on", modules: f.getAll("module").map(String).filter((m) => (ALL_MODULES as string[]).includes(m)) };
+  if (id) await db.update(s.plans).set(v).where(eq(s.plans.id, id)); else await db.insert(s.plans).values(v); await audit({ db, user }, id ? "Changed a plan" : "Added a plan", name); done(); redirect("/platform/plans?saved=1");
+});
+export const savePlatform = action(async (f) => {
+  const { db, user } = await requireOwner(); const name = str(f, "name", 60); const currency = str(f, "currency", 3); const trialDays = Math.trunc(num(str(f, "trialDays", 3), "Trial days")); const graceDays = Math.trunc(num(str(f, "graceDays", 3), "Extra days")); if (!name || !(currency in CURRENCIES)) throw new UserError("Enter a name and choose a currency."); if (trialDays < 1) throw new UserError("The trial must be at least 1 day.");
+  await db.update(s.platformSettings).set({ name, currency, trialDays, graceDays, supportEmail: str(f, "supportEmail", 200) || null, supportPhone: str(f, "supportPhone", 60) || null, paymentInstructions: str(f, "paymentInstructions", 3000) || null, signupsOpen: f.get("signupsOpen") === "on" }); await audit({ db, user }, "Changed platform settings"); revalidatePath("/", "layout"); return { ok: "Settings saved." };
+});
+export const saveNotice = action(async (f) => {
+  const { db } = await requireOwner(); const title = str(f, "title", 120); const body = str(f, "body", 1000); const until = str(f, "until", 10); if (!title || !body) throw new UserError("Write a title and a message."); await db.insert(s.platformNotices).values({ title, body, activeUntil: isDay(until) ? until : null }); done(); return { ok: "Every school administrator will see this." };
+});
+export const removeNotice = action(async (f) => { const { db } = await requireOwner(); const id = str(f, "id", 40); if (isUuid(id)) await db.delete(s.platformNotices).where(eq(s.platformNotices.id, id)); done(); return null; });
+export const answerTicket = action(async (f) => {
+  const { db, user } = await requireOwner(); const id = str(f, "id", 40); const body = str(f, "body", 8000); const close = str(f, "close") === "1"; if (!isUuid(id) || (!body && !close)) throw new UserError("Write a message.");
+  if (body) await db.insert(s.ticketReplies).values({ ticketId: id, fromPlatform: true, authorName: user.name, body }); await db.update(s.tickets).set({ status: close ? "closed" : "answered", updatedAt: new Date() }).where(eq(s.tickets.id, id)); done(); return { ok: close ? "Closed." : "Sent." };
+});

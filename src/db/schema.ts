@@ -1,0 +1,548 @@
+import {
+  pgTable, uuid, text, integer, boolean, date, time, timestamp, numeric, jsonb,
+  uniqueIndex, index, customType, type AnyPgColumn,
+} from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+
+const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({ dataType: () => "bytea" });
+const money = (name: string) => numeric(name, { precision: 14, scale: 2, mode: "number" });
+const id = () => uuid("id").primaryKey().defaultRandom();
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+
+/* ------------------------------------------------------------------ platform */
+
+export const platformSettings = pgTable("platform_settings", {
+  id: integer("id").primaryKey().default(1),
+  name: text("name").notNull().default("SchoolDesk"),
+  currency: text("currency").notNull().default("USD"),
+  trialDays: integer("trial_days").notNull().default(30),
+  graceDays: integer("grace_days").notNull().default(5),
+  supportEmail: text("support_email"),
+  supportPhone: text("support_phone"),
+  paymentInstructions: text("payment_instructions"),
+  signupsOpen: boolean("signups_open").notNull().default(true),
+});
+
+export const plans = pgTable("plans", {
+  id: id(),
+  name: text("name").notNull(),
+  description: text("description"),
+  monthlyPrice: money("monthly_price").notNull(),
+  termPrice: money("term_price").notNull(),
+  yearlyPrice: money("yearly_price").notNull(),
+  studentLimit: integer("student_limit"),
+  modules: jsonb("modules").$type<string[]>().notNull().default([]),
+  sort: integer("sort").notNull().default(0),
+  active: boolean("active").notNull().default(true),
+  createdAt: createdAt(),
+});
+
+export const schools = pgTable("schools", {
+  id: id(),
+  name: text("name").notNull(),
+  slug: text("slug").notNull().unique(),
+  email: text("email").notNull(),
+  phone: text("phone"),
+  address: text("address"),
+  city: text("city"),
+  country: text("country"),
+  motto: text("motto"),
+  about: text("about"),
+  website: text("website"),
+  logoId: uuid("logo_id"),
+  currency: text("currency").notNull().default("USD"),
+  timezone: text("timezone").notNull().default("UTC"),
+  lang: text("lang").notNull().default("en"),
+  admissionsOpen: boolean("admissions_open").notNull().default(true),
+  trialEndsAt: timestamp("trial_ends_at", { withTimezone: true }).notNull(),
+  paidUntil: timestamp("paid_until", { withTimezone: true }),
+  planId: uuid("plan_id").references(() => plans.id, { onDelete: "set null" }),
+  suspendedAt: timestamp("suspended_at", { withTimezone: true }),
+  suspendReason: text("suspend_reason"),
+  ownerNotes: text("owner_notes"),
+  createdAt: createdAt(),
+});
+
+const schoolId = () => uuid("school_id").notNull().references(() => schools.id, { onDelete: "cascade" });
+const base = () => ({ id: id(), schoolId: schoolId(), createdAt: createdAt() });
+const bySchool = (name: string) => (t: { schoolId: AnyPgColumn }) => [index(`${name}_school_idx`).on(t.schoolId)];
+
+export const rentPayments = pgTable("rent_payments", {
+  ...base(),
+  planId: uuid("plan_id").references(() => plans.id, { onDelete: "set null" }),
+  planName: text("plan_name").notNull(),
+  cycle: text("cycle").notNull(), // monthly | term | yearly
+  amount: money("amount").notNull(),
+  currency: text("currency").notNull(),
+  method: text("method"),
+  reference: text("reference"),
+  proofId: uuid("proof_id"),
+  status: text("status").notNull().default("pending"), // pending | approved | rejected
+  note: text("note"),
+  periodStart: timestamp("period_start", { withTimezone: true }),
+  periodEnd: timestamp("period_end", { withTimezone: true }),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+}, bySchool("rent_payments"));
+
+export const platformNotices = pgTable("platform_notices", {
+  id: id(), title: text("title").notNull(), body: text("body").notNull(),
+  activeUntil: date("active_until"), createdAt: createdAt(),
+});
+
+export const tickets = pgTable("tickets", {
+  ...base(),
+  userId: uuid("user_id"),
+  subject: text("subject").notNull(),
+  status: text("status").notNull().default("open"), // open | answered | closed
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, bySchool("tickets"));
+
+export const ticketReplies = pgTable("ticket_replies", {
+  id: id(),
+  ticketId: uuid("ticket_id").notNull().references(() => tickets.id, { onDelete: "cascade" }),
+  fromPlatform: boolean("from_platform").notNull().default(false),
+  authorName: text("author_name").notNull(),
+  body: text("body").notNull(),
+  createdAt: createdAt(),
+});
+
+/* ------------------------------------------------------------- users and files */
+
+export const users = pgTable("users", {
+  id: id(),
+  schoolId: uuid("school_id").references(() => schools.id, { onDelete: "cascade" }), // null = platform owner
+  login: text("login").notNull(),
+  name: text("name").notNull(),
+  role: text("role").notNull(),
+  passwordHash: text("password_hash").notNull(),
+  mustChangePassword: boolean("must_change_password").notNull().default(false),
+  active: boolean("active").notNull().default(true),
+  lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+  createdAt: createdAt(),
+}, (t) => [
+  uniqueIndex("users_school_login_uq").on(t.schoolId, t.login),
+  uniqueIndex("users_owner_login_uq").on(t.login).where(sql`school_id is null`),
+  index("users_login_idx").on(t.login),
+]);
+
+export const userSessions = pgTable("user_sessions", {
+  id: text("id").primaryKey(), // sha256 of the cookie token
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  supportBy: uuid("support_by").references(() => users.id, { onDelete: "cascade" }), // owner signed in for support
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: createdAt(),
+});
+
+export const rateLimits = pgTable("rate_limits", {
+  key: text("key").primaryKey(),
+  count: integer("count").notNull().default(0),
+  resetAt: timestamp("reset_at", { withTimezone: true }).notNull(),
+});
+
+export const files = pgTable("files", {
+  id: id(),
+  schoolId: uuid("school_id").references(() => schools.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  mime: text("mime").notNull(),
+  size: integer("size").notNull(),
+  data: bytea("data").notNull(),
+  // school: any signed-in user of the school, staff: staff only, platform: staff and the platform owner, public: anyone
+  access: text("access").notNull().default("school"),
+  uploadedBy: uuid("uploaded_by"),
+  createdAt: createdAt(),
+}, (t) => [index("files_school_idx").on(t.schoolId)]);
+
+export const auditLog = pgTable("audit_log", {
+  id: id(),
+  schoolId: uuid("school_id").references(() => schools.id, { onDelete: "cascade" }),
+  userId: uuid("user_id"),
+  userName: text("user_name"),
+  action: text("action").notNull(),
+  detail: text("detail"),
+  createdAt: createdAt(),
+}, (t) => [index("audit_school_idx").on(t.schoolId, t.createdAt)]);
+
+/* ------------------------------------------------------------------- academics */
+
+export const years = pgTable("years", {
+  ...base(), name: text("name").notNull(),
+  startsOn: date("starts_on").notNull(), endsOn: date("ends_on").notNull(),
+  isCurrent: boolean("is_current").notNull().default(false),
+}, bySchool("years"));
+
+export const terms = pgTable("terms", {
+  ...base(),
+  yearId: uuid("year_id").notNull().references(() => years.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  startsOn: date("starts_on").notNull(), endsOn: date("ends_on").notNull(),
+  isCurrent: boolean("is_current").notNull().default(false),
+}, bySchool("terms"));
+
+export const departments = pgTable("departments", {
+  ...base(), name: text("name").notNull(), description: text("description"),
+  headId: uuid("head_id").references((): AnyPgColumn => staff.id, { onDelete: "set null" }),
+}, bySchool("departments"));
+
+/** Job titles. A position without a department can be used in all of them. */
+export const positions = pgTable("positions", {
+  ...base(), name: text("name").notNull(), description: text("description"),
+  departmentId: uuid("department_id").references(() => departments.id),
+}, bySchool("positions"));
+
+export const staff = pgTable("staff", {
+  ...base(),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+  staffNo: text("staff_no").notNull(),
+  firstName: text("first_name").notNull(), lastName: text("last_name").notNull(),
+  role: text("role").notNull(),
+  // Kept while someone works there, so nobody loses their place by accident
+  departmentId: uuid("department_id").references(() => departments.id),
+  positionId: uuid("position_id").references(() => positions.id),
+  gender: text("gender"), birthDate: date("birth_date"),
+  phone: text("phone"), email: text("email"), address: text("address"),
+  qualification: text("qualification"),
+  joinedOn: date("joined_on"),
+  basicSalary: money("basic_salary").notNull().default(0),
+  allowances: money("allowances").notNull().default(0),
+  deductions: money("deductions").notNull().default(0),
+  bankName: text("bank_name"), bankAccount: text("bank_account"),
+  photoId: uuid("photo_id"),
+  status: text("status").notNull().default("active"), // active | left
+}, (t) => [uniqueIndex("staff_no_uq").on(t.schoolId, t.staffNo)]);
+
+export const classes = pgTable("classes", {
+  ...base(), name: text("name").notNull(), level: integer("level").notNull().default(1),
+  teacherId: uuid("teacher_id").references(() => staff.id, { onDelete: "set null" }),
+}, bySchool("classes"));
+
+export const sections = pgTable("sections", {
+  ...base(),
+  classId: uuid("class_id").notNull().references(() => classes.id, { onDelete: "cascade" }),
+  name: text("name").notNull(), capacity: integer("capacity"),
+  teacherId: uuid("teacher_id").references(() => staff.id, { onDelete: "set null" }),
+}, bySchool("sections"));
+
+export const subjects = pgTable("subjects", {
+  ...base(), name: text("name").notNull(), code: text("code"), kind: text("kind").notNull().default("core"),
+}, bySchool("subjects"));
+
+export const classSubjects = pgTable("class_subjects", {
+  ...base(),
+  classId: uuid("class_id").notNull().references(() => classes.id, { onDelete: "cascade" }),
+  subjectId: uuid("subject_id").notNull().references(() => subjects.id, { onDelete: "cascade" }),
+  staffId: uuid("staff_id").references(() => staff.id, { onDelete: "set null" }),
+}, (t) => [uniqueIndex("class_subject_uq").on(t.classId, t.subjectId)]);
+
+export const parents = pgTable("parents", {
+  ...base(),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+  name: text("name").notNull(), relation: text("relation").notNull().default("parent"),
+  phone: text("phone"), email: text("email"), occupation: text("occupation"), address: text("address"),
+}, bySchool("parents"));
+
+export const studentCategories = pgTable("student_categories", {
+  ...base(), name: text("name").notNull(), description: text("description"),
+}, bySchool("student_categories"));
+
+export const students = pgTable("students", {
+  ...base(),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+  admissionNo: text("admission_no").notNull(),
+  firstName: text("first_name").notNull(), lastName: text("last_name").notNull(),
+  gender: text("gender"), birthDate: date("birth_date"),
+  classId: uuid("class_id").references(() => classes.id, { onDelete: "no action" }),
+  sectionId: uuid("section_id").references(() => sections.id, { onDelete: "set null" }),
+  rollNo: text("roll_no"),
+  parentId: uuid("parent_id").references(() => parents.id, { onDelete: "set null" }),
+  categoryId: uuid("category_id").references(() => studentCategories.id, { onDelete: "set null" }),
+  house: text("house"), phone: text("phone"), email: text("email"), address: text("address"),
+  nationality: text("nationality"), religion: text("religion"), bloodGroup: text("blood_group"),
+  medicalNotes: text("medical_notes"), previousSchool: text("previous_school"),
+  admittedOn: date("admitted_on"),
+  photoId: uuid("photo_id"),
+  status: text("status").notNull().default("active"), // active | alumni | left
+  graduationYear: integer("graduation_year"), occupation: text("occupation"),
+}, (t) => [uniqueIndex("student_no_uq").on(t.schoolId, t.admissionNo), index("students_class_idx").on(t.classId)]);
+
+const studentRef = () => uuid("student_id").notNull().references(() => students.id, { onDelete: "cascade" });
+/** For history that must not vanish with the student. "no action" is checked at the end of the statement, so a whole school can still be deleted. */
+const studentKept = () => uuid("student_id").notNull().references(() => students.id, { onDelete: "no action" });
+
+export const promotions = pgTable("promotions", {
+  ...base(), studentId: studentRef(),
+  yearName: text("year_name").notNull(), fromClass: text("from_class").notNull(), toClass: text("to_class").notNull(),
+  outcome: text("outcome").notNull(), // promoted | repeated | graduated
+}, bySchool("promotions"));
+
+export const timetable = pgTable("timetable", {
+  ...base(),
+  classId: uuid("class_id").notNull().references(() => classes.id, { onDelete: "cascade" }),
+  sectionId: uuid("section_id").references(() => sections.id, { onDelete: "cascade" }),
+  subjectId: uuid("subject_id").notNull().references(() => subjects.id, { onDelete: "cascade" }),
+  staffId: uuid("staff_id").references(() => staff.id, { onDelete: "set null" }),
+  day: integer("day").notNull(), startsAt: time("starts_at").notNull(), endsAt: time("ends_at").notNull(),
+  room: text("room"),
+}, bySchool("timetable"));
+
+export const attendance = pgTable("attendance", {
+  ...base(), studentId: studentKept(),
+  classId: uuid("class_id").notNull().references(() => classes.id, { onDelete: "no action" }),
+  day: date("day").notNull(), status: text("status").notNull(), note: text("note"),
+}, (t) => [uniqueIndex("attendance_uq").on(t.studentId, t.day), index("attendance_day_idx").on(t.schoolId, t.day)]);
+
+export const staffAttendance = pgTable("staff_attendance", {
+  ...base(), staffId: uuid("staff_id").notNull().references(() => staff.id, { onDelete: "cascade" }),
+  day: date("day").notNull(), status: text("status").notNull(), note: text("note"),
+}, (t) => [uniqueIndex("staff_attendance_uq").on(t.staffId, t.day)]);
+
+const learning = () => ({
+  classId: uuid("class_id").notNull().references(() => classes.id, { onDelete: "cascade" }),
+  subjectId: uuid("subject_id").references(() => subjects.id, { onDelete: "set null" }),
+  staffId: uuid("staff_id").references(() => staff.id, { onDelete: "set null" }),
+  title: text("title").notNull(),
+});
+
+export const syllabi = pgTable("syllabi", {
+  ...base(), ...learning(), content: text("content"), fileId: uuid("file_id"),
+}, bySchool("syllabi"));
+export const lessonPlans = pgTable("lesson_plans", {
+  ...base(), ...learning(), day: date("day").notNull(), objectives: text("objectives"), activities: text("activities"),
+  status: text("status").notNull().default("planned"),
+}, bySchool("lesson_plans"));
+export const materials = pgTable("materials", {
+  ...base(), ...learning(), description: text("description"), url: text("url"), fileId: uuid("file_id"),
+}, bySchool("materials"));
+export const liveClasses = pgTable("live_classes", {
+  ...base(), ...learning(), day: date("day").notNull(), startsAt: time("starts_at").notNull(), url: text("url").notNull(),
+}, bySchool("live_classes"));
+export const assignments = pgTable("assignments", {
+  ...base(), ...learning(), instructions: text("instructions"), dueOn: date("due_on").notNull(),
+  maxMarks: integer("max_marks").notNull().default(20), fileId: uuid("file_id"),
+}, bySchool("assignments"));
+export const submissions = pgTable("submissions", {
+  ...base(), studentId: studentRef(),
+  assignmentId: uuid("assignment_id").notNull().references(() => assignments.id, { onDelete: "cascade" }),
+  body: text("body"), fileId: uuid("file_id"), marks: money("marks"), feedback: text("feedback"),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("submission_uq").on(t.assignmentId, t.studentId)]);
+
+/* ----------------------------------------------------------------------- exams */
+
+export const gradeScales = pgTable("grade_scales", {
+  ...base(), name: text("name").notNull(), minPercent: integer("min_percent").notNull(),
+  points: integer("points"), remark: text("remark"),
+}, bySchool("grade_scales"));
+export const exams = pgTable("exams", {
+  ...base(), termId: uuid("term_id").notNull().references(() => terms.id, { onDelete: "cascade" }),
+  name: text("name").notNull(), startsOn: date("starts_on"), endsOn: date("ends_on"),
+  weight: integer("weight").notNull().default(100),
+  published: boolean("published").notNull().default(false),
+}, bySchool("exams"));
+export const examSchedule = pgTable("exam_schedule", {
+  ...base(), examId: uuid("exam_id").notNull().references(() => exams.id, { onDelete: "cascade" }),
+  classId: uuid("class_id").notNull().references(() => classes.id, { onDelete: "cascade" }),
+  subjectId: uuid("subject_id").notNull().references(() => subjects.id, { onDelete: "cascade" }),
+  day: date("day").notNull(), startsAt: time("starts_at"), endsAt: time("ends_at"), room: text("room"),
+}, bySchool("exam_schedule"));
+export const marks = pgTable("marks", {
+  ...base(), studentId: studentKept(),
+  examId: uuid("exam_id").notNull().references(() => exams.id, { onDelete: "no action" }),
+  classId: uuid("class_id").notNull().references(() => classes.id, { onDelete: "no action" }),
+  subjectId: uuid("subject_id").notNull().references(() => subjects.id, { onDelete: "no action" }),
+  score: money("score").notNull(), maxScore: money("max_score").notNull().default(100), remark: text("remark"),
+}, (t) => [uniqueIndex("marks_uq").on(t.examId, t.studentId, t.subjectId)]);
+export const reportComments = pgTable("report_comments", {
+  ...base(), studentId: studentRef(),
+  termId: uuid("term_id").notNull().references(() => terms.id, { onDelete: "cascade" }),
+  teacherComment: text("teacher_comment"), headComment: text("head_comment"),
+}, (t) => [uniqueIndex("report_comment_uq").on(t.studentId, t.termId)]);
+
+export const quizzes = pgTable("quizzes", {
+  ...base(), ...learning(), minutes: integer("minutes").notNull().default(30),
+  opensOn: date("opens_on").notNull(), closesOn: date("closes_on").notNull(),
+  published: boolean("published").notNull().default(false),
+}, bySchool("quizzes"));
+export const questions = pgTable("questions", {
+  ...base(), quizId: uuid("quiz_id").notNull().references(() => quizzes.id, { onDelete: "cascade" }),
+  prompt: text("prompt").notNull(), options: jsonb("options").$type<string[]>().notNull(),
+  answer: integer("answer").notNull(), points: integer("points").notNull().default(1),
+}, (t) => [index("questions_quiz_idx").on(t.quizId)]);
+export const quizAttempts = pgTable("quiz_attempts", {
+  ...base(), studentId: studentRef(),
+  quizId: uuid("quiz_id").notNull().references(() => quizzes.id, { onDelete: "cascade" }),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }),
+  answers: jsonb("answers").$type<Record<string, number>>().notNull().default({}),
+  score: integer("score"), maxScore: integer("max_score"),
+}, (t) => [uniqueIndex("quiz_attempt_uq").on(t.quizId, t.studentId)]);
+
+/* --------------------------------------------------------------------- finance */
+
+export const feeTypes = pgTable("fee_types", {
+  ...base(), name: text("name").notNull(), description: text("description"),
+}, bySchool("fee_types"));
+export const feeStructures = pgTable("fee_structures", {
+  ...base(), termId: uuid("term_id").notNull().references(() => terms.id, { onDelete: "cascade" }),
+  classId: uuid("class_id").notNull().references(() => classes.id, { onDelete: "cascade" }),
+  feeTypeId: uuid("fee_type_id").notNull().references(() => feeTypes.id, { onDelete: "cascade" }),
+  amount: money("amount").notNull(),
+}, (t) => [uniqueIndex("fee_structure_uq").on(t.termId, t.classId, t.feeTypeId)]);
+export const invoices = pgTable("invoices", {
+  ...base(), studentId: uuid("student_id").notNull().references(() => students.id, { onDelete: "no action" }),
+  number: text("number").notNull(), title: text("title").notNull(),
+  termId: uuid("term_id").references(() => terms.id, { onDelete: "set null" }),
+  issuedOn: date("issued_on").notNull(), dueOn: date("due_on").notNull(),
+  discount: money("discount").notNull().default(0), total: money("total").notNull(), // after discount
+  paid: money("paid").notNull().default(0),
+  cancelled: boolean("cancelled").notNull().default(false),
+}, (t) => [uniqueIndex("invoice_no_uq").on(t.schoolId, t.number), index("invoice_student_idx").on(t.studentId)]);
+export const invoiceItems = pgTable("invoice_items", {
+  id: id(), invoiceId: uuid("invoice_id").notNull().references(() => invoices.id, { onDelete: "cascade" }),
+  label: text("label").notNull(), amount: money("amount").notNull(),
+}, (t) => [index("invoice_items_idx").on(t.invoiceId)]);
+export const payments = pgTable("payments", {
+  ...base(), invoiceId: uuid("invoice_id").notNull().references(() => invoices.id, { onDelete: "no action" }),
+  studentId: uuid("student_id").notNull().references(() => students.id, { onDelete: "no action" }),
+  number: text("number").notNull(), amount: money("amount").notNull(), method: text("method").notNull(),
+  reference: text("reference"), paidOn: date("paid_on").notNull(), receivedBy: text("received_by"),
+  voided: boolean("voided").notNull().default(false), voidReason: text("void_reason"),
+}, (t) => [uniqueIndex("payment_no_uq").on(t.schoolId, t.number), index("payments_day_idx").on(t.schoolId, t.paidOn)]);
+export const counters = pgTable("counters", {
+  schoolId: schoolId(), name: text("name").notNull(), value: integer("value").notNull().default(0),
+}, (t) => [uniqueIndex("counters_uq").on(t.schoolId, t.name)]);
+export const expenseCategories = pgTable("expense_categories", { ...base(), name: text("name").notNull() }, bySchool("expense_categories"));
+export const expenses = pgTable("expenses", {
+  ...base(), categoryId: uuid("category_id").references(() => expenseCategories.id, { onDelete: "set null" }),
+  title: text("title").notNull(), amount: money("amount").notNull(), spentOn: date("spent_on").notNull(),
+  method: text("method"), reference: text("reference"), fileId: uuid("file_id"), notes: text("notes"),
+}, bySchool("expenses"));
+export const otherIncome = pgTable("other_income", {
+  ...base(), title: text("title").notNull(), amount: money("amount").notNull(), receivedOn: date("received_on").notNull(),
+  source: text("source"), reference: text("reference"), notes: text("notes"),
+}, bySchool("other_income"));
+
+/* -------------------------------------------------------------------------- hr */
+
+const staffRef = () => uuid("staff_id").notNull().references(() => staff.id, { onDelete: "cascade" });
+export const loans = pgTable("loans", {
+  ...base(), staffId: staffRef(), amount: money("amount").notNull(),
+  monthlyRepayment: money("monthly_repayment").notNull(), issuedOn: date("issued_on").notNull(),
+  reason: text("reason"), repaid: money("repaid").notNull().default(0),
+  status: text("status").notNull().default("active"), // active | settled | cancelled
+}, bySchool("loans"));
+export const payslips = pgTable("payslips", {
+  ...base(), staffId: uuid("staff_id").notNull().references(() => staff.id, { onDelete: "no action" }), month: text("month").notNull(), // YYYY-MM
+  basic: money("basic").notNull(), allowances: money("allowances").notNull(),
+  deductions: money("deductions").notNull(), loanRepayment: money("loan_repayment").notNull().default(0),
+  loanId: uuid("loan_id").references(() => loans.id, { onDelete: "set null" }),
+  net: money("net").notNull(), paidOn: date("paid_on"), method: text("method"),
+}, (t) => [uniqueIndex("payslip_uq").on(t.staffId, t.month)]);
+export const leaves = pgTable("leaves", {
+  ...base(), staffId: staffRef(), kind: text("kind").notNull(), fromDay: date("from_day").notNull(), toDay: date("to_day").notNull(),
+  reason: text("reason"), status: text("status").notNull().default("pending"), decision: text("decision"),
+}, bySchool("leaves"));
+export const awards = pgTable("awards", {
+  ...base(), title: text("title").notNull(), recipient: text("recipient").notNull(), gift: text("gift"),
+  givenOn: date("given_on").notNull(), notes: text("notes"),
+}, bySchool("awards"));
+
+/* ------------------------------------------------- library, hostel, transport */
+
+export const bookCategories = pgTable("book_categories", { ...base(), name: text("name").notNull() }, bySchool("book_categories"));
+export const books = pgTable("books", {
+  ...base(), title: text("title").notNull(), author: text("author"), isbn: text("isbn"),
+  categoryId: uuid("category_id").references(() => bookCategories.id, { onDelete: "set null" }),
+  publisher: text("publisher"), shelf: text("shelf"), copies: integer("copies").notNull().default(1), price: money("price"),
+}, bySchool("books"));
+export const bookLoans = pgTable("book_loans", {
+  ...base(), bookId: uuid("book_id").notNull().references(() => books.id, { onDelete: "no action" }),
+  studentId: uuid("student_id").references(() => students.id, { onDelete: "cascade" }),
+  staffId: uuid("staff_id").references(() => staff.id, { onDelete: "cascade" }),
+  issuedOn: date("issued_on").notNull(), dueOn: date("due_on").notNull(), returnedOn: date("returned_on"),
+  fine: money("fine").notNull().default(0),
+}, bySchool("book_loans"));
+export const hostels = pgTable("hostels", {
+  ...base(), name: text("name").notNull(), kind: text("kind").notNull().default("mixed"),
+  wardenId: uuid("warden_id").references(() => staff.id, { onDelete: "set null" }), address: text("address"),
+}, bySchool("hostels"));
+export const hostelRooms = pgTable("hostel_rooms", {
+  ...base(), hostelId: uuid("hostel_id").notNull().references(() => hostels.id, { onDelete: "cascade" }),
+  name: text("name").notNull(), beds: integer("beds").notNull(), cost: money("cost"),
+}, bySchool("hostel_rooms"));
+export const hostelAllocations = pgTable("hostel_allocations", {
+  ...base(), studentId: studentRef(),
+  roomId: uuid("room_id").notNull().references(() => hostelRooms.id, { onDelete: "cascade" }),
+  fromDay: date("from_day").notNull(), toDay: date("to_day"),
+}, bySchool("hostel_allocations"));
+export const vehicles = pgTable("vehicles", {
+  ...base(), plate: text("plate").notNull(), model: text("model"), seats: integer("seats").notNull(),
+  driverName: text("driver_name"), driverPhone: text("driver_phone"), licenseNo: text("license_no"),
+}, bySchool("vehicles"));
+export const routes = pgTable("routes", {
+  ...base(), name: text("name").notNull(), stops: text("stops"), fare: money("fare"),
+  vehicleId: uuid("vehicle_id").references(() => vehicles.id, { onDelete: "set null" }),
+}, bySchool("routes"));
+export const transportAllocations = pgTable("transport_allocations", {
+  ...base(), studentId: studentRef(),
+  routeId: uuid("route_id").notNull().references(() => routes.id, { onDelete: "cascade" }),
+  stop: text("stop"), fromDay: date("from_day").notNull(), toDay: date("to_day"),
+}, bySchool("transport_allocations"));
+export const assets = pgTable("assets", {
+  ...base(), name: text("name").notNull(), category: text("category"), quantity: integer("quantity").notNull().default(1),
+  unitCost: money("unit_cost"), location: text("location"), condition: text("condition").notNull().default("good"),
+  boughtOn: date("bought_on"), supplier: text("supplier"),
+}, bySchool("assets"));
+
+/* ----------------------------------------- front office, welfare, communication */
+
+export const enquiryCategories = pgTable("enquiry_categories", { ...base(), name: text("name").notNull() }, bySchool("enquiry_categories"));
+export const enquiries = pgTable("enquiries", {
+  ...base(), name: text("name").notNull(), phone: text("phone"), email: text("email"),
+  categoryId: uuid("category_id").references(() => enquiryCategories.id, { onDelete: "set null" }),
+  message: text("message").notNull(), status: text("status").notNull().default("new"), followUpOn: date("follow_up_on"), notes: text("notes"),
+}, bySchool("enquiries"));
+export const visitors = pgTable("visitors", {
+  ...base(), name: text("name").notNull(), phone: text("phone"), purpose: text("purpose").notNull(), toSee: text("to_see"),
+  day: date("day").notNull(), timeIn: time("time_in"), timeOut: time("time_out"),
+}, bySchool("visitors"));
+export const applications = pgTable("applications", {
+  ...base(), firstName: text("first_name").notNull(), lastName: text("last_name").notNull(), gender: text("gender"), birthDate: date("birth_date"),
+  classId: uuid("class_id").references(() => classes.id, { onDelete: "set null" }),
+  parentName: text("parent_name").notNull(), parentPhone: text("parent_phone").notNull(), parentEmail: text("parent_email"),
+  address: text("address"), previousSchool: text("previous_school"), message: text("message"),
+  status: text("status").notNull().default("new"), studentId: uuid("student_id").references(() => students.id, { onDelete: "set null" }),
+}, bySchool("applications"));
+export const complaints = pgTable("complaints", {
+  ...base(), title: text("title").notNull(), raisedBy: text("raised_by").notNull(), phone: text("phone"), details: text("details"),
+  day: date("day").notNull(), status: text("status").notNull().default("open"), resolution: text("resolution"),
+}, bySchool("complaints"));
+export const behaviour = pgTable("behaviour", {
+  ...base(), studentId: studentRef(), kind: text("kind").notNull().default("concern"), title: text("title").notNull(),
+  details: text("details"), day: date("day").notNull(), action: text("action"),
+}, bySchool("behaviour"));
+export const healthVisits = pgTable("health_visits", {
+  ...base(), studentId: studentRef(), day: date("day").notNull(), complaint: text("complaint").notNull(), treatment: text("treatment"), notes: text("notes"),
+}, bySchool("health_visits"));
+export const notices = pgTable("notices", {
+  ...base(), title: text("title").notNull(), body: text("body").notNull(), audience: text("audience").notNull().default("everyone"),
+  departmentId: uuid("department_id").references(() => departments.id, { onDelete: "cascade" }), // when audience is "department"
+  publishOn: date("publish_on").notNull(), fileId: uuid("file_id"),
+}, bySchool("notices"));
+export const events = pgTable("events", {
+  ...base(), title: text("title").notNull(), kind: text("kind").notNull().default("event"), startsOn: date("starts_on").notNull(),
+  endsOn: date("ends_on"), location: text("location"), details: text("details"),
+}, bySchool("events"));
+export const messages = pgTable("messages", {
+  ...base(),
+  senderId: uuid("sender_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  recipientId: uuid("recipient_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  subject: text("subject").notNull(), body: text("body").notNull(),
+  readAt: timestamp("read_at", { withTimezone: true }),
+}, (t) => [index("messages_to_idx").on(t.recipientId), index("messages_from_idx").on(t.senderId)]);
+export const media = pgTable("media", {
+  ...base(), title: text("title").notNull(), album: text("album"), url: text("url"), fileId: uuid("file_id"),
+}, bySchool("media"));
+export const certificates = pgTable("certificates", {
+  ...base(), name: text("name").notNull(), heading: text("heading").notNull(), body: text("body").notNull(),
+  signatory: text("signatory"),
+}, bySchool("certificates"));

@@ -1,0 +1,23 @@
+import Link from "next/link";
+import { aliasedTable, and, desc, eq, or } from "drizzle-orm";
+import { s } from "@/db";
+import { sendMessage } from "@/app/actions/school";
+import { ActionForm, Picker, Submit } from "@/components/client";
+import { Area, Empty, Field, Head, Input, Select } from "@/components/ui";
+import { requireSchool } from "@/lib/core";
+import { formOptions, refOptions } from "@/lib/engine";
+import { fmtMoment, isUuid } from "@/lib/format";
+import { guard } from "@/lib/nav";
+export const metadata = { title: "Messages" };
+export default async function Messages({ searchParams }: { searchParams: Promise<{ box?: string; open?: string; group?: string }> }) {
+  const ctx = await requireSchool(guard("messages")); const { t, db, sid } = ctx; const q = await searchParams; const m = s.messages; const me = ctx.user.id; const from = aliasedTable(s.users, "sender"), to = aliasedTable(s.users, "recipient"); const wide = ["admin", "receptionist"].includes(ctx.role); const office = ctx.isStaff; const box = q.box === "sent" || q.box === "new" ? q.box : "inbox";
+  const base = () => db.select({ m, from: from.name, to: to.name }).from(m).innerJoin(from, eq(from.id, m.senderId)).innerJoin(to, eq(to.id, m.recipientId)).$dynamic();
+  const [one] = isUuid(q.open) ? await base().where(and(eq(m.schoolId, sid), eq(m.id, q.open), or(eq(m.senderId, me), eq(m.recipientId, me)))) : []; if (one && one.m.recipientId === me && !one.m.readAt) await db.update(m).set({ readAt: new Date() }).where(eq(m.id, one.m.id));
+  const rows = one || box === "new" ? [] : await base().where(and(eq(m.schoolId, sid), eq(box === "sent" ? m.senderId : m.recipientId, me))).orderBy(desc(m.createdAt)).limit(100); const classes = box === "new" && (wide || ctx.role === "teacher") ? (await formOptions(ctx, [{ name: "c", label: "", type: "ref", ref: "classes" }])).classes : [];
+  const deps = box === "new" && ctx.isStaff ? (await refOptions(ctx, "departments")).filter((d) => wide || d.id === ctx.departmentId) : [];
+  const groups = [...(wide ? [{ id: "staff", label: t("All staff") }, { id: "parent", label: t("All parents") }, { id: "student", label: t("All students") }] : []), ...deps.map((d) => ({ id: `d:${d.id}`, label: wide ? `${t("Workers of")} ${d.label}` : `${t("My department")}: ${d.label}` })), ...classes.flatMap((c) => [{ id: c.id, label: `${t("Parents of")} ${c.label}` }, { id: `s:${c.id}`, label: `${t("Students of")} ${c.label}` }])];
+  return <><Head title={t("Messages")}><Link className="btn primary" href="?box=new">{t("Write a message")}</Link></Head><nav className="tabs"><Link href="?box=inbox" aria-current={box === "inbox" && !one ? "page" : undefined}>{t("Inbox")}</Link><Link href="?box=sent" aria-current={box === "sent" && !one ? "page" : undefined}>{t("Sent")}</Link></nav>
+    {one ? <section className="card stack"><h2>{one.m.subject}</h2><p className="small muted">{t("From")} {one.from}, {t("to")} {one.to}, {fmtMoment(one.m.createdAt, ctx.tz, ctx.lang)}</p><p className="pre">{one.m.body}</p>{one.m.recipientId === me && <ActionForm action={sendMessage} resetOnOk><input type="hidden" name="to" value={one.m.senderId} /><input type="hidden" name="subject" value={`${one.m.subject.startsWith("Re: ") ? "" : "Re: "}${one.m.subject}`.slice(0, 150)} /><Area label={t("Reply")} name="body" required /><div><Submit>{t("Send reply")}</Submit></div></ActionForm>}</section>
+      : box === "new" ? <section className="card"><h2>{t("New message")}</h2><ActionForm action={sendMessage} resetOnOk><div className="fields"><Field label={t("To")} id="to"><Picker inputId="to" name="to" kind="users" placeholder={t("Type a name to search")} /></Field>{groups.length > 0 && <Select label={t("Or a whole group")} name="group" blank={t("Nobody")} options={groups} defaultValue={groups.some((g) => g.id === q.group) ? q.group : ""} />}<Input label={t("Subject")} name="subject" required maxLength={150} wide /><Area label={t("Message")} name="body" required /></div><div><Submit>{t("Send message")}</Submit></div></ActionForm></section>
+      : <section className="card flush">{rows.length ? <div className="feed">{rows.map((r) => <Link key={r.m.id} href={`?open=${r.m.id}`} prefetch={false} style={{ textDecoration: "none", color: "inherit" }}><span className="row between"><span style={{ fontWeight: box === "inbox" && !r.m.readAt ? 700 : 500 }}>{r.m.subject}</span><span className="small muted">{fmtMoment(r.m.createdAt, ctx.tz, ctx.lang)}</span></span><span className="small muted">{box === "sent" ? `${t("To")} ${r.to}` : r.from}</span></Link>)}</div> : <Empty>{t(box === "sent" ? "You haven't sent any messages." : "No messages yet.")}</Empty>}</section>}</>;
+}

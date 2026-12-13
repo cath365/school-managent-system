@@ -1,0 +1,44 @@
+{
+  "name": "school-management-saas",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/run.mjs next dev",
+    "build": "node scripts/run.mjs next build",
+    "start": "node scripts/run.mjs next start",
+    "texts": "node scripts/texts.mjs",
+    "typecheck": "tsc --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "seed": "node scripts/run.mjs tsx scripts/seed.ts",
+    "create-owner": "node scripts/run.mjs tsx scripts/create-owner.ts",
+    "test": "node scripts/run.mjs tsx --require ./tests/setup.cjs --test tests/app.test.ts"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@fontsource-variable/figtree": "^5.3.1",
+    "drizzle-orm": "^0.45.4",
+    "lucide-react": "^1.91.0",
+    "next": "^16.5.1",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "server-only": "^0.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "drizzle-kit": "^0.31.11",
+    "playwright-core": "^1.66.0",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
+  },
+  "optionalDependencies": {
+    "node-win-x64": "^26.15.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

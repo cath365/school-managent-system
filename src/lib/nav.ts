@@ -1,0 +1,74 @@
+import type { Ctx } from "./core";
+import type { Module } from "./access";
+import { RESOURCES } from "./resources";
+
+const STAFF = ["admin", "teacher", "accountant", "librarian", "receptionist", "hostel_manager"];
+const ALL = [...STAFF, "student", "parent"];
+const FAMILY = ["student", "parent"];
+type Page = { label: string; roles: string[]; module?: Module; familyLabel?: string; adminLabel?: string };
+
+/** Screens with their own page. Simple record lists come from resources.ts. Each page also checks access itself. */
+export const PAGES: Record<string, Page> = {
+  "student-import": { label: "Import students", roles: ["admin", "receptionist", "teacher"] },
+  promotion: { label: "Promotion", roles: ["admin"] },
+  "id-cards": { label: "ID cards", roles: ["admin", "receptionist"] },
+  "staff-placement": { label: "Place workers", roles: ["admin"] },
+  team: { label: "My department", adminLabel: "Department dashboards", roles: STAFF },
+  attendance: { label: "Attendance register", roles: ["admin", "teacher", ...FAMILY], module: "attendance", familyLabel: "Attendance" },
+  "attendance-report": { label: "Attendance report", roles: ["admin", "teacher"], module: "attendance" },
+  "staff-attendance": { label: "Staff attendance", roles: ["admin"], module: "attendance" },
+  timetable: { label: "Class timetable", roles: ALL, module: "attendance" },
+  marks: { label: "Enter marks", roles: ["admin", "teacher"], module: "exams" },
+  results: { label: "Result sheet", roles: ["admin", "teacher"], module: "exams" },
+  "report-cards": { label: "Report cards", roles: ["admin", "teacher", ...FAMILY], module: "exams" },
+  invoices: { label: "Invoices", roles: ["admin", "accountant", ...FAMILY], module: "finance", familyLabel: "School fees" },
+  "invoices/new": { label: "Create invoices", roles: ["admin", "accountant"], module: "finance" },
+  payments: { label: "Payments received", roles: ["admin", "accountant"], module: "finance" },
+  "fees-due": { label: "Unpaid fees", roles: ["admin", "accountant"], module: "finance" },
+  accounts: { label: "Income and expenses", roles: ["admin", "accountant"], module: "finance" },
+  payroll: { label: "Payroll", roles: ["admin", "accountant"], module: "hr" },
+  "my-payslips": { label: "My payslips", roles: STAFF, module: "hr" },
+  "book-loans": { label: "Borrowed books", roles: ["admin", "librarian", ...FAMILY], module: "library" },
+  calendar: { label: "Calendar", roles: ALL },
+  messages: { label: "Messages", roles: ALL },
+  reports: { label: "Reports", roles: ["admin"] },
+  users: { label: "Logins", roles: ["admin"] },
+  activity: { label: "Activity log", roles: ["admin"] },
+  settings: { label: "School settings", roles: ["admin"] },
+  subscription: { label: "Subscription", roles: ["admin"] },
+  support: { label: "Get help", roles: ["admin"] },
+};
+const GROUPS: [string, string, string[]][] = [
+  ["Students", "students", ["students", "student-import", "promotion", "id-cards", "certificates", "student-categories", "alumni"]],
+  ["Parents", "parents", ["parents"]],
+  ["Staff", "staff", ["team", "teachers", "librarians", "accountants", "receptionists", "hostel-managers", "staff", "staff-placement", "departments", "positions"]],
+  ["Classes", "classes", ["years", "terms", "classes", "sections", "subjects", "class-subjects", "syllabus", "timetable"]],
+  ["Attendance", "attendance", ["attendance", "attendance-report", "staff-attendance"]],
+  ["Learning", "learning", ["homework", "materials", "lesson-plans", "live-classes", "online-exams"]],
+  ["Exams", "exams", ["exams", "exam-schedule", "marks", "results", "report-cards", "grades"]],
+  ["Fees and accounts", "finance", ["invoices", "invoices/new", "payments", "fees-due", "fee-structure", "fee-types", "expenses", "expense-categories", "other-income", "accounts"]],
+  ["Payroll and leave", "hr", ["payroll", "my-payslips", "loans", "leave", "awards"]],
+  ["Library", "library", ["books", "book-loans", "book-categories"]],
+  ["Hostel", "hostel", ["hostels", "hostel-rooms", "hostel-allocations"]],
+  ["Transport", "transport", ["routes", "vehicles", "transport-allocations"]],
+  ["Inventory", "inventory", ["inventory"]],
+  ["Front office", "frontoffice", ["applications", "enquiries", "enquiry-categories", "visitors", "complaints"]],
+  ["Student welfare", "welfare", ["behaviour", "health"]],
+  ["Communication", "communication", ["notices", "messages", "calendar", "events", "media"]],
+  ["Reports", "reports", ["reports"]],
+  ["Settings", "settings", ["settings", "users", "subscription", "support", "activity"]],
+];
+export function navFor(ctx: Ctx) {
+  const family = FAMILY.includes(ctx.role);
+  return GROUPS.map(([label, icon, keys]) => ({
+    label, icon,
+    items: keys.flatMap((key) => {
+      const page = PAGES[key]; const res = RESOURCES[key];
+      const roles = page ? page.roles : [...res.read, ...(res.self?.roles ?? [])];
+      if (!roles.includes(ctx.role) || !ctx.has(page ? page.module : res.module)) return [];
+      return [{ href: `/app/${key}`, label: page ? (family && page.familyLabel) || (ctx.role === "admin" && page.adminLabel) || page.label : res.many }];
+    }),
+  })).filter((g) => g.items.length);
+}
+/** Guard for a page listed above. */
+export const guard = (key: keyof typeof PAGES | string) => ({ roles: PAGES[key].roles, module: PAGES[key].module });
