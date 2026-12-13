@@ -1,6 +1,6 @@
 import "server-only";
 import { randomBytes, randomUUID } from "node:crypto";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { s, type DB } from "@/db";
 import { UserError, nextNumber } from "@/lib/core";
 import { nextPeriod, type Cycle } from "@/lib/access";
@@ -52,13 +52,12 @@ export async function momoAccount(db: DB, schoolId: string | null) {
   return a ?? null;
 }
 
-/** Saves the settings. A secret left empty keeps the one saved before. */
-export async function saveAccount(db: DB, schoolId: string | null, f: FormData) {
-  const text = (k: string, max = 300) => String(f.get(k) ?? "").trim().slice(0, max);
-  const provider = text("provider", 20); if (provider !== "off" && !isProvider(provider)) throw new UserError("Choose a mobile money service.");
-  const old = await momoAccount(db, schoolId); const settings: Record<string, string> = {};
-  if (isProvider(provider)) for (const x of PROVIDERS[provider].settings) {
-    const v = text(`set_${x.key}`) || (x.secret && old?.provider === provider ? old.settings[x.key] ?? "" : "");
+const textOf = (f: FormData, k: string, max = 300) => String(f.get(k) ?? "").trim().slice(0, max);
+/** Reads a service's keys from the form. A secret left empty keeps the one saved before. */
+function readKeys(f: FormData, provider: Provider, old: Account | null) {
+  const settings: Record<string, string> = {};
+  for (const x of PROVIDERS[provider].settings) {
+    const v = textOf(f, `set_${x.key}`) || (x.secret && old?.provider === provider ? old.settings[x.key] ?? "" : "");
     if (!v && !x.optional) throw new UserError(`${x.label} is required.`);
     settings[x.key] = v;
   }
@@ -68,9 +67,51 @@ export async function saveAccount(db: DB, schoolId: string | null, f: FormData) 
     if (!/^\d{1,4}$/.test(settings.countryCode)) throw new UserError("Country dialling code: digits only, such as 260.");
   }
   if (provider === "airtel") { settings.country = settings.country.toUpperCase(); if (!/^[A-Z]{2}$/.test(settings.country)) throw new UserError("Country: use the two-letter code, such as ZM."); }
-  const v = { provider, live: f.get("live") === "on", settings, numbers: text("numbers", 1000) || null, updatedAt: new Date() };
+  return settings;
+}
+
+/** Saves the settings. */
+export async function saveAccount(db: DB, schoolId: string | null, f: FormData) {
+  const provider = textOf(f, "provider", 20); if (provider !== "off" && !isProvider(provider)) throw new UserError("Choose a mobile money service.");
+  const old = await momoAccount(db, schoolId); const settings = isProvider(provider) ? readKeys(f, provider, old) : {};
+  const v = { provider, live: f.get("live") === "on", settings, numbers: textOf(f, "numbers", 1000) || null, updatedAt: new Date() };
   if (old) await db.update(s.momoAccounts).set(v).where(eq(s.momoAccounts.id, old.id)); else await db.insert(s.momoAccounts).values({ schoolId, ...v });
   return (await momoAccount(db, schoolId))!;
+}
+
+/* The platform owner can use several services side by side: one account for each, all without a school.
+   An account may hold only the number schools send money to, or also the keys for automatic requests. */
+export const OWNER_SERVICES = ["mtn", "airtel", "mpesa"] as const;
+export type OwnerService = (typeof OWNER_SERVICES)[number];
+/** Filled in for the owner to start with. These alone don't count as keys. */
+export const STARTING: Record<OwnerService, Record<string, string>> = { mtn: { environment: "mtnzambia", currency: "ZMW", countryCode: "260" }, airtel: { country: "ZM", currency: "ZMW", countryCode: "260" }, mpesa: {} };
+/** Pretend payments are only for trying the system out on your own computer. Online they would give schools free time. */
+export const pretendAllowed = () => !process.env.DATABASE_URL;
+export const hasKeys = (a: Account | null): a is Account & { provider: Provider } => ready(a) && PROVIDERS[a.provider].settings.every((x) => x.optional || !!a.settings[x.key]);
+
+export async function ownerAccounts(db: DB) {
+  const rows = await db.select().from(s.momoAccounts).where(isNull(s.momoAccounts.schoolId)).orderBy(desc(s.momoAccounts.updatedAt));
+  return [...OWNER_SERVICES, "practice" as const].flatMap((p) => rows.find((a) => a.provider === p) ?? []);
+}
+/** The owner's accounts that can send a payment request to a school's phone for this currency. */
+export const rentAccounts = (all: Account[], currency: string) => all.filter((a) => hasKeys(a) && (a.provider === "practice" || !a.live ? pretendAllowed() : true) && [null, currency].includes(accountCurrency(a)));
+
+/** Saves one of the owner's services: the number, and the keys if any were given. */
+export async function saveOwnerAccount(db: DB, f: FormData) {
+  const provider = textOf(f, "provider", 20) as OwnerService; if (!OWNER_SERVICES.includes(provider)) throw new UserError("Choose a mobile money service.");
+  const old = (await ownerAccounts(db)).find((a) => a.provider === provider) ?? null; const clear = f.get("clear") === "on";
+  const number = textOf(f, "number", 60); if (number && number.replace(/\D/g, "").length < 5) throw new UserError("Enter the whole mobile money number.");
+  const started = !clear && PROVIDERS[provider].settings.some((x) => !(x.key in STARTING[provider]) && (textOf(f, `set_${x.key}`) || (x.secret && old?.settings[x.key])));
+  const settings = started ? readKeys(f, provider, old) : {};
+  const v = { provider, live: started && f.get("live") === "on", settings: { ...settings, receiveName: textOf(f, "receiveName", 120) } as Record<string, string>, numbers: number || null, updatedAt: new Date() };
+  const [a] = old ? await db.update(s.momoAccounts).set(v).where(eq(s.momoAccounts.id, old.id)).returning() : await db.insert(s.momoAccounts).values({ schoolId: null, ...v }).returning();
+  return a;
+}
+/** Turns pretend payments on or off, on your own computer only. */
+export async function savePractice(db: DB, on: boolean) {
+  if (on && !pretendAllowed()) throw new UserError("Practice mode works only on your own computer.");
+  await db.delete(s.momoAccounts).where(and(isNull(s.momoAccounts.schoolId), eq(s.momoAccounts.provider, "practice")));
+  if (on) await db.insert(s.momoAccounts).values({ schoolId: null, provider: "practice" });
 }
 
 /** The currency the account takes, or null when any currency works. */
@@ -229,7 +270,7 @@ export async function refresh(db: DB, m: MomoRow): Promise<MomoRow> {
   const old = Date.now() - m.createdAt.getTime() > GIVE_UP;
   if (m.provider === "practice") return old ? settle(db, m.id, { paid: false, message: "Nobody answered on the phone." }) : m;
   if ((lastCheck.get(m.id) ?? 0) > Date.now() - 3000) return m; lastCheck.set(m.id, Date.now());
-  const a = await momoAccount(db, m.kind === "rent" ? null : m.schoolId);
+  const a = m.kind === "rent" ? (await ownerAccounts(db)).find((x) => x.provider === m.provider && hasKeys(x)) ?? null : await momoAccount(db, m.schoolId);
   if (!a || a.provider !== m.provider || !m.outsideId) return settle(db, m.id, { paid: false, message: "The mobile money settings were changed before this payment finished, so it can't be checked. Look at your mobile money statement." });
   let r: Result; try { r = await checkRequest(a, m.outsideId); } catch { return m; } // try again later
   if (r.status === "paid") return settle(db, m.id, { paid: true, receipt: r.receipt });

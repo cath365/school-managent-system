@@ -6,7 +6,7 @@ import { s } from "@/db";
 import { UserError, action, audit, requireOwner, requireSchool, str, underLimit, type Ctx } from "@/lib/core";
 import { CYCLES, type Cycle } from "@/lib/access";
 import { fmtMoney, isUuid, round2 } from "@/lib/format";
-import { accountCurrency, momoAccount, newToken, payerPhone, ready, refresh, saveAccount, settle, startRequest, testAccount, type Account, type MomoRow } from "@/lib/momo";
+import { accountCurrency, hasKeys, momoAccount, newToken, ownerAccounts, payerPhone, pretendAllowed, ready, refresh, rentAccounts, saveAccount, saveOwnerAccount, savePractice, settle, startRequest, testAccount, type Account, type MomoRow } from "@/lib/momo";
 
 const FINANCE = ["admin", "accountant"];
 const done = () => { revalidatePath("/app", "layout"); revalidatePath("/platform", "layout"); };
@@ -53,8 +53,17 @@ export const saveSchoolMomo = action(async (f) => {
   await audit(ctx, "Changed the mobile money settings", a.provider); done(); return saved(a);
 });
 export const saveOwnerMomo = action(async (f) => {
-  const { db, user } = await requireOwner(); const a = await saveAccount(db, null, f);
-  await audit({ db, user }, "Changed the mobile money settings", a.provider); done(); return saved(a);
+  const { db, user, platform } = await requireOwner(); const a = await saveOwnerAccount(db, f);
+  await audit({ db, user }, "Changed the mobile money settings", a.provider); done();
+  const shown = a.numbers ? "Saved. Schools now see this number on their Subscription page." : "Saved.";
+  if (!hasKeys(a)) return { ok: shown };
+  try { await testAccount(a); } catch (e) { return { error: `Saved, but the connection test failed. ${e instanceof Error ? e.message : ""}`.trim() }; }
+  const takes = accountCurrency(a); if (takes && takes !== platform.currency) return { error: `Saved, and the keys work. But this account takes ${takes} and you charge in ${platform.currency}, so schools can't use it until both are the same.` };
+  return { ok: a.live ? "Saved. The keys work, and schools can now pay from their phone." : "Saved. The keys work. Tick Real payments when you are ready for schools to use it." };
+});
+export const saveOwnerPractice = action(async (f) => {
+  const { db, user } = await requireOwner(); const on = f.get("practice") === "on"; await savePractice(db, on);
+  await audit({ db, user }, "Changed the mobile money settings", on ? "practice" : "practice off"); done(); return { ok: on ? "Saved. Practice mode is on: no real money moves." : "Saved. Practice mode is off." };
 });
 
 /* ------------------------------------------------------------------ school fees */
@@ -107,7 +116,8 @@ export const payRentByPhone = action(async (f) => {
   const ctx = await requireSchool({ roles: ["admin"], evenIfClosed: true });
   if (ctx.rent.state === "suspended") throw new UserError("This account is paused. Please contact us first.");
   if (ctx.supportBy) throw new UserError("Payments can't be sent during a support visit. Record it from the platform instead.");
-  const a = await momoAccount(ctx.db, null); if (!ready(a)) throw new UserError("Paying by phone is not available yet. Use the payment details instead.");
+  const offered = rentAccounts(await ownerAccounts(ctx.db), ctx.platform.currency); if (!offered.length) throw new UserError("Paying by phone is not available yet. Use the payment details instead.");
+  const network = str(f, "network", 20); const a = offered.find((x) => x.provider === network) ?? (offered.length === 1 && !network ? offered[0] : null); if (!a) throw new UserError("Choose a mobile money service.");
   const planId = str(f, "plan", 40); const cycle = str(f, "cycle", 10) as Cycle;
   const [plan] = isUuid(planId) ? await ctx.db.select().from(s.plans).where(and(eq(s.plans.id, planId), eq(s.plans.active, true))) : [];
   if (!plan || !(cycle in CYCLES)) throw new UserError("Choose a plan and how long to pay for.");
@@ -139,6 +149,7 @@ export async function momoStatus(id: string): Promise<string> {
 /** Practice mode only: answers the request as the phone would. */
 export const answerPractice = action(async (f) => {
   const { ctx, m } = await mine(str(f, "id", 40)); if (!m || m.provider !== "practice" || m.status !== "waiting") throw new UserError("This request was already answered.");
+  if (m.kind === "rent" && !pretendAllowed()) throw new UserError("Practice mode works only on your own computer.");
   const yes = str(f, "answer", 10) === "pay";
   await settle(ctx.db, m.id, { paid: yes, receipt: yes ? m.outsideId : null, message: yes ? null : "The payer turned the request down." });
   done(); return { ok: yes ? "Paid." : "Turned down." };

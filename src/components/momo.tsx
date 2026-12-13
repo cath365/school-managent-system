@@ -2,8 +2,8 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { ActionForm, Submit } from "@/components/client";
 import { MomoFields, MomoWatch } from "@/components/momo-client";
-import { Area, Badge, Table } from "@/components/ui";
-import { PROVIDERS, type Account, type MomoRow } from "@/lib/momo";
+import { Area, Badge, Input, Table } from "@/components/ui";
+import { OWNER_SERVICES, PROVIDERS, STARTING, accountCurrency, hasKeys, pretendAllowed, type Account, type MomoRow, type OwnerService } from "@/lib/momo";
 import { fmtMoment, fmtMoney } from "@/lib/format";
 import type { FormState } from "@/lib/core";
 
@@ -13,16 +13,35 @@ export const momoWords = (t: T) => ({ waiting: t("Waiting for the payer to enter
 const STATUS: Record<string, string> = { waiting: "Waiting", paid: "Paid", failed: "Did not go through" };
 
 /** The settings form: which service, its keys, and the numbers payers can send money to by themselves. */
-export function MomoSetup({ account, action, t, owner }: { account: Account | null; action: Action; t: T; owner?: boolean }) {
+export function MomoSetup({ account, action, t }: { account: Account | null; action: Action; t: T }) {
   const a = account; const providers = Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: t(p.label), note: t(p.note), settings: p.settings.map((x) => ({ ...x, label: t(x.label), hint: x.hint && t(x.hint) })) }));
   const values: Record<string, string> = { __live: a?.live ? "1" : "" }; const saved: string[] = [];
   if (a && a.provider in PROVIDERS) for (const x of PROVIDERS[a.provider as keyof typeof PROVIDERS].settings) { if (x.secret) { if (a.settings[x.key]) saved.push(x.key); } else values[x.key] = a.settings[x.key] ?? ""; }
   return <ActionForm action={action}>
-    <MomoFields providers={providers} current={a?.provider ?? "off"} values={values} saved={saved} words={{ service: t("Mobile money service"), off: t("Off"), live: t("Real payments"), liveHint: t("Leave unticked while you test with the service's test keys."), keep: t("Saved. Leave empty to keep it."), practiceWarn: owner ? "While practice mode is on, schools can extend their time without paying. Use it only to try things out." : undefined }}>
-      {!owner && <div className="fields"><Area label={t("Numbers parents can send money to")} name="numbers" defaultValue={a?.numbers ?? ""} hint={t("Optional. For example: M-Pesa paybill 123456, account number: the invoice number. Parents see this on their invoices and can then send you the transaction code.")} /></div>}
+    <MomoFields providers={providers} current={a?.provider ?? "off"} values={values} saved={saved} words={{ service: t("Mobile money service"), off: t("Off"), live: t("Real payments"), liveHint: t("Leave unticked while you test with the service's test keys."), keep: t("Saved. Leave empty to keep it.") }}>
+      <div className="fields"><Area label={t("Numbers parents can send money to")} name="numbers" defaultValue={a?.numbers ?? ""} hint={t("Optional. For example: M-Pesa paybill 123456, account number: the invoice number. Parents see this on their invoices and can then send you the transaction code.")} /></div>
     </MomoFields>
     <div><Submit>{t("Save mobile money settings")}</Submit></div>
   </ActionForm>;
+}
+
+/** The platform owner's services, side by side: a number schools send money to, and keys for automatic requests. */
+export function OwnerMomo({ accounts, currency, action, practice }: { accounts: Account[]; currency: string; action: Action; practice: Action }) {
+  const one = (p: OwnerService) => {
+    const a = accounts.find((x) => x.provider === p) ?? null; const set = PROVIDERS[p]; const auto = hasKeys(a); const takes = auto ? accountCurrency(a) : null;
+    const state = auto && a.live ? "Automatic payments on" : a?.numbers ? "Number shown to schools" : auto ? "Keys saved, not in use" : "Not set up";
+    return <section key={p} className="stack pay-service" id={`pay-${p}`}><div className="row between"><h3>{set.label}</h3><Badge value={(auto && a.live) || a?.numbers ? "active" : "draft"}>{state}</Badge></div>
+      {takes && takes !== currency && <p className="note warn">This account takes {takes}, but you charge schools in {currency}. Automatic payments stay off until both are the same.</p>}
+      <ActionForm action={action}><input type="hidden" name="provider" value={p} />
+        <div className="fields"><Input label="Number schools send money to" name="number" id={`${p}-number`} type="tel" defaultValue={a?.numbers ?? ""} autoComplete="off" hint="Your phone, till or merchant number" /><Input label="Name on the account" name="receiveName" id={`${p}-name`} defaultValue={a?.settings.receiveName ?? ""} autoComplete="off" hint="So schools can check they are paying the right person" /></div>
+        <details open={auto || undefined}><summary>Automatic payments (needs a merchant account)</summary><div className="stack" style={{ marginTop: ".9rem" }}><p className="muted small">{set.note} A request then comes to the school's phone, they enter their PIN, and their time is added by itself.</p>
+          <div className="fields">{set.settings.map((x) => { const kept = !!x.secret && !!a?.settings[x.key]; return <Input key={x.key} label={x.label} name={`set_${x.key}`} id={`${p}-${x.key}`} type={x.secret ? "password" : "text"} autoComplete="off" defaultValue={x.secret ? "" : a?.settings[x.key] ?? STARTING[p][x.key] ?? ""} placeholder={kept ? "Saved. Leave empty to keep it." : undefined} hint={x.hint} />; })}</div>
+          <label className="check"><input type="checkbox" name="live" defaultChecked={!!a?.live} /> Real payments <span className="muted small">Leave unticked while you test. Schools see automatic payments only when this is ticked.</span></label>
+          {auto && <label className="check"><input type="checkbox" name="clear" /> Remove the saved keys</label>}</div></details>
+        <div><Submit>{`Save ${set.label}`}</Submit></div></ActionForm></section>;
+  };
+  return <div className="stack">{OWNER_SERVICES.map(one)}
+    {pretendAllowed() && <ActionForm action={practice}><label className="check"><input type="checkbox" name="practice" id="practice" defaultChecked={accounts.some((a) => a.provider === "practice")} /> Practice mode <span className="muted small">Only on your own computer: schools can try paying, and no real money moves.</span></label><div><Submit className="btn">Save practice mode</Submit></div></ActionForm>}</div>;
 }
 
 /** A list of requests and reported payments. Waiting requests keep checking themselves. */

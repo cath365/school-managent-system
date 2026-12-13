@@ -193,6 +193,18 @@ test("M-Pesa, MTN and Airtel requests are sent, checked and recorded once", asyn
   const [school] = await db.select().from(s.schools).where(eq(s.schools.id, a.sid)); assert.ok(school.paidUntil && school.paidUntil > new Date(), "time was added");
   const [rp] = await db.select().from(s.rentPayments).where(eq(s.rentPayments.schoolId, a.sid)); assert.equal(rp.status, "approved"); assert.equal(rp.reference, "MTN777");
 
+  // The owner can have MTN and Airtel side by side, as numbers only or with keys.
+  const num = new FormData(); num.set("provider", "airtel"); num.set("number", "0977123456"); num.set("receiveName", "Owner"); num.set("set_currency", "ZMW"); num.set("set_country", "ZM"); num.set("set_countryCode", "260"); num.set("live", "on");
+  const own = await M.saveOwnerAccount(db, num); assert.equal(own.numbers, "0977123456"); assert.equal(own.live, false, "not live without keys"); assert.equal(M.hasKeys(own), false);
+  const keys = new FormData(); for (const [k, v] of Object.entries({ provider: "mtn", set_subscriptionKey: "sk", set_apiUser: "u", set_apiKey: "k", set_environment: "mtnzambia", set_currency: "ZMW", set_countryCode: "260", live: "on" })) keys.set(k, v);
+  await M.saveOwnerAccount(db, keys); const all = await M.ownerAccounts(db); assert.deepEqual(all.map((x) => x.provider), ["mtn", "airtel"]);
+  assert.deepEqual(M.rentAccounts(all, "ZMW").map((x) => x.provider), ["mtn"]); assert.equal(M.rentAccounts(all, "USD").length, 0, "the currency must match");
+  const half = new FormData(); half.set("provider", "airtel"); half.set("set_clientId", "c"); await assert.rejects(M.saveOwnerAccount(db, half), /Client secret is required/);
+  // Online, test keys and practice mode never give a school free time
+  process.env.DATABASE_URL = "postgres://online"; try {
+    assert.equal(M.rentAccounts(all.map((x) => ({ ...x, live: false })), "ZMW").length, 0); assert.equal(M.rentAccounts(all, "ZMW").length, 1); await assert.rejects(M.savePractice(db, true), /only on your own computer/);
+  } finally { process.env.DATABASE_URL = ""; }
+
   // Airtel: a payment that fails leaves the invoice alone and says why.
   const at = await M.saveAccount(db, b.sid, setup({ provider: "airtel", clientId: "c", clientSecret: "x", country: "zm", currency: "ZMW", countryCode: "260" }));
   const aid = await M.startRequest(at, { phone: "260971234567", amount: 10, currency: "ZMW", reference: "x", about: "Fees", callback: "" }); assert.equal(seen["/merchant/v1/payments/"].body.subscriber.msisdn, "971234567");

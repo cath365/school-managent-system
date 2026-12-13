@@ -53,8 +53,13 @@ await go(acc, "/app/payments"); ok("it is in Payments received as mobile money",
 
 /* 5. The owner turns on practice mode, and the school pays its rent by phone */
 const owner = await person(); await login(owner, "owner@demo.local"); await go(owner, "/platform/settings");
-await owner.selectOption("#provider", "practice"); ok("the owner is warned about practice mode", (await owner.innerText("main")).includes("without paying"));
-await click(owner, owner.locator("button", { hasText: "Save mobile money settings" })); ok("owner's practice mode saved", /Practice mode is on/.test(await note(owner)), await note(owner));
+for (const [p, label, number, name] of [["mtn", "MTN Mobile Money", "0966 123 456", "Test Owner"], ["airtel", "Airtel Money", "0977 123 456", "Test Owner Two"]]) {
+  const box = owner.locator(`#pay-${p}`); await box.locator("[name=number]").fill(number); await box.locator("[name=receiveName]").fill(name); await click(owner, box.locator("button", { hasText: `Save ${label}` }));
+  ok(`the owner's ${label} number is saved`, /Schools now see this number/.test(await note(owner)), await note(owner));
+}
+await go(owner, "/platform/settings"); ok("both numbers are still there", await owner.locator("#pay-mtn [name=number]").inputValue() === "0966 123 456" && await owner.locator("#pay-airtel [name=number]").inputValue() === "0977 123 456");
+await go(admin, "/app/subscription"); const how = await admin.innerText("main"); ok("the school sees both numbers and names", ["0966 123 456", "Test Owner", "0977 123 456", "Test Owner Two"].every((x) => how.includes(x)), how); ok("but no phone request without keys", !how.includes("Send the request to the phone"));
+await owner.check("#practice"); await click(owner, owner.locator("button", { hasText: "Save practice mode" })); ok("owner's practice mode saved", /Practice mode is on/.test(await note(owner)), await note(owner));
 await go(admin, "/app/subscription"); const until0 = await admin.locator("dl.facts dd").nth(2).innerText();
 const rent = admin.locator("form:has([name=phone])"); ok("the school can pay now by phone", await rent.isVisible());
 await rent.locator("select[name=plan]").selectOption({ index: 1 }); await rent.locator("[name=phone]").fill("0712345678"); await click(admin, rent.locator("button"));

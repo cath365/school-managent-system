@@ -27,7 +27,7 @@ type SetupProvider = { id: string; label: string; note: string; settings: { key:
 /** Shows only the boxes the chosen service needs. Saved secrets are never sent to the page. */
 export function MomoFields({ providers, current, values, saved, words, children }: {
   providers: SetupProvider[]; current: string; values: Record<string, string>; saved: string[]; children?: ReactNode;
-  words: { service: string; off: string; live: string; liveHint: string; keep: string; practiceWarn?: string };
+  words: { service: string; off: string; live: string; liveHint: string; keep: string };
 }) {
   const [pick, setPick] = useState(current); const p = providers.find((x) => x.id === pick);
   return <>
@@ -39,7 +39,6 @@ export function MomoFields({ providers, current, values, saved, words, children 
         {x.hint && <p className="hint">{x.hint}</p>}</div>)}
     </div>
     {p && <p className="muted small">{p.note}</p>}
-    {pick === "practice" && words.practiceWarn && <p className="note bad">{words.practiceWarn}</p>}
     {p && pick !== "practice" && <label className="check"><input type="checkbox" name="live" defaultChecked={values.__live === "1"} /> {words.live} <span className="muted small">{words.liveHint}</span></label>}
     {children}
   </>;

@@ -11,7 +11,7 @@ export const Empty = ({ children }: { children: ReactNode }) => <div className="
 export function Field({ label, children, hint, wide, required, id }: { label: string; children: ReactNode; hint?: string; wide?: boolean; required?: boolean; id?: string }) {
   return <div className={wide ? "wide" : undefined}><label htmlFor={id}>{label}{required && <span className="req" aria-hidden> *</span>}</label>{children}{hint && <p className="hint">{hint}</p>}</div>;
 }
-export const Input = ({ label, hint, wide, ...p }: { label: string; hint?: string; wide?: boolean } & React.InputHTMLAttributes<HTMLInputElement>) => <Field label={label} hint={hint} wide={wide} required={p.required} id={`f-${p.name}`}><input id={`f-${p.name}`} {...p} /></Field>;
+export const Input = ({ label, hint, wide, ...p }: { label: string; hint?: string; wide?: boolean } & React.InputHTMLAttributes<HTMLInputElement>) => <Field label={label} hint={hint} wide={wide} required={p.required} id={p.id ?? `f-${p.name}`}><input id={`f-${p.name}`} {...p} /></Field>;
 export const Area = ({ label, hint, wide = true, ...p }: { label: string; hint?: string; wide?: boolean } & React.TextareaHTMLAttributes<HTMLTextAreaElement>) => <Field label={label} hint={hint} wide={wide} required={p.required} id={`f-${p.name}`}><textarea id={`f-${p.name}`} {...p} /></Field>;
 export function Select({ label, hint, wide, options, blank, ...p }: { label: string; hint?: string; wide?: boolean; blank?: string; options: { id: string; label: string }[] | Record<string, string> } & React.SelectHTMLAttributes<HTMLSelectElement>) {
   const list = Array.isArray(options) ? options : Object.entries(options).map(([id, l]) => ({ id, label: l }));

@@ -119,3 +119,4 @@ footer.foot { border-top: 1px solid var(--line); padding: 1.6rem 0; color: var(-
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
 .legal { max-width: 46rem; display: grid; gap: .9rem; line-height: 1.6; } .legal h1 { font-size: clamp(1.8rem, 4vw, 2.4rem); letter-spacing: -.02em; } .legal h2 { font-size: 1.25rem; margin-top: 1.2rem; } .legal ul { list-style: disc; padding-left: 1.3rem; display: grid; gap: .45rem; } .legal a { color: var(--brand, inherit); }
 footer.foot .row { gap: 1rem; }
+.pay-service + .pay-service { border-top: 1px solid var(--line); padding-top: 1.2rem; margin-top: .4rem; } .pay-service summary { cursor: pointer; font-weight: 500; color: var(--brand-dark); }
