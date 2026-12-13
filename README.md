@@ -50,6 +50,18 @@ Then open http://localhost:3000. Press Ctrl+C in the terminal to stop it.
 - A school that has paid before gets 5 extra days before it closes.
 - You can also extend a trial, record a cash payment, pause a school, or sign in to help (the school sees this in its activity log).
 
+## Backups
+
+`scripts/backup.ts` saves the whole online database and every uploaded file to a folder on your computer. It only reads, checks the copy it wrote, and keeps the newest 30. If it can't finish, it leaves a note on the desktop.
+
+    node scripts/run.mjs tsx scripts/backup.ts --env .env --out C:/Users/you/SchoolBackups
+
+`scripts/restore.ts` puts a backup into an **empty** database, and refuses one that is in use. With `DATABASE_URL` empty it fills a local copy that you can open and look at:
+
+    node scripts/run.mjs tsx --require ./tests/setup.cjs scripts/restore.ts C:/Users/you/SchoolBackups/school-backup-....gz
+
+The backups hold personal details and login data, so keep the folder private.
+
 ## Mobile money
 
 The system works with **M-Pesa** (Safaricom Daraja), **MTN Mobile Money** (MoMo Collections) and **Airtel Money** (Airtel Africa). The payer types their number, a request comes to their phone, they enter their PIN, and the payment is recorded by itself.

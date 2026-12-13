@@ -5,6 +5,7 @@ import os from "node:os";
 import { createHash } from "node:crypto";
 import type { PgDatabase } from "drizzle-orm/pg-core";
 import * as schema from "./schema";
+import { connection } from "./tls";
 
 export * as s from "./schema";
 export type DB = PgDatabase<any, typeof schema>;
@@ -26,7 +27,7 @@ async function connect(): Promise<DB> {
   if (url) {
     const { Pool } = await import("pg");
     const { drizzle } = await import("drizzle-orm/node-postgres");
-    const pool = new Pool({ connectionString: url, max: Number(process.env.DATABASE_POOL ?? 10) });
+    const pool = new Pool({ ...connection(url), max: Number(process.env.DATABASE_POOL ?? 10) });
     const db = drizzle(pool, { schema });
     if (await migrationWaiting(pool, migrationsFolder)) await migrateLocked(process.env.DATABASE_MIGRATE_URL || url, migrationsFolder);
     return db as unknown as DB;
@@ -58,7 +59,7 @@ async function migrateLocked(url: string, folder: string) {
   const { Pool } = await import("pg");
   const { drizzle } = await import("drizzle-orm/node-postgres");
   const { migrate } = await import("drizzle-orm/node-postgres/migrator");
-  const pool = new Pool({ connectionString: url, max: 2 });
+  const pool = new Pool({ ...connection(url), max: 2 });
   try {
     const gate = await pool.connect();
     try {
