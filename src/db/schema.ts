@@ -546,3 +546,37 @@ export const certificates = pgTable("certificates", {
   ...base(), name: text("name").notNull(), heading: text("heading").notNull(), body: text("body").notNull(),
   signatory: text("signatory"),
 }, bySchool("certificates"));
+
+/* ---------------------------------------------------------------- mobile money */
+
+/** Where mobile money goes. One row per school (fees), and one with no school for the platform owner (rent). */
+export const momoAccounts = pgTable("momo_accounts", {
+  id: id(),
+  schoolId: uuid("school_id").references(() => schools.id, { onDelete: "cascade" }), // null = the platform owner
+  provider: text("provider").notNull().default("off"), // off | practice | mpesa | mtn | airtel
+  live: boolean("live").notNull().default(false), // false = the provider's test system
+  settings: jsonb("settings").$type<Record<string, string>>().notNull().default({}),
+  numbers: text("numbers"), // numbers payers can send money to by themselves
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("momo_accounts_school_uq").on(t.schoolId)]);
+
+/** A request sent to a payer's phone, or a payment a parent reported with its transaction code. */
+export const momoPayments = pgTable("momo_payments", {
+  ...base(),
+  kind: text("kind").notNull(), // fee | rent
+  provider: text("provider").notNull(), // practice | mpesa | mtn | airtel | manual
+  status: text("status").notNull().default("waiting"), // waiting | paid | failed
+  phone: text("phone").notNull(),
+  amount: money("amount").notNull(),
+  currency: text("currency").notNull(),
+  invoiceId: uuid("invoice_id").references(() => invoices.id, { onDelete: "no action" }),
+  planId: uuid("plan_id").references(() => plans.id, { onDelete: "set null" }),
+  cycle: text("cycle"),
+  outsideId: text("outside_id"), // the provider's id for the request
+  receipt: text("receipt"), // the provider's transaction number
+  message: text("message"),
+  token: text("token").notNull(), // secret part of the address the provider reports back to
+  userId: uuid("user_id"), userName: text("user_name"),
+  paymentId: uuid("payment_id"), rentPaymentId: uuid("rent_payment_id"),
+  doneAt: timestamp("done_at", { withTimezone: true }),
+}, (t) => [index("momo_payments_school_idx").on(t.schoolId, t.createdAt), uniqueIndex("momo_payments_token_uq").on(t.token), index("momo_payments_invoice_idx").on(t.invoiceId)]);

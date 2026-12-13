@@ -41,11 +41,23 @@ Then open http://localhost:3000. Press Ctrl+C in the terminal to stop it.
 ## How renting works
 
 - A new school gets 30 days with everything open and no student limit. You can change the number of days in Settings.
-- The school chooses a plan, pays you by bank or mobile money, and types in the payment reference.
-- You see it under **Payments**. Confirm it and the school's time is added. Paying early never loses days.
+- The school chooses a plan and pays you in one of two ways:
+  - **By phone**, once you set up mobile money (below): a payment request comes to their phone, they enter their PIN, and their time is added by itself.
+  - **By hand**: they pay by bank or mobile money and type in the payment reference. You see it under **Payments**. Confirm it and the school's time is added.
+- Paying early never loses days.
 - When a trial ends without payment, the school closes but its records are kept. It can still pay, ask for help and download its data.
 - A school that has paid before gets 5 extra days before it closes.
 - You can also extend a trial, record a cash payment, pause a school, or sign in to help (the school sees this in its activity log).
+
+## Mobile money
+
+The system works with **M-Pesa** (Safaricom Daraja), **MTN Mobile Money** (MoMo Collections) and **Airtel Money** (Airtel Africa). The payer types their number, a request comes to their phone, they enter their PIN, and the payment is recorded by itself.
+
+- **Your rent:** in the owner panel, open **Settings → Mobile money**. Schools then see **Pay now with mobile money** on their Subscription page.
+- **School fees:** each school's administrator opens **Fees and accounts → Mobile money** and enters the school's own keys. Parents then see **Pay with mobile money** on every unpaid invoice, and the accountant can send the request from the invoice too. The school can also list numbers parents send money to by themselves. A parent then types the transaction code, and the accountant confirms it on the Mobile money page.
+- **Keys:** each service gives you keys on its developer website. Leave **Real payments** unticked while you use its test keys, and tick it when you get the live ones. The account's currency must match the currency you charge in (M-Pesa is KES only).
+- **Practice mode** lets you try everything without real money: you answer the "phone" on the screen. Turn it off before real use, because practice payments count as paid.
+- **Online:** set `APP_URL` to your https address (for example `https://school.example.com`), so the services can report back when a payment finishes. Without it the system still asks the service every few seconds while the page is open.
 
 ## Put it online
 
@@ -62,7 +74,8 @@ Without `DATABASE_URL` the data stays in the `.data` folder, which is right for 
 
 These need an account with an outside company:
 
-- Automatic card or mobile-money payments. You confirm payments by hand.
+- Card payments.
+- Mobile money services other than M-Pesa, MTN and Airtel. For those, parents send the transaction code and the school confirms it.
 - Sending email or SMS. Messages and notices are read inside the system, and an administrator gives out new passwords.
 
 ## For a developer
@@ -77,6 +90,7 @@ Next.js, React, TypeScript, Drizzle ORM and PostgreSQL (PGlite when running loca
 | `npm run db:generate` | Makes a migration after a change in `src/db/schema.ts` |
 | `node tests/flows.mjs http://localhost:3000` | Plays through a school's first term in Chrome. Needs fresh demo data |
 | `node tests/forms.mjs http://localhost:3000` | Saves, edits and removes every kind of record. Needs fresh demo data |
+| `node tests/momo.mjs http://localhost:3000` | Pays fees and rent by mobile money in practice mode. Needs fresh demo data |
 | `node tests/crawl.mjs http://localhost:3000 [role] [phone]` | Opens every page as every role in Chrome |
 
 Most record screens come from one list, `src/lib/resources.ts`. Add a record type there and it gets its list, form, search and export. Every table has a `school_id`, and every query must use it.

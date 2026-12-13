@@ -1,0 +1,238 @@
+import "server-only";
+import { randomBytes, randomUUID } from "node:crypto";
+import { and, eq, isNull, sql } from "drizzle-orm";
+import { s, type DB } from "@/db";
+import { UserError, nextNumber } from "@/lib/core";
+import { nextPeriod, type Cycle } from "@/lib/access";
+import { today } from "@/lib/format";
+
+/* Mobile money: a payment request goes to the payer's phone, they enter their PIN, and the money is recorded by itself.
+   Schools use it for school fees (their own account) and the platform owner for rent (the account with no school). */
+
+export type Account = typeof s.momoAccounts.$inferSelect;
+export type MomoRow = typeof s.momoPayments.$inferSelect;
+export type Provider = "practice" | "mpesa" | "mtn" | "airtel";
+type Setting = { key: string; label: string; hint?: string; secret?: boolean; optional?: boolean };
+
+export const PROVIDERS: Record<Provider, { label: string; note: string; settings: Setting[] }> = {
+  practice: { label: "Practice (no real money)", note: "Try it out safely. No money moves: the payer's answer is given on the screen instead of on a phone.", settings: [] },
+  mpesa: {
+    label: "M-Pesa (Safaricom)", note: "Needs an M-Pesa paybill or till number and an app on Safaricom's Daraja website. Amounts are in KES.",
+    settings: [
+      { key: "consumerKey", label: "Consumer key" }, { key: "consumerSecret", label: "Consumer secret", secret: true },
+      { key: "shortcode", label: "Business short code", hint: "Your paybill number, or the head office number of a till" },
+      { key: "passkey", label: "Passkey", secret: true },
+      { key: "till", label: "Till number", hint: "Only for Buy Goods. Leave empty for a paybill.", optional: true },
+    ],
+  },
+  mtn: {
+    label: "MTN Mobile Money", note: "Needs a Collections account from MTN's MoMo developer website.",
+    settings: [
+      { key: "subscriptionKey", label: "Collections subscription key", secret: true }, { key: "apiUser", label: "API user" }, { key: "apiKey", label: "API key", secret: true },
+      { key: "environment", label: "Target environment", hint: "Given by MTN, such as mtnzambia or mtnuganda. For testing: sandbox" },
+      { key: "currency", label: "Currency", hint: "Such as ZMW, UGX or GHS" },
+      { key: "countryCode", label: "Country dialling code", hint: "Such as 260, 256 or 233" },
+    ],
+  },
+  airtel: {
+    label: "Airtel Money", note: "Needs a merchant app from Airtel's Africa developer website.",
+    settings: [
+      { key: "clientId", label: "Client ID" }, { key: "clientSecret", label: "Client secret", secret: true },
+      { key: "country", label: "Country", hint: "Two letters, such as ZM, KE, TZ or UG" },
+      { key: "currency", label: "Currency", hint: "Such as ZMW, KES, TZS or UGX" },
+      { key: "countryCode", label: "Country dialling code", hint: "Such as 260, 254, 255 or 256" },
+    ],
+  },
+};
+export const isProvider = (p: string): p is Provider => p in PROVIDERS;
+export const ready = (a: Account | null): a is Account & { provider: Provider } => !!a && isProvider(a.provider);
+
+export async function momoAccount(db: DB, schoolId: string | null) {
+  const [a] = await db.select().from(s.momoAccounts).where(schoolId ? eq(s.momoAccounts.schoolId, schoolId) : isNull(s.momoAccounts.schoolId)).limit(1);
+  return a ?? null;
+}
+
+/** Saves the settings. A secret left empty keeps the one saved before. */
+export async function saveAccount(db: DB, schoolId: string | null, f: FormData) {
+  const text = (k: string, max = 300) => String(f.get(k) ?? "").trim().slice(0, max);
+  const provider = text("provider", 20); if (provider !== "off" && !isProvider(provider)) throw new UserError("Choose a mobile money service.");
+  const old = await momoAccount(db, schoolId); const settings: Record<string, string> = {};
+  if (isProvider(provider)) for (const x of PROVIDERS[provider].settings) {
+    const v = text(`set_${x.key}`) || (x.secret && old?.provider === provider ? old.settings[x.key] ?? "" : "");
+    if (!v && !x.optional) throw new UserError(`${x.label} is required.`);
+    settings[x.key] = v;
+  }
+  if (provider === "mtn" || provider === "airtel") {
+    settings.currency = settings.currency.toUpperCase(); settings.countryCode = settings.countryCode.replace(/\D/g, "");
+    if (!/^[A-Z]{3}$/.test(settings.currency)) throw new UserError("Currency: use the three-letter code, such as ZMW.");
+    if (!/^\d{1,4}$/.test(settings.countryCode)) throw new UserError("Country dialling code: digits only, such as 260.");
+  }
+  if (provider === "airtel") { settings.country = settings.country.toUpperCase(); if (!/^[A-Z]{2}$/.test(settings.country)) throw new UserError("Country: use the two-letter code, such as ZM."); }
+  const v = { provider, live: f.get("live") === "on", settings, numbers: text("numbers", 1000) || null, updatedAt: new Date() };
+  if (old) await db.update(s.momoAccounts).set(v).where(eq(s.momoAccounts.id, old.id)); else await db.insert(s.momoAccounts).values({ schoolId, ...v });
+  return (await momoAccount(db, schoolId))!;
+}
+
+/** The currency the account takes, or null when any currency works. */
+export function accountCurrency(a: Account) {
+  if (a.provider === "mpesa") return "KES";
+  if ((a.provider === "mtn" || a.provider === "airtel") && !(a.provider === "mtn" && !a.live)) return a.settings.currency; // MTN's sandbox takes EUR only, so it isn't checked
+  return null;
+}
+
+/** A phone number with its country code and no "+", such as 254712345678. */
+export function intlPhone(raw: string, code: string) {
+  let d = raw.replace(/[\s\-().]/g, "");
+  if (d.startsWith("+")) d = d.slice(1); else if (d.startsWith("00")) d = d.slice(2); else if (d.startsWith("0")) d = code + d.slice(1); else if (!(d.startsWith(code) && d.length >= code.length + 8)) d = code + d;
+  return /^\d{10,15}$/.test(d) ? d : null;
+}
+const dialCode = (a: Account) => (a.provider === "mpesa" ? "254" : a.settings.countryCode || "");
+export function payerPhone(a: Account, raw: string) {
+  const code = dialCode(a); const p = code ? intlPhone(raw, code) : (raw.replace(/[^\d]/g, "").length >= 7 ? raw.replace(/[^\d+]/g, "") : null);
+  if (!p || (a.provider === "mpesa" && !/^254\d{9}$/.test(p)) || (code && !p.startsWith(code))) throw new UserError("Enter a valid mobile money number, such as 0712 345 678.");
+  return p;
+}
+
+/* -------------------------------------------------------------- talking to the services */
+
+const BASE: Record<Exclude<Provider, "practice">, [string, string]> = {
+  mpesa: ["https://sandbox.safaricom.co.ke", "https://api.safaricom.co.ke"],
+  mtn: ["https://sandbox.momodeveloper.mtn.com", "https://proxy.momoapi.mtn.com"],
+  airtel: ["https://openapiuat.airtel.africa", "https://openapi.airtel.africa"],
+};
+// MOMO_TEST_URL is only for the automatic tests, which answer in place of the real services.
+const base = (a: Account) => process.env.MOMO_TEST_URL || BASE[a.provider as Exclude<Provider, "practice">][a.live ? 1 : 0];
+const NAME: Record<string, string> = { mpesa: "M-Pesa", mtn: "MTN Mobile Money", airtel: "Airtel Money" };
+
+async function call(url: string, init: RequestInit) {
+  let res: Response;
+  try { res = await fetch(url, { ...init, signal: AbortSignal.timeout(25_000), cache: "no-store" }); } catch { throw new UserError("Couldn't reach the mobile money service. Check the internet connection and try again."); }
+  const text = await res.text(); let body: any = null; try { body = text ? JSON.parse(text) : null; } catch { body = { message: text.slice(0, 200) }; }
+  return { status: res.status, body };
+}
+const b64 = (x: string) => Buffer.from(x).toString("base64");
+const refused = (a: Account, why: unknown) => new UserError(`${NAME[a.provider]}: ${String(why || "the request was refused").slice(0, 200)}`);
+
+const tokens = new Map<string, { token: string; until: number }>();
+async function token(a: Account) {
+  const key = `${a.id}:${a.updatedAt.getTime()}`; const hit = tokens.get(key); if (hit && hit.until > Date.now()) return hit.token;
+  const x = a.settings; let r;
+  if (a.provider === "mpesa") r = await call(`${base(a)}/oauth/v1/generate?grant_type=client_credentials`, { headers: { Authorization: `Basic ${b64(`${x.consumerKey}:${x.consumerSecret}`)}` } });
+  else if (a.provider === "mtn") r = await call(`${base(a)}/collection/token/`, { method: "POST", headers: { Authorization: `Basic ${b64(`${x.apiUser}:${x.apiKey}`)}`, "Ocp-Apim-Subscription-Key": x.subscriptionKey } });
+  else r = await call(`${base(a)}/auth/oauth2/token`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "*/*" }, body: JSON.stringify({ client_id: x.clientId, client_secret: x.clientSecret, grant_type: "client_credentials" }) });
+  const t = r.body?.access_token; if (r.status >= 300 || !t) throw new UserError(`${NAME[a.provider]} did not accept the keys. Check them in the mobile money settings.`);
+  tokens.set(key, { token: t, until: Date.now() + Math.max(60, Number(r.body.expires_in) || 3000) * 1000 - 60_000 }); return t as string;
+}
+/** Checks that the keys work. */
+export async function testAccount(a: Account) { if (a.provider !== "practice") await token(a); }
+
+const kenyaNow = () => new Date(Date.now() + 3 * 3_600_000).toISOString().replace(/\D/g, "").slice(0, 14);
+const mpesaPassword = (a: Account, ts: string) => b64(`${a.settings.shortcode}${a.settings.passkey}${ts}`);
+
+/** Sends the request to the phone. Returns the service's id for it. */
+export async function startRequest(a: Account, v: { phone: string; amount: number; currency: string; reference: string; about: string; callback: string }): Promise<string> {
+  const x = a.settings;
+  if (a.provider === "practice") return `PRACTICE-${randomBytes(4).toString("hex").toUpperCase()}`;
+  const auth = `Bearer ${await token(a)}`;
+  if (a.provider === "mpesa") {
+    const ts = kenyaNow();
+    const r = await call(`${base(a)}/mpesa/stkpush/v1/processrequest`, { method: "POST", headers: { Authorization: auth, "Content-Type": "application/json" }, body: JSON.stringify({
+      BusinessShortCode: x.shortcode, Password: mpesaPassword(a, ts), Timestamp: ts, TransactionType: x.till ? "CustomerBuyGoodsOnline" : "CustomerPayBillOnline",
+      Amount: Math.round(v.amount), PartyA: v.phone, PartyB: x.till || x.shortcode, PhoneNumber: v.phone, CallBackURL: v.callback, AccountReference: v.reference.slice(0, 12), TransactionDesc: v.about.slice(0, 13),
+    }) });
+    if (String(r.body?.ResponseCode) !== "0" || !r.body?.CheckoutRequestID) throw refused(a, r.body?.errorMessage ?? r.body?.ResponseDescription);
+    return r.body.CheckoutRequestID;
+  }
+  if (a.provider === "mtn") {
+    const id = randomUUID();
+    const r = await call(`${base(a)}/collection/v1_0/requesttopay`, { method: "POST", headers: { Authorization: auth, "X-Reference-Id": id, "X-Target-Environment": x.environment, "Ocp-Apim-Subscription-Key": x.subscriptionKey, "Content-Type": "application/json", ...(v.callback.startsWith("https:") ? { "X-Callback-Url": v.callback } : {}) },
+      body: JSON.stringify({ amount: String(v.amount), currency: a.live ? x.currency : x.currency || "EUR", externalId: v.reference, payer: { partyIdType: "MSISDN", partyId: v.phone }, payerMessage: v.about.slice(0, 160), payeeNote: v.about.slice(0, 160) }) });
+    if (r.status !== 202) throw refused(a, r.body?.message ?? r.body?.code);
+    return id;
+  }
+  const id = randomBytes(8).toString("hex").toUpperCase();
+  const r = await call(`${base(a)}/merchant/v1/payments/`, { method: "POST", headers: { Authorization: auth, "X-Country": x.country, "X-Currency": x.currency, "Content-Type": "application/json", Accept: "*/*" },
+    body: JSON.stringify({ reference: v.about.slice(0, 64), subscriber: { country: x.country, currency: x.currency, msisdn: v.phone.slice(x.countryCode.length) }, transaction: { amount: v.amount, country: x.country, currency: x.currency, id } }) });
+  if (r.status >= 300 || r.body?.status?.success !== true) throw refused(a, r.body?.status?.message ?? r.body?.message);
+  return id;
+}
+
+type Result = { status: "waiting" | "paid" | "failed"; receipt?: string | null; message?: string | null };
+/** Asks the service how the request went. */
+export async function checkRequest(a: Account, outsideId: string): Promise<Result> {
+  const x = a.settings; const auth = `Bearer ${await token(a)}`;
+  if (a.provider === "mpesa") {
+    const ts = kenyaNow();
+    const r = await call(`${base(a)}/mpesa/stkpushquery/v1/query`, { method: "POST", headers: { Authorization: auth, "Content-Type": "application/json" }, body: JSON.stringify({ BusinessShortCode: x.shortcode, Password: mpesaPassword(a, ts), Timestamp: ts, CheckoutRequestID: outsideId }) });
+    const code = r.body?.ResultCode; if (code === undefined || code === null) return { status: "waiting" }; // still being processed
+    return String(code) === "0" ? { status: "paid" } : { status: "failed", message: r.body?.ResultDesc ?? null };
+  }
+  if (a.provider === "mtn") {
+    const r = await call(`${base(a)}/collection/v1_0/requesttopay/${encodeURIComponent(outsideId)}`, { headers: { Authorization: auth, "X-Target-Environment": x.environment, "Ocp-Apim-Subscription-Key": x.subscriptionKey } });
+    const st = String(r.body?.status ?? "").toUpperCase(); const why = r.body?.reason; const reason = typeof why === "string" ? why : why?.message ?? why?.code ?? null;
+    if (st === "SUCCESSFUL") return { status: "paid", receipt: r.body.financialTransactionId ?? null };
+    if (["FAILED", "REJECTED", "TIMEOUT"].includes(st)) return { status: "failed", message: reason ? String(reason).replace(/_/g, " ").toLowerCase() : null };
+    return { status: "waiting" };
+  }
+  const r = await call(`${base(a)}/standard/v1/payments/${encodeURIComponent(outsideId)}`, { headers: { Authorization: auth, "X-Country": x.country, "X-Currency": x.currency, Accept: "*/*" } });
+  const tr = r.body?.data?.transaction;
+  if (tr?.status === "TS") return { status: "paid", receipt: tr.airtel_money_id ?? null };
+  if (tr?.status === "TF") return { status: "failed", message: tr.message ?? null };
+  return { status: "waiting" };
+}
+
+/** M-Pesa sends its receipt number only in its report. The report itself isn't trusted: the payment is still checked with M-Pesa. */
+export function mpesaReceipt(body: any, outsideId: string | null) {
+  const cb = body?.Body?.stkCallback; if (!cb || cb.CheckoutRequestID !== outsideId) return null;
+  const item = (cb.CallbackMetadata?.Item ?? []).find((i: any) => i?.Name === "MpesaReceiptNumber");
+  return typeof item?.Value === "string" && /^[A-Z0-9]{6,20}$/.test(item.Value) ? item.Value : null;
+}
+
+/* -------------------------------------------------------------- recording the result */
+
+export const newToken = () => randomBytes(24).toString("base64url");
+
+/** Records the outcome once. A paid fee becomes a receipt; paid rent extends the school's time. */
+export async function settle(db: DB, id: string, outcome: { paid: boolean; receipt?: string | null; message?: string | null; by?: { id: string; name: string } }) {
+  return db.transaction(async (tx) => {
+    const t = tx as unknown as DB;
+    const [m] = await t.select().from(s.momoPayments).where(eq(s.momoPayments.id, id)).for("update");
+    if (!m || m.status !== "waiting") return m;
+    const done = { doneAt: new Date(), receipt: outcome.receipt ?? m.receipt };
+    const log = (action: string, detail: string) => t.insert(s.auditLog).values({ schoolId: m.schoolId, userId: outcome.by?.id ?? m.userId, userName: outcome.by?.name ?? "Mobile money", action, detail: detail.slice(0, 500) });
+    if (!outcome.paid) {
+      const [r] = await t.update(s.momoPayments).set({ ...done, status: "failed", message: outcome.message?.slice(0, 300) ?? null }).where(eq(s.momoPayments.id, id)).returning(); return r;
+    }
+    const [school] = await t.select().from(s.schools).where(eq(s.schools.id, m.schoolId)).for("update");
+    const reference = done.receipt ?? m.outsideId;
+    if (m.kind === "fee") {
+      const [inv] = await t.select().from(s.invoices).where(and(eq(s.invoices.id, m.invoiceId!), eq(s.invoices.schoolId, m.schoolId))).for("update");
+      const [p] = await t.insert(s.payments).values({ schoolId: m.schoolId, invoiceId: inv.id, studentId: inv.studentId, number: await nextNumber(t, m.schoolId, "receipt", "RCT-"), amount: m.amount, method: "mobile", reference, paidOn: today(school.timezone), receivedBy: outcome.by?.name ?? "Mobile money" }).returning();
+      await t.update(s.invoices).set({ paid: sql`${s.invoices.paid} + ${m.amount}` }).where(eq(s.invoices.id, inv.id));
+      await log("Received a payment", `${p.number}, ${m.currency} ${m.amount} by mobile money`);
+      const [r] = await t.update(s.momoPayments).set({ ...done, status: "paid", paymentId: p.id }).where(eq(s.momoPayments.id, id)).returning(); return r;
+    }
+    const [plan] = m.planId ? await t.select().from(s.plans).where(eq(s.plans.id, m.planId)) : [];
+    const period = nextPeriod(school, m.cycle as Cycle);
+    const [rp] = await t.insert(s.rentPayments).values({ schoolId: m.schoolId, planId: m.planId, planName: plan?.name ?? "Plan", cycle: m.cycle!, amount: m.amount, currency: m.currency, method: "mobile", reference, status: "approved", decidedAt: new Date(), periodStart: period.start, periodEnd: period.end, note: "Paid by mobile money" }).returning();
+    await t.update(s.schools).set({ planId: m.planId ?? school.planId, paidUntil: period.end }).where(eq(s.schools.id, school.id));
+    await log("Paid the subscription by mobile money", `${rp.planName}, ${m.currency} ${m.amount}`);
+    const [r] = await t.update(s.momoPayments).set({ ...done, status: "paid", rentPaymentId: rp.id }).where(eq(s.momoPayments.id, id)).returning(); return r;
+  });
+}
+
+const lastCheck = new Map<string, number>();
+const GIVE_UP = 60 * 60_000;
+/** Asks the service about a request that is still waiting, and records the answer. */
+export async function refresh(db: DB, m: MomoRow): Promise<MomoRow> {
+  if (m.status !== "waiting" || m.provider === "manual") return m;
+  const old = Date.now() - m.createdAt.getTime() > GIVE_UP;
+  if (m.provider === "practice") return old ? settle(db, m.id, { paid: false, message: "Nobody answered on the phone." }) : m;
+  if ((lastCheck.get(m.id) ?? 0) > Date.now() - 3000) return m; lastCheck.set(m.id, Date.now());
+  const a = await momoAccount(db, m.kind === "rent" ? null : m.schoolId);
+  if (!a || a.provider !== m.provider || !m.outsideId) return settle(db, m.id, { paid: false, message: "The mobile money settings were changed before this payment finished, so it can't be checked. Look at your mobile money statement." });
+  let r: Result; try { r = await checkRequest(a, m.outsideId); } catch { return m; } // try again later
+  if (r.status === "paid") return settle(db, m.id, { paid: true, receipt: r.receipt });
+  if (r.status === "failed") return settle(db, m.id, { paid: false, message: r.message ?? "The payment did not go through." });
+  return old ? settle(db, m.id, { paid: false, message: "Nobody answered on the phone." }) : m;
+}

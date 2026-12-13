@@ -225,7 +225,7 @@ export const RESOURCES: Record<string, Resource> = Object.fromEntries(list.map((
 
 export const TONE: Record<string, string> = {
   active: "good", approved: "good", admitted: "good", settled: "good", closed: "good", taught: "good", praise: "good", good: "good", present: "good", paid: "good", answered: "good",
-  pending: "warn", new: "warn", open: "warn", interview: "warn", working: "warn", late: "warn", fair: "warn", planned: "warn", contacted: "warn", partial: "warn", grace: "warn", concern: "warn",
+  pending: "warn", waiting: "warn", new: "warn", open: "warn", interview: "warn", working: "warn", late: "warn", fair: "warn", planned: "warn", contacted: "warn", partial: "warn", grace: "warn", concern: "warn",
   trial: "info", alumni: "info", excused: "info", left: "mute", cancelled: "mute", disposed: "mute",
-  rejected: "bad", incident: "bad", repair: "bad", absent: "bad", expired: "bad", suspended: "bad", unpaid: "bad", overdue: "bad",
+  rejected: "bad", failed: "bad", incident: "bad", repair: "bad", absent: "bad", expired: "bad", suspended: "bad", unpaid: "bad", overdue: "bad",
 };

@@ -131,3 +131,71 @@ test("money shows cents only when there are some", async () => {
   const { fmtMoney } = await import("../src/lib/format");
   assert.equal(fmtMoney(3612.5, "USD"), "USD 3,612.50"); assert.equal(fmtMoney(1500, "USD"), "USD 1,500"); assert.equal(fmtMoney(0.1 + 0.2, "USD"), "USD 0.30");
 });
+
+/* ------------------------------------------------------------------ mobile money */
+test("mobile money numbers are written the way the services want them", async () => {
+  const { intlPhone } = await import("../src/lib/momo");
+  assert.equal(intlPhone("0712 345 678", "254"), "254712345678"); assert.equal(intlPhone("+260 97-123-4567", "260"), "260971234567");
+  assert.equal(intlPhone("712345678", "254"), "254712345678"); assert.equal(intlPhone("254712345678", "254"), "254712345678"); assert.equal(intlPhone("12", "254"), null);
+});
+
+test("M-Pesa, MTN and Airtel requests are sent, checked and recorded once", async (t) => {
+  const http = await import("node:http"); const seen: Record<string, any> = {}; let polls = 0;
+  const server = http.createServer((req, res) => {
+    let raw = ""; req.on("data", (c) => (raw += c)); req.on("end", () => {
+      const body = raw ? JSON.parse(raw) : null; const send = (code: number, x: unknown) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(x === undefined ? "" : JSON.stringify(x)); };
+      const u = req.url ?? ""; seen[u.split("?")[0]] = { body, headers: req.headers };
+      if (u.startsWith("/oauth/v1/generate")) return req.headers.authorization === `Basic ${Buffer.from("ck:cs").toString("base64")}` ? send(200, { access_token: "MP", expires_in: "3599" }) : send(400, { errorMessage: "Invalid credentials" });
+      if (u === "/mpesa/stkpush/v1/processrequest") return send(200, { MerchantRequestID: "m1", CheckoutRequestID: "ws_CO_1", ResponseCode: "0", ResponseDescription: "Success" });
+      if (u === "/mpesa/stkpushquery/v1/query") return ++polls === 1 ? send(500, { errorCode: "500.001.1001", errorMessage: "The transaction is being processed" }) : send(200, { ResponseCode: "0", ResultCode: "0", ResultDesc: "Processed" });
+      if (u === "/collection/token/") return send(200, { access_token: "MT", expires_in: 3600 });
+      if (u === "/collection/v1_0/requesttopay") return send(202, undefined);
+      if (u.startsWith("/collection/v1_0/requesttopay/")) return send(200, { status: "SUCCESSFUL", financialTransactionId: "MTN777" });
+      if (u === "/auth/oauth2/token") return send(200, { access_token: "AT", expires_in: "180" });
+      if (u === "/merchant/v1/payments/") return send(200, { data: { transaction: { id: body.transaction.id, status: "Success." } }, status: { success: true, message: "Success." } });
+      if (u.startsWith("/standard/v1/payments/")) return send(200, { data: { transaction: { status: "TF", message: "Not enough money" } }, status: { success: true } });
+      send(404, { message: "no" });
+    });
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); t.after(() => server.close());
+  process.env.MOMO_TEST_URL = `http://127.0.0.1:${(server.address() as any).port}`;
+  const { db, s, eq, a, b } = await world("iota", "kappa"); const M = await import("../src/lib/momo");
+  const setup = (o: Record<string, string>) => { const f = new FormData(); for (const [k, v] of Object.entries(o)) f.set(k.startsWith("provider") ? k : `set_${k}`, v); return f; };
+
+  // A school's fees through M-Pesa: the request, a check while it is still running, the paid result, and one receipt only.
+  const mp = await M.saveAccount(db, a.sid, setup({ provider: "mpesa", consumerKey: "ck", consumerSecret: "cs", shortcode: "174379", passkey: "pk" }));
+  await M.testAccount(mp); assert.equal((await M.saveAccount(db, a.sid, setup({ provider: "mpesa", consumerKey: "ck", shortcode: "174379" }))).settings.passkey, "pk", "an empty secret keeps the saved one");
+  await assert.rejects(M.testAccount(await M.saveAccount(db, b.sid, setup({ provider: "mpesa", consumerKey: "bad", consumerSecret: "cs", shortcode: "1", passkey: "p" }))), /did not accept the keys/);
+  const [cls] = await db.insert(s.classes).values({ schoolId: a.sid, name: "Class", level: 1 }).returning();
+  const [st] = await db.insert(s.students).values({ schoolId: a.sid, admissionNo: "A1", firstName: "Pay", lastName: "Er", classId: cls.id, status: "active", admittedOn: "2026-01-01" } as any).returning();
+  const [inv] = await db.insert(s.invoices).values({ schoolId: a.sid, studentId: st.id, number: "INV-1", title: "Term", issuedOn: "2026-06-01", dueOn: "2026-06-30", total: 1000 }).returning();
+  const acc = (await M.momoAccount(db, a.sid))!; const phone = M.payerPhone(acc, "0712345678");
+  const outsideId = await M.startRequest(acc, { phone, amount: 600, currency: "KES", reference: "INV-1", about: "Fees", callback: "https://x.test/momo/t" });
+  const sent = seen["/mpesa/stkpush/v1/processrequest"].body; assert.equal(outsideId, "ws_CO_1"); assert.equal(sent.PartyA, "254712345678"); assert.equal(sent.Amount, 600); assert.equal(sent.TransactionType, "CustomerPayBillOnline");
+  assert.equal(Buffer.from(sent.Password, "base64").toString(), `174379pk${sent.Timestamp}`);
+  const [m] = await db.insert(s.momoPayments).values({ schoolId: a.sid, kind: "fee", provider: "mpesa", phone, amount: 600, currency: "KES", invoiceId: inv.id, outsideId, token: M.newToken() }).returning();
+  assert.equal(M.mpesaReceipt({ Body: { stkCallback: { CheckoutRequestID: "ws_CO_1", CallbackMetadata: { Item: [{ Name: "MpesaReceiptNumber", Value: "QGH12345XY" }] } } } }, outsideId), "QGH12345XY");
+  assert.equal((await M.refresh(db, m)).status, "waiting", "still being processed");
+  await db.update(s.momoPayments).set({ receipt: "QGH12345XY" }).where(eq(s.momoPayments.id, m.id));
+  await new Promise((r) => setTimeout(r, 3100)); const paid = await M.refresh(db, (await db.select().from(s.momoPayments).where(eq(s.momoPayments.id, m.id)))[0]);
+  assert.equal(paid.status, "paid"); await M.settle(db, m.id, { paid: true });
+  const pays = await db.select().from(s.payments).where(eq(s.payments.invoiceId, inv.id)); assert.equal(pays.length, 1, "recorded once"); assert.equal(pays[0].reference, "QGH12345XY"); assert.equal(pays[0].method, "mobile");
+  assert.equal((await db.select().from(s.invoices).where(eq(s.invoices.id, inv.id)))[0].paid, 600);
+
+  // Rent through MTN: paid rent extends the school's time.
+  const mt = await M.saveAccount(db, null, setup({ provider: "mtn", subscriptionKey: "sk", apiUser: "u", apiKey: "k", environment: "mtnzambia", currency: "zmw", countryCode: "+260" }));
+  assert.equal(mt.settings.currency, "ZMW"); assert.equal(M.payerPhone(mt, "0971234567"), "260971234567");
+  const ref = await M.startRequest(mt, { phone: "260971234567", amount: 250, currency: "ZMW", reference: "iota", about: "Rent", callback: "http://localhost/momo/t" });
+  assert.equal(seen["/collection/v1_0/requesttopay"].headers["x-reference-id"], ref); assert.equal(seen["/collection/v1_0/requesttopay"].body.payer.partyId, "260971234567");
+  const [plan] = await db.select().from(s.plans).limit(1);
+  const [r] = await db.insert(s.momoPayments).values({ schoolId: a.sid, kind: "rent", provider: "mtn", phone: "260971234567", amount: 250, currency: "ZMW", planId: plan.id, cycle: "monthly", outsideId: ref, token: M.newToken() }).returning();
+  assert.equal((await M.refresh(db, r)).status, "paid");
+  const [school] = await db.select().from(s.schools).where(eq(s.schools.id, a.sid)); assert.ok(school.paidUntil && school.paidUntil > new Date(), "time was added");
+  const [rp] = await db.select().from(s.rentPayments).where(eq(s.rentPayments.schoolId, a.sid)); assert.equal(rp.status, "approved"); assert.equal(rp.reference, "MTN777");
+
+  // Airtel: a payment that fails leaves the invoice alone and says why.
+  const at = await M.saveAccount(db, b.sid, setup({ provider: "airtel", clientId: "c", clientSecret: "x", country: "zm", currency: "ZMW", countryCode: "260" }));
+  const aid = await M.startRequest(at, { phone: "260971234567", amount: 10, currency: "ZMW", reference: "x", about: "Fees", callback: "" }); assert.equal(seen["/merchant/v1/payments/"].body.subscriber.msisdn, "971234567");
+  assert.deepEqual(await M.checkRequest(at, aid), { status: "failed", message: "Not enough money" });
+  delete process.env.MOMO_TEST_URL;
+});
