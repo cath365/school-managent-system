@@ -8,6 +8,7 @@ import { checkStudentLimit, freeNumber } from "@/lib/engine";
 import { ALL_STAFF_ROLES, CYCLES, type Cycle } from "@/lib/access";
 import { CURRENCIES } from "@/lib/currencies";
 import { parseCsv } from "@/lib/csv";
+import { deleteFiles } from "@/lib/storage";
 import { isDay, isUuid, round2, safeTz } from "@/lib/format";
 import { LANGS } from "@/lib/i18n";
 import { guard } from "@/lib/nav";
@@ -103,7 +104,7 @@ export const saveSettings = action(async (f) => {
   if (name.length < 3) throw new UserError("Enter the school's name."); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new UserError("Enter a full email address."); if (!(currency in CURRENCIES) || !(lang in LANGS)) throw new UserError("Choose a currency and a language."); if (website && !/^https?:\/\/\S+$/i.test(website)) throw new UserError("The website must start with https://");
   const logo = await saveFile(ctx, f.get("logo"), { access: "public", image: true }); const or0 = (k: string, n = 300) => str(f, k, n) || null;
   await ctx.db.update(s.schools).set({ name, email, currency, lang, website: website || null, phone: or0("phone", 40), address: or0("address"), city: or0("city"), country: or0("country"), motto: or0("motto"), about: or0("about", 5000), timezone: safeTz(str(f, "timezone", 60)), admissionsOpen: f.get("admissionsOpen") === "on", ...(logo ? { logoId: logo } : {}) }).where(eq(s.schools.id, ctx.sid));
-  if (logo && ctx.school.logoId) await ctx.db.delete(s.files).where(and(eq(s.files.id, ctx.school.logoId), eq(s.files.schoolId, ctx.sid)));
+  if (logo && ctx.school.logoId) await deleteFiles(ctx.db, ctx.sid, [ctx.school.logoId]);
   await audit(ctx, "Changed school settings"); revalidatePath("/", "layout"); return { ok: "Settings saved." };
 });
 export const payRent = action(async (f) => {

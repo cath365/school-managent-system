@@ -4,6 +4,7 @@ import { s, type DB } from "@/db";
 import { UserError, audit, nextNumber, requireSchool, saveFile, teacherClassIds, type Ctx } from "./core";
 import { REFS, RESOURCES, type Field, type RefName, type Resource } from "./resources";
 import { isDay, isUuid, round2 } from "./format";
+import { deleteFiles } from "./storage";
 
 /* The shared list, form, save and delete used by every simple record type in resources.ts.
    Tenant safety lives here: every query is tied to ctx.sid, and links to other records are checked too. */
@@ -191,7 +192,7 @@ export async function saveRecord(ctx: Ctx, res: Resource, id: string | null, for
   if (!id && res.table.staffId && !res.fields.some((f) => f.name === "staffId") && ctx.staffId) values.staffId = ctx.staffId;
 
   const t = res.table;
-  return ctx.db.transaction(async (tx) => {
+  const saved = await ctx.db.transaction(async (tx) => {
     const db = tx as unknown as DB;
     await beforeSave(ctx, db, res, values, existing);
     const [row] = (existing
@@ -200,10 +201,12 @@ export async function saveRecord(ctx: Ctx, res: Resource, id: string | null, for
     const [visible] = await db.select({ id: t.id }).from(t as any).where(and(await scopeWhere({ ...ctx, db }, res), eq(t.id, row.id)));
     if (!visible) throw new UserError("You can only do this for your own classes.");
     await afterSave(ctx, db, res, row, existing);
-    if (drop.length) await db.delete(s.files).where(and(eq(s.files.schoolId, ctx.sid), inArray(s.files.id, drop)));
     await audit({ ...ctx, db }, `${existing ? "Changed" : "Added"} ${res.one.toLowerCase()}`, res.title(row));
     return row;
   });
+  // Files taken off the record go only once the change is saved
+  await deleteFiles(ctx.db, ctx.sid, drop);
+  return saved;
 }
 
 export async function deleteRecord(ctx: Ctx, res: Resource, id: string) {
@@ -217,10 +220,9 @@ export async function deleteRecord(ctx: Ctx, res: Resource, id: string) {
   await ctx.db.transaction(async (tx) => {
     await tx.delete(res.table).where(and(eq(res.table.id, id), eq(res.table.schoolId, ctx.sid)));
     if (row.userId && res.table !== s.users) await tx.delete(s.users).where(and(eq(s.users.id, row.userId), eq(s.users.schoolId, ctx.sid)));
-    const fileIds = res.fields.filter((f) => f.type === "file" || f.type === "image").flatMap((f) => row[f.name] ?? []);
-    if (fileIds.length) await tx.delete(s.files).where(and(eq(s.files.schoolId, ctx.sid), inArray(s.files.id, fileIds)));
     await audit({ ...ctx, db: tx as unknown as DB }, `Removed ${res.one.toLowerCase()}`, res.title(row));
   });
+  await deleteFiles(ctx.db, ctx.sid, res.fields.filter((f) => f.type === "file" || f.type === "image").flatMap((f) => row[f.name] ?? []));
 }
 
 /* -------------------------------------------------------- rules per record type */

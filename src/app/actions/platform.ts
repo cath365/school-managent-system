@@ -7,6 +7,7 @@ import { UserError, action, audit, createSession, endSession, getSession, requir
 import { ALL_MODULES, CYCLES, nextPeriod, type Cycle } from "@/lib/access";
 import { CURRENCIES } from "@/lib/currencies";
 import { isDay, isUuid, round2 } from "@/lib/format";
+import { removeObjects, storedPathsOf } from "@/lib/storage";
 
 /* Actions of the platform owner. Each one starts with requireOwner(). */
 const done = () => revalidatePath("/platform", "layout");
@@ -37,16 +38,18 @@ export const recordRent = action(async (f) => {
   done(); return { ok: "Payment recorded. The school's time was extended." };
 });
 export const changeSchool = action(async (f) => {
-  const { db, user } = await requireOwner(); const what = str(f, "what", 20);
+  const { db, user } = await requireOwner(); const what = str(f, "what", 20); let stored: string[] = [];
   const msg = await db.transaction(async (tx) => {
     const t = tx as unknown as DB; const school = await getSchool(t, str(f, "school", 40)); const where = eq(s.schools.id, school.id); const log = (a: string, d?: string) => audit({ db: t, sid: school.id, user }, a, d);
     if (what === "trial") { const days = Math.trunc(num(str(f, "days", 4), "Days")); if (days < 1 || days > 365) throw new UserError("Enter 1 to 365 days."); const from = school.trialEndsAt > new Date() ? school.trialEndsAt : new Date(); const end = new Date(from.getTime() + days * 86_400_000); await t.update(s.schools).set({ trialEndsAt: end }).where(where); await log("Extended the free trial", `${days} days`); return "Free trial extended."; }
     if (what === "pause") { const why = str(f, "reason", 300); if (!why) throw new UserError("Write the reason. The school's administrator will see it."); await t.update(s.schools).set({ suspendedAt: new Date(), suspendReason: why }).where(where); await log("Paused the school", why); return "School paused. Nobody there can use the system until you reopen it."; }
     if (what === "reopen") { await t.update(s.schools).set({ suspendedAt: null, suspendReason: null }).where(where); await log("Reopened the school"); return "School reopened."; }
     if (what === "notes") { await t.update(s.schools).set({ ownerNotes: str(f, "notes", 5000) || null }).where(where); return "Notes saved."; }
-    if (what === "delete") { if (str(f, "confirm", 200) !== school.name) throw new UserError("Type the school's name exactly to delete it."); await t.delete(s.schools).where(where); await audit({ db: t, user }, "Deleted a school", school.name); return "deleted"; }
+    if (what === "delete") { if (str(f, "confirm", 200) !== school.name) throw new UserError("Type the school's name exactly to delete it."); stored = await storedPathsOf(t, school.id); await t.delete(s.schools).where(where); await audit({ db: t, user }, "Deleted a school", school.name); return "deleted"; }
     throw new UserError("Unknown action.");
   });
+  // The school's uploaded files go from storage once its records are gone
+  await removeObjects(stored).catch((e) => console.error("Stored files were left behind:", e));
   done(); if (msg === "deleted") redirect("/platform/schools"); return { ok: msg };
 });
 /** Opens a school as its administrator to help them. It lasts two hours, shows a banner and is written in the school's activity log. */

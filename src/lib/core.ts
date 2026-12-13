@@ -2,11 +2,12 @@ import "server-only";
 import { cache } from "react";
 import { cookies, headers } from "next/headers";
 import { redirect, unstable_rethrow } from "next/navigation";
-import { createHash, randomBytes, randomInt } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { and, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
 import { getDb, s, type DB } from "@/db";
 import { ALL_MODULES, isStaffRole, isWorkerRole, modulesFor, rentState, type Module, type Role } from "./access";
 import { hashPassword } from "./password";
+import { putObject, removeObjects, storageOn, storagePath } from "./storage";
 import { today, safeTz } from "./format";
 import { translateMessage, translator, LANGS, type Lang } from "./i18n";
 
@@ -224,11 +225,15 @@ export async function saveFile(ctx: { db: DB; sid: string | null; user?: { id: s
   if (!(f instanceof File) || !f.size) return null;
   if (f.size > MAX_FILE) throw new UserError("That file is larger than 4 MB. Please choose a smaller one.");
   if (!ALLOWED[f.type] || (opts.image && !f.type.startsWith("image/"))) throw new UserError(opts.image ? "Please choose a PNG, JPG, WEBP or GIF picture." : "That type of file isn't accepted. Use a PDF, picture, Office document, text, audio or video file.");
-  const [row] = await ctx.db.insert(s.files).values({
-    schoolId: ctx.sid, name: f.name.replace(/[^\p{L}\p{N}. _()-]/gu, "_").slice(-120) || "file", mime: f.type, size: f.size,
-    data: new Uint8Array(await f.arrayBuffer()), access: opts.access ?? "school", uploadedBy: ctx.user?.id ?? null,
-  }).returning({ id: s.files.id });
-  return row.id;
+  const bytes = new Uint8Array(await f.arrayBuffer());
+  const meta = { schoolId: ctx.sid, name: f.name.replace(/[^\p{L}\p{N}. _()-]/gu, "_").slice(-120) || "file", mime: f.type, size: f.size, access: opts.access ?? "school", uploadedBy: ctx.user?.id ?? null };
+  if (!storageOn()) return (await ctx.db.insert(s.files).values({ ...meta, data: bytes }).returning({ id: s.files.id }))[0].id;
+  // In file storage: the bytes go first, then the row that points to them (its data stays empty).
+  const id = randomUUID(); const path = storagePath(ctx.sid, id);
+  await putObject(path, bytes, f.type);
+  try { await ctx.db.insert(s.files).values({ ...meta, id, data: new Uint8Array(0) }); }
+  catch (e) { await removeObjects([path]).catch(() => {}); throw e; }
+  return id;
 }
 
 /** Creates or resets a login and returns the one-time password to show on screen. */

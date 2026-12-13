@@ -6,6 +6,7 @@ import { s, type DB } from "@/db";
 import { UserError, action, audit, requireSchool, saveFile, str, teacherClassIds, type Ctx, leadClassIds } from "@/lib/core";
 import { guard } from "@/lib/nav";
 import { isDay, isUuid } from "@/lib/format";
+import { deleteFiles } from "@/lib/storage";
 
 async function checkClass(ctx: Ctx, id: string) {
   if (!isUuid(id)) throw new UserError("Choose a class.");
@@ -121,7 +122,7 @@ export const handIn = action(async (f) => {
   if (!body && !fileId) throw new UserError("Write an answer or add a file.");
   const set = { body, fileId, submittedAt: new Date() };
   await ctx.db.insert(s.submissions).values({ schoolId: ctx.sid, assignmentId: id, studentId: me.id, ...set }).onConflictDoUpdate({ target: [s.submissions.assignmentId, s.submissions.studentId], set });
-  if (old?.fileId && old.fileId !== fileId) await ctx.db.delete(s.files).where(and(eq(s.files.id, old.fileId), eq(s.files.schoolId, ctx.sid)));
+  if (old?.fileId && old.fileId !== fileId) await deleteFiles(ctx.db, ctx.sid, [old.fileId]);
   revalidatePath("/app/homework", "layout"); return { ok: "Handed in." };
 });
 export const gradeHomework = action(async (f) => {
