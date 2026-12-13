@@ -2,10 +2,12 @@
 import { and, eq } from "drizzle-orm";
 import { getDb, s } from "@/db";
 import { UserError, action, clientIp, getPlatform, str, underLimit } from "@/lib/core";
-import { rentState } from "@/lib/access";
 import { isDay, isUuid } from "@/lib/format";
+import { publicAccess } from "@/lib/public";
+/** Applications and enquiries are front-office work: they need an open school whose plan includes it. */
 async function openSchool(f: FormData) {
-  const db = await getDb(); const [school] = await db.select().from(s.schools).where(eq(s.schools.slug, str(f, "slug", 60))); if (!school || !rentState(school, (await getPlatform()).graceDays).open) throw new UserError("This school can't receive messages here right now.");
+  const db = await getDb(); const [school] = await db.select().from(s.schools).where(eq(s.schools.slug, str(f, "slug", 60)));
+  if (!school || !(await publicAccess(db, school, (await getPlatform()).graceDays)).frontOffice) throw new UserError("This school can't receive messages here right now.");
   if (!(await underLimit(`public:${await clientIp()}`, 15, 60))) throw new UserError("Too many messages from this connection. Try again in an hour."); return { db, school };
 }
 export const apply = action(async (f) => {
