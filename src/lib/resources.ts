@@ -35,6 +35,8 @@ const LIB = ["admin", "librarian"];
 const HOSTEL = ["admin", "hostel_manager"];
 const FAMILY = ["student", "parent"];
 const ALL = [...STAFF, ...FAMILY];
+const WORKERS = ["driver", "support"]; // sign in only to the shared parts
+const EVERYONE = [...ALL, ...WORKERS];
 
 const GENDER = { female: "Female", male: "Male" };
 export const METHODS: Record<string, string> = { cash: "Cash", bank: "Bank transfer", mobile: "Mobile money", card: "Card", cheque: "Cheque" };
@@ -171,7 +173,7 @@ const list: Resource[] = [
   /* HR */
   { key: "loans", table: s.loans, one: "Staff loan", many: "Staff loans", intro: "Repayments come off the payslip each month until the loan is settled.", module: "hr", read: MONEY, write: MONEY, title: () => "Staff loan", search: ["reason"], order: [{ by: "issuedOn", desc: true }],
     fields: [ref("staffId", "Staff member", "staff", { ...RL, filter: true }), f("amount", "Amount", "money", { ...RL, min: 1 }), f("monthlyRepayment", "Monthly repayment", "money", { ...RL, min: 1 }), f("repaid", "Repaid so far", "money", { list: true, def: 0, min: 0, hint: "Updated when a payslip is paid" }), f("issuedOn", "Given on", "date", { ...RL, def: "today" }), f("reason", "Reason", "text"), sel("status", "Status", { active: "Active", settled: "Settled", cancelled: "Cancelled" }, { ...RL, def: "active", filter: true })] },
-  { key: "leave", table: s.leaves, one: "Leave request", many: "Leave requests", module: "hr", read: MGMT, write: MGMT, self: { roles: STAFF }, title: () => "Leave request", search: ["reason"], order: [{ by: "fromDay", desc: true }],
+  { key: "leave", table: s.leaves, one: "Leave request", many: "Leave requests", module: "hr", read: MGMT, write: MGMT, self: { roles: [...STAFF, ...WORKERS] }, title: () => "Leave request", search: ["reason"], order: [{ by: "fromDay", desc: true }],
     fields: [ref("staffId", "Staff member", "staff", { ...RL, filter: true, managerOnly: true }), sel("kind", "Type", { annual: "Annual", sick: "Sick", maternity: "Maternity or paternity", study: "Study", unpaid: "Unpaid", other: "Other" }, RL), f("fromDay", "From", "date", RL), f("toDay", "To", "date", RL), f("reason", "Reason", "long"), sel("status", "Status", { pending: "Waiting", approved: "Approved", rejected: "Rejected" }, { ...RL, def: "pending", filter: true, managerOnly: true }), f("decision", "Reply", "text", { managerOnly: true })] },
   { key: "awards", table: s.awards, one: "Award", many: "Awards", module: "hr", read: STAFF, write: MGMT, title: (r) => r.title, search: ["title", "recipient"], order: [{ by: "givenOn", desc: true }],
     fields: [f("title", "Award", "text", RL), f("recipient", "Given to", "text", RL), f("gift", "Gift", "text", L), f("givenOn", "Date", "date", { ...RL, def: "today" }), f("notes", "Notes", "long")] },
@@ -186,11 +188,11 @@ const list: Resource[] = [
     fields: [ref("hostelId", "Hostel", "hostels", { ...RL, filter: true }), f("name", "Room", "text", RL), f("beds", "Beds", "int", { ...RL, def: 4, min: 1 }), f("cost", "Cost per term", "money", { list: true, min: 0 })] },
   { key: "hostel-allocations", table: s.hostelAllocations, one: "Hostel place", many: "Hostel places", module: "hostel", read: [...HOSTEL, ...FAMILY], write: HOSTEL, scope: "student", title: () => "Hostel place", search: [], order: [{ by: "fromDay", desc: true }],
     fields: [ref("studentId", "Student", "students", RL), ref("roomId", "Room", "hostelRooms", { ...RL, filter: true }), f("fromDay", "From", "date", { ...RL, def: "today" }), f("toDay", "Until", "date", { list: true, hint: "Leave empty while the student lives there" })] },
-  { key: "vehicles", table: s.vehicles, one: "Vehicle", many: "Vehicles", module: "transport", read: FRONT, write: FRONT, title: (r) => r.plate, search: ["plate", "driverName"], order: [{ by: "plate" }],
+  { key: "vehicles", table: s.vehicles, one: "Vehicle", many: "Vehicles", module: "transport", read: [...FRONT, "driver"], write: FRONT, title: (r) => r.plate, search: ["plate", "driverName"], order: [{ by: "plate" }],
     fields: [f("plate", "Number plate", "text", RL), f("model", "Model", "text", L), f("seats", "Seats", "int", { ...RL, min: 1 }), f("driverName", "Driver", "text", L), f("driverPhone", "Driver's phone", "tel", L), f("licenseNo", "Driver's licence", "text")] },
-  { key: "routes", table: s.routes, one: "Route", many: "Transport routes", module: "transport", read: [...FRONT, "teacher", ...FAMILY], write: FRONT, title: (r) => r.name, search: ["name", "stops"], order: byName,
+  { key: "routes", table: s.routes, one: "Route", many: "Transport routes", module: "transport", read: [...FRONT, "teacher", "driver", ...FAMILY], write: FRONT, title: (r) => r.name, search: ["name", "stops"], order: byName,
     fields: [f("name", "Name", "text", RL), f("stops", "Stops", "long", { list: true, hint: "One per line" }), ref("vehicleId", "Vehicle", "vehicles", L), f("fare", "Fare per term", "money", { list: true, min: 0 })] },
-  { key: "transport-allocations", table: s.transportAllocations, one: "Transport place", many: "Transport places", module: "transport", read: [...FRONT, ...FAMILY], write: FRONT, scope: "student", title: () => "Transport place", search: ["stop"], order: [{ by: "fromDay", desc: true }],
+  { key: "transport-allocations", table: s.transportAllocations, one: "Transport place", many: "Transport places", module: "transport", read: [...FRONT, "driver", ...FAMILY], write: FRONT, scope: "student", title: () => "Transport place", search: ["stop"], order: [{ by: "fromDay", desc: true }],
     fields: [ref("studentId", "Student", "students", RL), ref("routeId", "Route", "routes", { ...RL, filter: true }), f("stop", "Pick-up point", "text", L), f("fromDay", "From", "date", { ...RL, def: "today" }), f("toDay", "Until", "date", L)] },
   { key: "inventory", table: s.assets, one: "Item", many: "Inventory", module: "inventory", read: [...MONEY, "receptionist"], write: [...MONEY, "receptionist"], title: (r) => r.name, search: ["name", "category", "location"], order: byName,
     fields: [f("name", "Item", "text", RL), f("category", "Category", "text", L), f("quantity", "Quantity", "int", { ...RL, def: 1, min: 0 }), f("unitCost", "Unit cost", "money", { list: true, min: 0 }), f("location", "Location", "text", L), sel("condition", "Condition", { good: "Good", fair: "Fair", repair: "Needs repair", disposed: "Disposed" }, { ...RL, def: "good", filter: true }), f("boughtOn", "Bought on", "date"), f("supplier", "Supplier", "text")] },
@@ -211,11 +213,11 @@ const list: Resource[] = [
     fields: [ref("studentId", "Student", "students", RL), f("day", "Date", "date", { ...RL, def: "today" }), f("complaint", "Complaint", "text", RL), f("treatment", "Treatment", "text", L), f("notes", "Notes", "long")] },
 
   /* Communication */
-  { key: "notices", table: s.notices, one: "Notice", many: "Noticeboard", read: ALL, write: FRONT, scope: "audience", title: (r) => r.title, search: ["title", "body"], order: [{ by: "publishOn", desc: true }],
+  { key: "notices", table: s.notices, one: "Notice", many: "Noticeboard", read: EVERYONE, write: FRONT, scope: "audience", title: (r) => r.title, search: ["title", "body"], order: [{ by: "publishOn", desc: true }],
     fields: [f("title", "Title", "text", RL), f("body", "Message", "long", R), sel("audience", "For", { everyone: "Everyone", staff: "Staff only", department: "One department", families: "Students and parents", public: "Everyone and the public page" }, { ...RL, def: "everyone", filter: true }), ref("departmentId", "Department", "departments", { hint: "Only when the notice is for one department" }), f("publishOn", "Show from", "date", { ...RL, def: "today" }), f("fileId", "File", "file")] },
-  { key: "events", table: s.events, one: "Event", many: "Events", read: ALL, write: FRONT, title: (r) => r.title, search: ["title"], order: [{ by: "startsOn", desc: true }],
+  { key: "events", table: s.events, one: "Event", many: "Events", read: EVERYONE, write: FRONT, title: (r) => r.title, search: ["title"], order: [{ by: "startsOn", desc: true }],
     fields: [f("title", "Title", "text", RL), sel("kind", "Type", { event: "Event", holiday: "Holiday", exam: "Exam", meeting: "Meeting" }, { ...RL, def: "event", filter: true }), f("startsOn", "Starts", "date", RL), f("endsOn", "Ends", "date", L), f("location", "Place", "text", L), f("details", "Details", "long")] },
-  { key: "media", table: s.media, one: "Media item", many: "Media gallery", intro: "Photos, files and video links shared with the school.", read: ALL, write: [...TEACH, "receptionist"], title: (r) => r.title, search: ["title", "album"], order: [{ by: "createdAt", desc: true }],
+  { key: "media", table: s.media, one: "Media item", many: "Media gallery", intro: "Photos, files and video links shared with the school.", read: EVERYONE, write: [...TEACH, "receptionist"], title: (r) => r.title, search: ["title", "album"], order: [{ by: "createdAt", desc: true }],
     fields: [f("title", "Title", "text", RL), f("album", "Album", "text", L), f("fileId", "File", "file", L), f("url", "Video or web link", "url")] },
   { key: "certificates", table: s.certificates, one: "Certificate design", many: "Certificates", intro: "Write the wording once, then print it for any student.", read: FRONT, write: MGMT, title: (r) => r.name, search: ["name"], order: byName,
     links: (r) => [{ label: "Print for a student", href: `/app/certificates/${r.id}/print` }],

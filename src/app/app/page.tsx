@@ -38,6 +38,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   } else if (role === "hostel_manager") {
     const [h, p, [beds]] = await Promise.all([n(s.hostels), n(s.hostelAllocations, sql`(${s.hostelAllocations.toDay} is null or ${s.hostelAllocations.toDay} >= ${today})`), db.select({ n: sql<number>`coalesce(sum(${s.hostelRooms.beds}), 0)::int` }).from(s.hostelRooms).where(eq(s.hostelRooms.schoolId, sid))]);
     tiles = [...(ctx.has("hostel") ? [{ n: h, label: t("Hostels"), sub: t("In this school"), href: "/app/hostels", icon: BookOpen, tone: "green" }, { n: `${p} / ${beds.n}`, label: t("Beds taken"), sub: t("Students living in"), href: "/app/hostel-allocations", icon: Users, tone: "sky" }] : []), mail];
+  } else if (ctx.isStaff) { // drivers and support staff
+    tiles = [mail];
   } else {
     const ids = ctx.children.map((c) => c.id); const w = (tb: any) => (ids.length ? inArray(tb.studentId, ids) : sql`false`); const [all, here, owed, hw] = await Promise.all([n(s.attendance, w(s.attendance)), n(s.attendance, w(s.attendance), inArray(s.attendance.status, ["present", "late"])), due(w(s.invoices)), listRows(ctx, RESOURCES.homework, {}, true).then((r) => r.rows.filter((x) => x.dueOn >= today).length)]);
     tiles = [...(ctx.has("attendance") ? [{ n: all ? `${Math.round((here / all) * 100)}%` : "–", label: t("Attendance"), sub: t("Days attended"), href: "/app/attendance", icon: CalendarCheck, tone: "green" }] : []), ...(ctx.has("learning") ? [{ n: hw, label: t("Homework"), sub: t("Still to come"), href: "/app/homework", icon: ClipboardList, tone: "sky" }] : []), ...(ctx.has("finance") ? [{ n: money(owed), label: t("School fees"), sub: t("Still to pay"), href: "/app/invoices", icon: Wallet, tone: "coral" }] : []), mail];

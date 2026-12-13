@@ -27,6 +27,7 @@ Then open http://localhost:3000. Press Ctrl+C in the terminal to stop it.
 | Receptionist | receptionist@demo.local |
 | Hostel manager | hostel@demo.local |
 | Parent | parent@demo.local |
+| Driver (support staff see the same) | driver@demo.local |
 | Student | 0001@greenhill-academy |
 | A school whose trial has ended | admin@hilltop.local |
 | A school that pays | admin@riverside.local |

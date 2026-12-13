@@ -5,7 +5,7 @@ import { redirect, unstable_rethrow } from "next/navigation";
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import { and, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
 import { getDb, s, type DB } from "@/db";
-import { ALL_MODULES, isStaffRole, modulesFor, rentState, type Module, type Role } from "./access";
+import { ALL_MODULES, isStaffRole, isWorkerRole, modulesFor, rentState, type Module, type Role } from "./access";
 import { hashPassword } from "./password";
 import { today, safeTz } from "./format";
 import { translateMessage, translator, LANGS, type Lang } from "./i18n";
@@ -123,7 +123,8 @@ const loadSchool = cache(async () => {
   const role = session.user.role as Role;
   const lang = await getLang();
   // Who this login belongs to
-  const [me] = isStaffRole(role) ? await db.select({ id: s.staff.id, departmentId: s.staff.departmentId }).from(s.staff).where(and(eq(s.staff.schoolId, sid), eq(s.staff.userId, session.user.id))) : [];
+  const staffLike = isStaffRole(role) || isWorkerRole(role);
+  const [me] = staffLike ? await db.select({ id: s.staff.id, departmentId: s.staff.departmentId }).from(s.staff).where(and(eq(s.staff.schoolId, sid), eq(s.staff.userId, session.user.id))) : [];
   const children = role === "student"
     ? await db.select().from(s.students).where(and(eq(s.students.schoolId, sid), eq(s.students.userId, session.user.id)))
     : role === "parent"
@@ -133,7 +134,7 @@ const loadSchool = cache(async () => {
   return {
     db, sid, user: session.user, role, school: row.school, plan: row.plan, platform, rent, modules,
     supportBy: session.supportBy, lang, t: translator(lang), tz: safeTz(row.school.timezone), today: today(row.school.timezone),
-    isStaff: isStaffRole(role), staffId: me?.id ?? null, departmentId: me?.departmentId ?? null, children,
+    isStaff: staffLike, staffId: me?.id ?? null, departmentId: me?.departmentId ?? null, children,
     headOf: me ? (await db.select({ id: s.departments.id }).from(s.departments).where(and(eq(s.departments.schoolId, sid), eq(s.departments.headId, me.id)))).map((d) => d.id) : [],
     has: (m?: Module | null) => !m || modules.includes(m),
   };
