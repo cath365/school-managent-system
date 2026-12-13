@@ -44,10 +44,12 @@ export const signup = action(async (f) => {
   if (digits.length < 7) throw new UserError("Enter a phone number we can reach you on.");
   if (!/^[A-Z]{3}$/.test(v.currency)) throw new UserError("Choose a currency.");
   checkPassword(v.password);
-  if (!(await underLimit(`signup:${await clientIp()}`, 10, 60))) throw new UserError("Too many schools were added from this connection. Try again in an hour.");
+  if (!(await underLimit(`signup-try:${await clientIp()}`, 30, 15))) throw new UserError("Too many tries. Wait 15 minutes, then try again.");
   const db = await getDb();
   const [used] = await db.select({ id: s.schools.id }).from(s.schools).where(or(eq(s.schools.email, v.email), sql`regexp_replace(coalesce(${s.schools.phone}, ''), '\\D', '', 'g') = ${digits}`)).limit(1);
   if (used) throw new UserError("A school already uses this email or phone number. Sign in instead, or contact us if you need help.");
+  // Counted only now, so a refused form doesn't use up the schools this connection may add
+  if (!(await underLimit(`signup:${await clientIp()}`, 10, 60))) throw new UserError("Too many schools were added from this connection. Try again in an hour.");
   const tz = safeTz(str(f, "tz", 60));
   const { user } = await createSchool(db, { ...v, timezone: tz, lang: (await cookies()).get("lang")?.value ?? "en", passwordHash: await hashPassword(v.password), trialDays: platform.trialDays, today: today(tz) });
   await endSession(); await createSession(user.id);
