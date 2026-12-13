@@ -14,6 +14,10 @@ export type DB = PgDatabase<any, typeof schema>;
  *  - DATABASE_URL set   -> a normal PostgreSQL server (use this in production)
  *  - DATABASE_URL empty -> PostgreSQL embedded in this process, stored in .data/ (nothing to install)
  * Migrations in ./drizzle are applied on first use in both cases.
+ *
+ * DATABASE_URL may be a pooler in transaction mode (Supabase port 6543), which serverless hosts need.
+ * Migrating holds a lock for a whole session, so it uses DATABASE_MIGRATE_URL (a session-mode address)
+ * when that is set, and only when a migration is actually waiting.
  */
 async function connect(): Promise<DB> {
   const migrationsFolder = path.join(process.cwd(), "drizzle");
@@ -22,19 +26,9 @@ async function connect(): Promise<DB> {
   if (url) {
     const { Pool } = await import("pg");
     const { drizzle } = await import("drizzle-orm/node-postgres");
-    const { migrate } = await import("drizzle-orm/node-postgres/migrator");
-    const { sql } = await import("drizzle-orm");
     const pool = new Pool({ connectionString: url, max: Number(process.env.DATABASE_POOL ?? 10) });
     const db = drizzle(pool, { schema });
-    // Several servers may boot together: let one migrate at a time.
-    const gate = await pool.connect();
-    try {
-      await drizzle(gate).execute(sql`select pg_advisory_lock(727001)`);
-      await migrate(db, { migrationsFolder });
-    } finally {
-      await drizzle(gate).execute(sql`select pg_advisory_unlock(727001)`);
-      gate.release();
-    }
+    if (await migrationWaiting(pool, migrationsFolder)) await migrateLocked(process.env.DATABASE_MIGRATE_URL || url, migrationsFolder);
     return db as unknown as DB;
   }
 
@@ -48,6 +42,35 @@ async function connect(): Promise<DB> {
   const db = drizzle(client, { schema });
   await migrate(db, { migrationsFolder });
   return db as unknown as DB;
+}
+
+/** True when ./drizzle holds a migration newer than the last one this database applied. */
+async function migrationWaiting(pool: import("pg").Pool, folder: string) {
+  const journal: { entries: { when: number }[] } = JSON.parse(fs.readFileSync(path.join(folder, "meta", "_journal.json"), "utf8"));
+  const newest = Math.max(...journal.entries.map((e) => e.when));
+  const applied = await pool.query("select max(created_at) as at from drizzle.__drizzle_migrations")
+    .then((r) => Number(r.rows[0]?.at ?? 0), () => 0); // no table yet: nothing applied
+  return applied < newest;
+}
+
+/** Applies waiting migrations. Several servers may boot together, so one migrates at a time. */
+async function migrateLocked(url: string, folder: string) {
+  const { Pool } = await import("pg");
+  const { drizzle } = await import("drizzle-orm/node-postgres");
+  const { migrate } = await import("drizzle-orm/node-postgres/migrator");
+  const pool = new Pool({ connectionString: url, max: 2 });
+  try {
+    const gate = await pool.connect();
+    try {
+      await gate.query("select pg_advisory_lock(727001)");
+      await migrate(drizzle(pool), { migrationsFolder: folder });
+    } finally {
+      await gate.query("select pg_advisory_unlock(727001)");
+      gate.release();
+    }
+  } finally {
+    await pool.end(); // frees the session-mode connection straight away
+  }
 }
 
 /**
