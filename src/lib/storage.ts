@@ -21,14 +21,14 @@ async function call(path: string, init: RequestInit & { headers?: Record<string,
   const c = config(); if (!c) throw new Error("File storage is not set up.");
   return fetch(`${c.url}/storage/v1${path}`, { ...init, headers: { apikey: c.key, Authorization: `Bearer ${c.key}`, ...init.headers } });
 }
-const fail = async (r: Response, what: string) => new Error(`${what} failed (${r.status}): ${(await r.text()).slice(0, 200)}`);
+const storageError = async (r: Response, what: string) => new Error(`${what} failed (${r.status}): ${(await r.text()).slice(0, 200)}`);
 
 let bucketReady: Promise<void> | null = null;
 /** Creates the private bucket the first time it is needed. */
 function ensureBucket() {
   bucketReady ??= (async () => {
     const r = await call("/bucket", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: BUCKET(), name: BUCKET(), public: false }) });
-    if (!r.ok && !/already exists|Duplicate/i.test(await r.clone().text())) throw await fail(r, "Creating the file bucket");
+    if (!r.ok && !/already exists|Duplicate/i.test(await r.clone().text())) throw await storageError(r, "Creating the file bucket");
   })().catch((e) => { bucketReady = null; throw e; });
   return bucketReady;
 }
@@ -36,20 +36,20 @@ function ensureBucket() {
 export async function putObject(path: string, bytes: Uint8Array, mime: string, replace = false) {
   await ensureBucket();
   const r = await call(`/object/${BUCKET()}/${path}`, { method: "POST", headers: { "Content-Type": mime || "application/octet-stream", "x-upsert": String(replace), "Cache-Control": "private, max-age=3600" }, body: bytes as unknown as BodyInit });
-  if (!r.ok) throw await fail(r, "Saving the file");
+  if (!r.ok) throw await storageError(r, "Saving the file");
 }
 /** The file's bytes as a stream, or null when it isn't there. */
 export async function getObject(path: string) {
   const r = await call(`/object/authenticated/${BUCKET()}/${path}`);
   if (r.status === 400 || r.status === 404) { await r.body?.cancel(); return null; }
-  if (!r.ok) throw await fail(r, "Reading the file");
+  if (!r.ok) throw await storageError(r, "Reading the file");
   return r.body;
 }
 export async function removeObjects(paths: string[]) {
   if (!paths.length || !storageOn()) return;
   for (let i = 0; i < paths.length; i += 500) {
     const r = await call(`/object/${BUCKET()}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prefixes: paths.slice(i, i + 500) }) });
-    if (!r.ok) throw await fail(r, "Removing files");
+    if (!r.ok) throw await storageError(r, "Removing files");
   }
 }
 

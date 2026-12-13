@@ -21,6 +21,7 @@ export default async function Signup() {
         <Input label={t("Country")} name="country" autoComplete="country-name" /><Select label={t("Currency for school fees")} name="currency" options={CURRENCIES} defaultValue="" blank={t("Choose")} required />
       </div>
       <input name="website" tabIndex={-1} autoComplete="off" aria-hidden style={{ display: "none" }} /><TzInput />
+      <p className="small muted">By creating a school you accept the <Link href="/terms" target="_blank">terms of service</Link> and the <Link href="/privacy" target="_blank">privacy policy</Link>.</p>
       <Submit className="btn primary big">{t("Create my school")}</Submit>
     </ActionForm> : <p className="note warn">{t("New schools can't sign up right now. Please contact us.")}</p>}
     <p className="small">{t("Already have an account?")} <Link href="/login">{t("Sign in")}</Link></p>

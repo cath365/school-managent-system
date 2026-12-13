@@ -1,0 +1,56 @@
+import Link from "next/link";
+import { LegalPage } from "@/components/legal";
+import { getPlatform } from "@/lib/core";
+
+export const metadata = { title: "Privacy policy" };
+export default async function Privacy() {
+  const p = await getPlatform(); const n = p.name;
+  return <LegalPage name={n} title="Privacy policy" contact={p.supportEmail}>
+    <p>{n} is a school management system that schools rent. This page explains what personal information it holds, why, where it is kept and who can see it. We wrote it for school leaders, staff, parents and students.</p>
+
+    <h2>Who is responsible</h2>
+    <p>Each school decides what it records about its students, parents and staff, and is responsible for that information. We keep it and process it for the school, only to run the system. For the people who sign a school up and pay for it, we are responsible for their account and payment details.</p>
+    <p>If you are a parent, student or member of staff, your school is the first place to ask about your information. You can also write to us.</p>
+
+    <h2>What is kept</h2>
+    <ul>
+      <li><b>School details:</b> name, contact details, logo and settings.</li>
+      <li><b>Students and parents:</b> names, class, admission details, contact details, attendance, marks and report cards, fees and payments, and anything else the school chooses to record, such as photos, behaviour and health notes, library, hostel and transport records.</li>
+      <li><b>Staff:</b> names, contact details, role, attendance, leave, payslips and loans.</li>
+      <li><b>Files</b> that people upload, such as logos, photos, homework and receipts.</li>
+      <li><b>Sign-in and activity:</b> each person's login, a protected copy of their password (never the password itself), when they signed in, and a log of important changes made in the school, such as who changed a mark or recorded a payment.</li>
+      <li><b>Payments to us:</b> the plan chosen, amounts, dates and payment references. Card and mobile money details are handled by the payment provider, not stored by us.</li>
+    </ul>
+
+    <h2>Why it is used</h2>
+    <p>Only to provide the system to the school: to show each person the parts they need, work out marks and fees, print reports and receipts, take payments, keep the system safe and help when the school asks for support. We do not sell personal information, show advertising, or use it to build profiles of people.</p>
+
+    <h2>Children</h2>
+    <p>Most students are children. Their information is entered by their school, which must have the right to collect it, including a parent's permission where the law asks for it. Students see only their own records; parents see only their own children's.</p>
+
+    <h2>Who can see it</h2>
+    <ul>
+      <li>People at the school, each only as far as their role allows. For example, a teacher sees their own classes and a parent sees their own children.</li>
+      <li>Schools never see each other's information.</li>
+      <li>Our support staff, only when the school asks for help. A support visit lasts at most two hours, shows a banner on screen and is written in the school's activity log.</li>
+      <li>The companies that run the system for us: Supabase (database and file storage, kept in Ireland, in the European Union) and Vercel (the servers that run the website). When someone pays online, the payment provider they choose, such as a mobile money service or a card payment company.</li>
+      <li>Authorities, only when the law requires it.</li>
+    </ul>
+
+    <h2>How it is protected</h2>
+    <p>Information travels over encrypted connections. Passwords are stored in a form that cannot be turned back into the password. Uploaded files are private: each time a file is opened, the system checks that the person may see it. The database can't be reached from the internet except through the system itself.</p>
+
+    <h2>How long it is kept</h2>
+    <p>A school's information is kept while the school uses {n}. If the trial or subscription ends, the records are kept so the school can return to them. When a school asks us to delete its account, we delete everything that belongs to it, including uploaded files. Copies may remain in backups for a short time before they are overwritten.</p>
+    <p>A school's administrator can download a copy of the school's records at any time from the system.</p>
+
+    <h2>Your rights</h2>
+    <p>You can ask to see the information held about you, to have it corrected, or to have it deleted where it is no longer needed. Ask your school, or write to us and we will work with your school to answer. You can also complain to the data protection authority in your country, such as Zambia's Data Protection Commissioner.</p>
+
+    <h2>Cookies</h2>
+    <p>The system uses two small cookies: one that keeps you signed in, and one that remembers the language you chose. There are no advertising or tracking cookies.</p>
+
+    <h2>Changes</h2>
+    <p>If we change this policy in a way that matters, we will write to schools before the change takes effect. See also our <Link href="/terms">terms of service</Link>.</p>
+  </LegalPage>;
+}
