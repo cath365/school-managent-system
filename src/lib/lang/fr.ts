@@ -1288,4 +1288,9 @@ export const fr: Record<string, string> = {
   "Your phone or computer shows the notification by itself.": "Votre téléphone ou ordinateur affiche la notification tout seul.",
   "more": "de plus",
   "Setting up this device. The first time can take a minute…": "Configuration de cet appareil. La première fois peut prendre une minute…",
+  "Not in your plan": "Pas dans votre formule",
+  "What it opens": "Ce que cela ouvre",
+  "Plans that include it": "Formules qui l'incluent",
+  "Anything you saved there before is kept, and opens again when your plan includes it.": "Tout ce que vous y avez déjà enregistré est conservé et s'ouvrira de nouveau quand votre formule l'inclura.",
+  "Your free trial opens every feature. Once you pay, only the features of the plan you paid for stay open. The trial days you have left are added to your time.": "Votre essai gratuit ouvre toutes les fonctions. Une fois que vous payez, seules les fonctions de la formule payée restent ouvertes. Les jours d'essai restants s'ajoutent à votre temps.",
 };

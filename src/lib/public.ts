@@ -12,5 +12,5 @@ type School = { planId: string | null; trialEndsAt: Date; paidUntil: Date | null
 export async function publicAccess(db: DB, school: School, graceDays: number) {
   const rent = rentState(school, graceDays);
   const [plan] = school.planId ? await db.select({ modules: s.plans.modules }).from(s.plans).where(eq(s.plans.id, school.planId)) : [];
-  return { open: rent.open, frontOffice: rent.open && modulesFor(rent.state, plan?.modules).includes("frontoffice") };
+  return { open: rent.open, frontOffice: rent.open && modulesFor(rent, plan?.modules).includes("frontoffice") };
 }

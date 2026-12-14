@@ -18,5 +18,6 @@ export async function GET(req: Request) {
   }
   const allowed: Record<string, string[] | undefined> = { students: undefined, books: undefined, parents: ["admin", "receptionist", "teacher"] };
   if (!(kind in allowed) || (allowed[kind] && !allowed[kind]!.includes(ctx.role))) return Response.json([], { status: 403 });
+  if (kind === "books" && !ctx.has("library")) return Response.json([], { status: 403 });
   return Response.json(await refOptions(ctx, kind as "students", { q: q || undefined, limit: 20 }));
 }

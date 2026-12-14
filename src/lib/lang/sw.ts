@@ -1288,4 +1288,9 @@ export const sw: Record<string, string> = {
   "Your phone or computer shows the notification by itself.": "Simu au kompyuta yako inaonyesha arifa yenyewe.",
   "more": "zaidi",
   "Setting up this device. The first time can take a minute…": "Kifaa hiki kinawekwa. Mara ya kwanza inaweza kuchukua dakika moja…",
+  "Not in your plan": "Haimo katika mpango wako",
+  "What it opens": "Inachofungua",
+  "Plans that include it": "Mipango inayoijumuisha",
+  "Anything you saved there before is kept, and opens again when your plan includes it.": "Chochote ulichohifadhi hapo awali kinatunzwa, na kitafunguka tena mpango wako utakapokijumuisha.",
+  "Your free trial opens every feature. Once you pay, only the features of the plan you paid for stay open. The trial days you have left are added to your time.": "Jaribio lako la bure hufungua huduma zote. Ukishalipa, huduma za mpango uliolipia pekee ndizo hubaki wazi. Siku za jaribio zilizobaki huongezwa kwenye muda wako.",
 };

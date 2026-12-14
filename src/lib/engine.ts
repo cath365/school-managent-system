@@ -3,6 +3,7 @@ import { classPeople, notify, type AlertKind } from "./alerts";
 import { and, asc, count, desc, eq, ilike, inArray, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import { s, type DB } from "@/db";
 import { UserError, audit, nextNumber, requireSchool, saveFile, teacherClassIds, type Ctx } from "./core";
+import { freeTrial } from "./access";
 import { REFS, RESOURCES, type Field, type RefName, type Resource } from "./resources";
 import { isDay, isUuid, round2 } from "./format";
 import { deleteFiles } from "./storage";
@@ -232,9 +233,9 @@ const ordered = (from: string | null, to: string | null, what = "The end date") 
   if (from && to && to < from) throw new UserError(`${what} can't be before the start date.`);
 };
 
-/** Stops a school on a paid plan from going past its student limit. The trial has no limit. */
+/** Stops a school on a paid plan from going past its student limit. A free trial has no limit. */
 export async function checkStudentLimit(ctx: Ctx, db: DB, adding: number) {
-  const limit = ctx.rent.state === "trial" ? null : ctx.plan?.studentLimit;
+  const limit = freeTrial(ctx.rent) ? null : ctx.plan?.studentLimit;
   if (!limit || adding <= 0) return;
   await db.execute(sql`select 1 from schools where id = ${ctx.sid} for update`); // one at a time, so two people can't both take the last place
   const [{ n }] = await db.select({ n: count() }).from(s.students).where(and(eq(s.students.schoolId, ctx.sid), eq(s.students.status, "active")));

@@ -120,7 +120,7 @@ const loadSchool = cache(async () => {
   if (!row) return null;
   const platform = await getPlatform();
   const rent = rentState(row.school, platform.graceDays);
-  const modules = modulesFor(rent.state, row.plan?.modules);
+  const modules = modulesFor(rent, row.plan?.modules);
   const role = session.user.role as Role;
   const lang = await getLang();
   // Who this login belongs to
@@ -152,7 +152,7 @@ export async function requireSchool(opts: { roles?: readonly string[]; module?: 
   if (!ctx.rent.open && !opts.evenIfClosed) redirect("/app/closed");
   if (ctx.user.mustChangePassword && !ctx.supportBy && !opts.evenIfClosed) redirect("/app/account?first=1");
   if (opts.roles && !opts.roles.includes(ctx.role)) redirect("/app/denied");
-  if (!ctx.has(opts.module)) redirect("/app/denied?plan=1");
+  if (!ctx.has(opts.module)) redirect(`/app/denied?plan=${opts.module}`);
   return ctx;
 }
 export const ADMIN = ["admin"] as const;

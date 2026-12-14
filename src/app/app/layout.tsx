@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { and, count, desc, eq, gte, isNull, or } from "drizzle-orm";
-import { BarChart3, Bell, BedDouble, BookOpen, Boxes, Bus, CalendarCheck, ChevronRight, ClipboardList, Contact, GraduationCap, HeartPulse, Laptop, LayoutDashboard, LogOut, Mail, Megaphone, School, Settings, Users, Wallet, Banknote } from "lucide-react";
+import { BarChart3, Bell, BedDouble, BookOpen, Boxes, Bus, CalendarCheck, ChevronRight, ClipboardList, Contact, GraduationCap, HeartPulse, Laptop, LayoutDashboard, Lock, LogOut, Mail, Megaphone, School, Settings, Users, Wallet, Banknote } from "lucide-react";
 import { s } from "@/db";
 import { logout } from "@/app/actions/auth";
 import { endSupport } from "@/app/actions/platform";
@@ -28,16 +28,17 @@ export default async function SchoolLayout({ children }: { children: React.React
     admin ? db.select().from(s.platformNotices).where(or(isNull(s.platformNotices.activeUntil), gte(s.platformNotices.activeUntil, ctx.today))).orderBy(desc(s.platformNotices.createdAt)).limit(1) : Promise.resolve([]),
     db.select({ n: count() }).from(s.alerts).where(and(eq(s.alerts.userId, ctx.user.id), isNull(s.alerts.seenAt))),
   ]);
-  const groups = rent.open ? navFor(ctx) : [];
+  const groups = rent.open ? navFor(ctx, admin) : [];
   const days = (n: number) => `${n} ${t(n === 1 ? "day" : "days")}`;
   return <div className="shell">
     <SideFrame label={t("Menu")}>
       <Link href="/app" className="who">{school.logoId ? <img src={`/files/${school.logoId}`} alt="" /> : <Cap size={56} />}{school.name}</Link>
       <nav aria-label={t("Menu")}>
         <NavLink href="/app" exact><LayoutDashboard size={19} /> {t("Dashboard")}</NavLink>
-        {groups.map((g) => { const Icon = ICON[g.icon];
+        {groups.map((g) => { const Icon = ICON[g.icon]; const lock = <Lock size={14} className="lock" role="img" aria-label={t("Not in your plan")} />;
+          if (g.items.every((i) => i.locked)) return <NavLink key={g.label} href={g.items[0].href}><Icon size={19} /> {t(g.label)} {lock}</NavLink>;
           return g.items.length === 1 ? <NavLink key={g.label} href={g.items[0].href}><Icon size={19} /> {t(g.items[0].label)}</NavLink>
-            : <NavGroup key={g.label} hrefs={g.items.map((i) => i.href)} summary={<><Icon size={19} /> {t(g.label)} <ChevronRight size={16} className="chev" /></>}>{g.items.map((i) => <NavLink key={i.href} href={i.href} exact={i.href === "/app/invoices"}>{t(i.label)}</NavLink>)}</NavGroup>; })}
+            : <NavGroup key={g.label} hrefs={g.items.filter((i) => !i.locked).map((i) => i.href)} summary={<><Icon size={19} /> {t(g.label)} <ChevronRight size={16} className="chev" /></>}>{g.items.map((i) => <NavLink key={i.label} href={i.href} exact={i.href === "/app/invoices"}>{t(i.label)} {i.locked && lock}</NavLink>)}</NavGroup>; })}
       </nav>
     </SideFrame>
     <div>

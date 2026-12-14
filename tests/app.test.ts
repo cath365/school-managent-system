@@ -13,13 +13,14 @@ const school = (o: object = {}) => ({ trialEndsAt: at("2026-03-31"), paidUntil: 
 
 test("a trial opens everything, then locks with no grace days", () => {
   const on = rentState(school(), 5, at("2026-03-10")); assert.equal(on.state, "trial"); assert.equal(on.open, true); assert.equal(on.daysLeft, 21);
-  assert.deepEqual(modulesFor("trial", []), ALL_MODULES);
+  assert.deepEqual(modulesFor(on, []), ALL_MODULES);
   const off = rentState(school(), 5, at("2026-04-01")); assert.equal(off.state, "expired"); assert.equal(off.open, false);
 });
 test("a paying school gets its plan, then grace days, then locks", () => {
   const x = school({ paidUntil: at("2026-06-30") });
   assert.equal(rentState(x, 5, at("2026-05-01")).state, "active"); assert.equal(rentState(x, 5, at("2026-07-03")).state, "grace"); assert.equal(rentState(x, 5, at("2026-07-06")).state, "expired");
-  assert.deepEqual(modulesFor("active", ["exams"]), ["exams"]);
+  assert.deepEqual(modulesFor(rentState(x, 5, at("2026-05-01")), ["exams"]), ["exams"]); assert.deepEqual(modulesFor(rentState(x, 5, at("2026-07-03")), ["exams"]), ["exams"]);
+  const early = rentState(x, 5, at("2026-03-10")); assert.equal(early.state, "trial"); assert.deepEqual(modulesFor(early, ["exams"]), ["exams"], "a plan paid for during the trial counts at once");
   assert.equal(rentState({ ...x, suspendedAt: at("2026-05-01") }, 5, at("2026-05-02")).open, false);
 });
 test("paying early never loses days", () => {

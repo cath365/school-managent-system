@@ -57,7 +57,7 @@ export default async function Team({ params }: { params: Promise<{ id: string }>
     <div className="tiles">
       <div className="tile green"><b>{dep.workers}</b><span>{t("Workers")}</span><small>{t("In this department")}</small></div>
       <div className="tile sky"><b>{dep.present}</b><span>{t("Present today")}</span><small>{t("Staff attendance")}</small></div>
-      <div className="tile coral"><b>{dep.away}</b><span>{t("Away today")}</span><small>{t("On approved leave")}</small></div>
+      {hr && <div className="tile coral"><b>{dep.away}</b><span>{t("Away today")}</span><small>{t("On approved leave")}</small></div>}
       {hr && <div className="tile blue"><b>{dep.waiting}</b><span>{t("Leave requests")}</span><small>{t("Waiting for an answer")}</small></div>}
     </div>
     {figures.length > 0 && <section className="card"><h2>{t("Our work today")}</h2><dl className="facts">{figures.map((f) => <div key={f.label}><dt>{f.label}</dt><dd className="big">{f.href ? <Link href={f.href}>{f.value}</Link> : f.value}</dd></div>)}</dl></section>}

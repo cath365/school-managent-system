@@ -8,7 +8,7 @@ import { ActionForm, Submit } from "@/components/client";
 import { PlanCards } from "@/components/plans";
 import { Badge, Field, Head, Input, Select, Table } from "@/components/ui";
 import { requireSchool } from "@/lib/core";
-import { CYCLES, type Cycle } from "@/lib/access";
+import { CYCLES, freeTrial, type Cycle } from "@/lib/access";
 import { fmtMoney, fmtMoment } from "@/lib/format";
 import { METHODS } from "@/lib/resources";
 export const metadata = { title: "Subscription" };
@@ -20,8 +20,8 @@ export default async function Subscription() {
   const card = rentCardKey(); const byPhone = rentAccounts(accounts, platform.currency); const numbers = accounts.filter((a) => a.numbers); const service = (p: string) => t(PROVIDERS[p as Provider].label);
   const waiting = pays.some((p) => p.status === "pending"); const cycles = Object.entries(CYCLES).map(([k, v]) => ({ id: k, label: `${t(v.label)} (${v.months} ${t(v.months === 1 ? "month" : "months")})` })); const label: Record<string, string> = { pending: "Being checked", approved: "Confirmed", rejected: "Rejected" };
   return <><Head title={t("Subscription")} />
-    <section className="card"><dl className="facts"><div><dt>{t("Status")}</dt><dd><Badge value={rent.state}>{t(STATE[rent.state])}</Badge></dd></div><div><dt>{t("Plan")}</dt><dd>{ctx.plan?.name ?? t("No plan chosen yet")}</dd></div><div><dt>{t(rent.open ? "Open until" : "Ended on")}</dt><dd>{date(rent.end)}</dd></div><div><dt>{t("Active students")}</dt><dd>{n}{rent.state !== "trial" && ctx.plan?.studentLimit ? ` / ${ctx.plan.studentLimit}` : ""}</dd></div></dl></section>
-    <section><h2>{t("Plans")}</h2><PlanCards plans={plans} currency={platform.currency} t={t} current={school.planId} /></section>
+    <section className="card"><dl className="facts"><div><dt>{t("Status")}</dt><dd><Badge value={rent.state}>{t(STATE[rent.state])}</Badge></dd></div><div><dt>{t("Plan")}</dt><dd>{ctx.plan?.name ?? t("No plan chosen yet")}</dd></div><div><dt>{t(rent.open ? "Open until" : "Ended on")}</dt><dd>{date(rent.end)}</dd></div><div><dt>{t("Active students")}</dt><dd>{n}{!freeTrial(rent) && ctx.plan?.studentLimit ? ` / ${ctx.plan.studentLimit}` : ""}</dd></div></dl></section>
+    <section><h2>{t("Plans")}</h2>{freeTrial(rent) && <p className="muted">{t("Your free trial opens every feature. Once you pay, only the features of the plan you paid for stay open. The trial days you have left are added to your time.")}</p>}<PlanCards plans={plans} currency={platform.currency} t={t} current={school.planId} /></section>
     {(byPhone.length > 0 || card) && rent.state !== "suspended" && <section className="card stack"><h2>{t(byPhone.length ? "Pay now with mobile money" : "Pay now")}</h2>{byPhone.length > 0 && <><p className="muted small">{t("A payment request comes to the phone. Enter your PIN, and your time is added as soon as the payment goes through.")}</p>
       {byPhone.some((a) => a.provider === "practice") && <p className="note">{t("Practice mode: no real money moves.")}</p>}
       <ActionForm action={payRentByPhone}>{byPhone.length === 1 && <input type="hidden" name="network" value={byPhone[0].provider} />}<div className="fields">{byPhone.length > 1 && <Select label={t("Mobile money service")} name="network" options={byPhone.map((a) => ({ id: a.provider, label: service(a.provider) }))} defaultValue="" blank={t("Choose")} required />}<Select label={t("Plan")} name="plan" options={plans.map((p) => ({ id: p.id, label: p.name }))} defaultValue={school.planId ?? ""} blank={t("Choose")} required /><Select label={t("Pay for")} name="cycle" options={cycles} defaultValue="term" /><Input label={t("Mobile money number")} name="phone" type="tel" defaultValue={school.phone ?? ""} required autoComplete="tel" /></div><div><Submit>{t("Send the request to the phone")}</Submit></div></ActionForm></>}

@@ -41,7 +41,7 @@ export function rentState(school: Rentable, graceDays: number, now = new Date())
   const daysLeft = Math.ceil((end.getTime() - now.getTime()) / DAY);
   let state: RentState;
   if (school.suspendedAt) state = "suspended";
-  else if (now < school.trialEndsAt) state = "trial"; // full access until the last trial day, even after paying early
+  else if (now < school.trialEndsAt) state = "trial"; // still shown as a trial after paying early, but see freeTrial
   else if (now < end) state = "active";
   // Grace is for schools that have paid before. A finished trial locks straight away.
   else if (paidUntil && now.getTime() < end.getTime() + graceDays * DAY) state = "grace";
@@ -49,8 +49,10 @@ export function rentState(school: Rentable, graceDays: number, now = new Date())
   return { state, end, daysLeft, open: state === "trial" || state === "active" || state === "grace", paid: !!paidUntil };
 }
 
-export function modulesFor(state: RentState, planModules: string[] | null | undefined): Module[] {
-  if (state === "trial") return ALL_MODULES;
+/** A free trial opens everything. Once a school has paid, it gets what its plan includes, even on days left over from the trial. */
+export const freeTrial = (rent: { state: RentState; paid: boolean }) => rent.state === "trial" && !rent.paid;
+export function modulesFor(rent: { state: RentState; paid: boolean }, planModules: string[] | null | undefined): Module[] {
+  if (freeTrial(rent)) return ALL_MODULES;
   if (!planModules) return ALL_MODULES; // access granted by hand without a plan
   return ALL_MODULES.filter((m) => planModules.includes(m));
 }

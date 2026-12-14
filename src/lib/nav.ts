@@ -60,15 +60,18 @@ const GROUPS: [string, string, string[]][] = [
   ["Reports", "reports", ["reports"]],
   ["Settings", "settings", ["settings", "users", "subscription", "support", "activity"]],
 ];
-export function navFor(ctx: Ctx) {
+type Item = { href: string; label: string; locked?: Module };
+/** The menu. With showLocked, parts the school's plan leaves out are listed too, and lead to a page that says which plans have them. */
+export function navFor(ctx: Ctx, showLocked = false) {
   const family = FAMILY.includes(ctx.role);
   return GROUPS.map(([label, icon, keys]) => ({
     label, icon,
-    items: keys.flatMap((key) => {
+    items: keys.flatMap((key): Item[] => {
       const page = PAGES[key]; const res = RESOURCES[key];
       const roles = page ? page.roles : [...res.read, ...(res.self?.roles ?? [])];
-      if (!roles.includes(ctx.role) || !ctx.has(page ? page.module : res.module)) return [];
-      return [{ href: `/app/${key}`, label: page ? (family && page.familyLabel) || (ctx.role === "admin" && page.adminLabel) || page.label : res.many }];
+      const part = page ? page.module : res.module; const locked = !ctx.has(part);
+      if (!roles.includes(ctx.role) || (locked && !showLocked)) return [];
+      return [{ href: locked ? `/app/denied?plan=${part}` : `/app/${key}`, ...(locked && { locked: part! }), label: page ? (family && page.familyLabel) || (ctx.role === "admin" && page.adminLabel) || page.label : res.many }];
     }),
   })).filter((g) => g.items.length);
 }
