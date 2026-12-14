@@ -72,6 +72,15 @@ The system works with **M-Pesa** (Safaricom Daraja), **MTN Mobile Money** (MoMo 
 - **Practice mode** lets you try everything without real money: you answer the "phone" on the screen. Turn it off before real use, because practice payments count as paid.
 - **Online:** set `APP_URL` to your https address (for example `https://school.example.com`), so the services can report back when a payment finishes. Without it the system still asks the service every few seconds while the page is open.
 
+## Google and Facebook
+
+Schools can sign up, and everyone can sign in, with Google or Facebook. Each button appears once its two keys are set (in `.env`, or in the host's settings when online). `APP_URL` must be the site's real address.
+
+- **Google:** in [Google Cloud Console](https://console.cloud.google.com/auth/clients) create an OAuth client of type "Web application". Add `<your address>/auth/google/callback` as an authorised redirect URI, and publish the app under Audience. Keys: `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+- **Facebook:** in [Meta for Developers](https://developers.facebook.com/apps) create an app with Facebook Login. Add `<your address>/auth/facebook/callback` as a valid OAuth redirect URI, give `<your address>/privacy` as the privacy policy and `<your address>/privacy#google-facebook` for data deletion, then publish it. Keys: `FACEBOOK_APP_ID` and `FACEBOOK_APP_SECRET`.
+
+Someone new gets the sign-up form with their name and email filled in. If the email already has a login, they type that login's password once and the two are connected. Staff, parents and students connect theirs under My account. A password reset by the school also disconnects Google and Facebook.
+
 ## Put it online
 
 You need a host that runs Node.js (version 22 or newer) and a PostgreSQL database. Most hosts offer both.

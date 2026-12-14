@@ -37,6 +37,10 @@ export default async function Privacy() {
       <li>Authorities, only when the law requires it.</li>
     </ul>
 
+    <h2 id="google-facebook">Signing in with Google or Facebook</h2>
+    <p>This is optional. If you choose it, Google or Facebook tells us your name, your email address and the number they know you by. We use these only to create your login and sign you in. We never see your Google or Facebook password, and we never post anything or read your contacts.</p>
+    <p>To remove it, open <b>My account</b> and choose <b>Disconnect</b>. To have your login and the details that came with it deleted, ask your school or write to us.</p>
+
     <h2>How it is protected</h2>
     <p>Information travels over encrypted connections. Passwords are stored in a form that cannot be turned back into the password. Uploaded files are private: each time a file is opened, the system checks that the person may see it. The database can't be reached from the internet except through the system itself.</p>
 

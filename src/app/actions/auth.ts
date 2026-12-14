@@ -2,10 +2,11 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { eq, or, sql } from "drizzle-orm";
+import { and, eq, or, sql } from "drizzle-orm";
 import { getDb, s } from "@/db";
 import { UserError, action, audit, clientIp, createSession, endOtherSessions, endSession, getPlatform, getSession, hashPassword, str, underLimit, verifyPassword } from "@/lib/core";
 import { createSchool } from "@/lib/setup";
+import { NO_PASSWORD, SOCIAL, connect, forgetPerson, isSocial, pendingPerson } from "@/lib/social";
 import { safeTz, today } from "@/lib/format";
 
 const WRONG = "That login and password don't match. Check both and try again.";
@@ -29,6 +30,9 @@ export const login = action(async (f) => {
   if (!pick) return { choose: open.map((r) => ({ id: r.u.id, name: r.school ?? "Platform" })) };
   await db.delete(s.rateLimits).where(eq(s.rateLimits.key, `login:${id}`));
   await db.update(s.users).set({ lastLoginAt: new Date() }).where(eq(s.users.id, pick.u.id));
+  // They came from Google or Facebook and have now shown this login is theirs
+  const person = f.get("connect") === "1" ? await pendingPerson() : null;
+  if (person) { if (await connect(db, pick.u.id, person)) await audit({ db, sid: pick.u.schoolId ?? undefined, user: pick.u }, "Connected an outside account", SOCIAL[person.provider]); await forgetPerson(); }
   await endSession(); await createSession(pick.u.id);
   redirect(pick.u.schoolId ? "/app" : "/platform");
 });
@@ -40,10 +44,12 @@ export const signup = action(async (f) => {
   const v = { name: str(f, "school_name", 120), adminName: str(f, "name", 120), email: str(f, "email", 200).toLowerCase(), phone: str(f, "phone", 40), country: str(f, "country", 80), currency: str(f, "currency", 3).toUpperCase(), password: String(f.get("password") ?? "") };
   if (v.name.length < 3 || v.adminName.length < 2) throw new UserError("Enter the school's name and your name.");
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) throw new UserError("Enter a full email address.");
+  const person = f.get("social") === "1" ? await pendingPerson() : null; if (f.get("social") === "1" && !person) throw new UserError("That took too long. Press the Google or Facebook button again.");
+  if (person?.email && person.verified) v.email = person.email; // the address Google checked
   const digits = v.phone.replace(/\D/g, "");
   if (digits.length < 7) throw new UserError("Enter a phone number we can reach you on.");
   if (!/^[A-Z]{3}$/.test(v.currency)) throw new UserError("Choose a currency.");
-  checkPassword(v.password);
+  if (!person) checkPassword(v.password);
   if (!(await underLimit(`signup-try:${await clientIp()}`, 30, 15))) throw new UserError("Too many tries. Wait 15 minutes, then try again.");
   const db = await getDb();
   const [used] = await db.select({ id: s.schools.id }).from(s.schools).where(or(eq(s.schools.email, v.email), sql`regexp_replace(coalesce(${s.schools.phone}, ''), '\\D', '', 'g') = ${digits}`)).limit(1);
@@ -51,7 +57,8 @@ export const signup = action(async (f) => {
   // Counted only now, so a refused form doesn't use up the schools this connection may add
   if (!(await underLimit(`signup:${await clientIp()}`, 10, 60))) throw new UserError("Too many schools were added from this connection. Try again in an hour.");
   const tz = safeTz(str(f, "tz", 60));
-  const { user } = await createSchool(db, { ...v, timezone: tz, lang: (await cookies()).get("lang")?.value ?? "en", passwordHash: await hashPassword(v.password), trialDays: platform.trialDays, today: today(tz) });
+  const { user } = await createSchool(db, { ...v, timezone: tz, lang: (await cookies()).get("lang")?.value ?? "en", passwordHash: person ? NO_PASSWORD : await hashPassword(v.password), trialDays: platform.trialDays, today: today(tz) });
+  if (person) { if (!(await connect(db, user.id, person))) { await db.delete(s.schools).where(eq(s.schools.id, user.schoolId!)); throw new UserError("That account is already connected to another login."); } await forgetPerson(); }
   await endSession(); await createSession(user.id);
   redirect("/app");
 });
@@ -66,7 +73,7 @@ export const changePassword = action(async (f) => {
   if (session.supportBy) throw new UserError("You can't change a school's password during a support visit.");
   const next = String(f.get("next") ?? "");
   if (!(await underLimit(`pw:${session.user.id}`, 10, 15))) throw new UserError("Too many tries. Wait 15 minutes, then try again.");
-  if (!(await verifyPassword(str(f, "current", 200), session.user.passwordHash))) throw new UserError("Your current password isn't right.");
+  if (session.user.passwordHash !== NO_PASSWORD && !(await verifyPassword(str(f, "current", 200), session.user.passwordHash))) throw new UserError("Your current password isn't right.");
   checkPassword(next);
   if (next !== String(f.get("again") ?? "")) throw new UserError("The two new passwords don't match.");
   const db = await getDb();
@@ -76,6 +83,15 @@ export const changePassword = action(async (f) => {
   revalidatePath("/", "layout");
   if (session.user.mustChangePassword) redirect("/app");
   return { ok: "Password changed. Other devices have been signed out." };
+});
+
+/** Takes Google or Facebook off a login. The last way in can't be removed. */
+export const disconnectSocial = action(async (f) => {
+  const session = await getSession(); if (!session) redirect("/login"); const p = str(f, "provider", 20); if (!isSocial(p)) throw new UserError("Choose Google or Facebook.");
+  if (session.supportBy) throw new UserError("You can't change a school's password during a support visit.");
+  if (session.user.passwordHash === NO_PASSWORD) throw new UserError("Choose a password first, so you can still sign in.");
+  const db = await getDb(); await db.delete(s.userIdentities).where(and(eq(s.userIdentities.userId, session.user.id), eq(s.userIdentities.provider, p)));
+  await audit({ db, sid: session.user.schoolId ?? undefined, user: session.user }, "Disconnected an outside account", SOCIAL[p]); revalidatePath("/", "layout"); return { ok: "Disconnected." };
 });
 
 export async function logout() {

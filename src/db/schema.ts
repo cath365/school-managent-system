@@ -133,6 +133,16 @@ export const userSessions = pgTable("user_sessions", {
   createdAt: createdAt(),
 });
 
+/** A Google or Facebook account that can open a login. "subject" is that service's own id for the person. */
+export const userIdentities = pgTable("user_identities", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  provider: text("provider").notNull(), // google | facebook
+  subject: text("subject").notNull(),
+  email: text("email"),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("user_identities_subject_uq").on(t.provider, t.subject), uniqueIndex("user_identities_user_uq").on(t.userId, t.provider)]);
+
 export const rateLimits = pgTable("rate_limits", {
   key: text("key").primaryKey(),
   count: integer("count").notNull().default(0),

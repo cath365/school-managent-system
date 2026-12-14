@@ -3,19 +3,24 @@ import { redirect } from "next/navigation";
 import { login } from "@/app/actions/auth";
 import { ActionForm, LangSelect, Submit } from "@/components/client";
 import { Cap, Input } from "@/components/ui";
+import { SOCIAL_NOTE, SocialButtons } from "@/components/social";
 import { getLang, getPlatform, getSession } from "@/lib/core";
+import { SOCIAL, pendingPerson } from "@/lib/social";
 import { LANGS, translator } from "@/lib/i18n";
 
 export const metadata = { title: "Sign in" };
-export default async function Login() {
+export default async function Login({ searchParams }: { searchParams: Promise<{ social?: string }> }) {
   const session = await getSession();
   if (session) redirect(session.user.schoolId ? "/app" : "/platform");
   const [platform, lang] = [await getPlatform(), await getLang()]; const t = translator(lang);
+  const { social = "" } = await searchParams; const person = social === "connect" ? await pendingPerson() : null; const note = Object.hasOwn(SOCIAL_NOTE, social) ? SOCIAL_NOTE[social] : null;
   return <main className="gate"><div className="card stack">
     <div className="row between"><Link href="/" className="logo"><Cap size={34} />{platform.name}</Link><div><LangSelect value={lang} options={LANGS} label={t("Language")} /></div></div>
     <h1>{t("Sign in")}</h1>
-    <ActionForm action={login}>
-      <Input label={t("Email, phone or student login")} name="login" required autoComplete="username" autoCapitalize="none" />
+    {note && <p className="note warn">{t(note)}</p>}
+    {person ? <p className="note">{t("There is already a login with this email. Type its password once, and from then on you can sign in with")} {SOCIAL[person.provider]}.</p> : <SocialButtons t={t} or />}
+    <ActionForm action={login}>{person && <input type="hidden" name="connect" value="1" />}
+      <Input label={t("Email, phone or student login")} name="login" required autoComplete="username" autoCapitalize="none" defaultValue={person?.email ?? ""} />
       <Input label={t("Password")} name="password" type="password" required autoComplete="current-password" />
       <Submit className="btn primary big">{t("Sign in")}</Submit>
     </ActionForm>

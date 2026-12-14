@@ -7,7 +7,7 @@ export async function hashPassword(password: string) {
   return `${salt.toString("hex")}:${(await scrypt(password.normalize("NFKC"), salt, 64)).toString("hex")}`;
 }
 export async function verifyPassword(password: string, stored: string) {
-  const [salt, key] = stored.split(":");
+  const [salt, key] = stored.split(":"); if (!key) return false; // a login that has no password yet
   const expected = Buffer.from(key, "hex");
   return timingSafeEqual(await scrypt(password.normalize("NFKC"), Buffer.from(salt, "hex"), 64), expected);
 }

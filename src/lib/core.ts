@@ -242,7 +242,8 @@ export async function issueLogin(ctx: { db: DB; sid: string }, opts: { userId: s
   if (opts.userId) {
     const [u] = await ctx.db.update(s.users).set({ passwordHash, mustChangePassword: true, active: true, role: opts.role, name: opts.name })
       .where(and(eq(s.users.id, opts.userId), eq(s.users.schoolId, ctx.sid))).returning();
-    if (u) { await endOtherSessions(u.id); return { userId: u.id, login: u.login, password }; }
+    // A reset also takes off any Google or Facebook account, so nobody else keeps a way in
+    if (u) { await endOtherSessions(u.id); await ctx.db.delete(s.userIdentities).where(eq(s.userIdentities.userId, u.id)); return { userId: u.id, login: u.login, password }; }
   }
   const login = opts.login.trim().toLowerCase();
   const [taken] = await ctx.db.select({ id: s.users.id }).from(s.users).where(and(eq(s.users.schoolId, ctx.sid), eq(s.users.login, login)));
