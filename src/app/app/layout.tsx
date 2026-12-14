@@ -6,7 +6,8 @@ import { logout } from "@/app/actions/auth";
 import { endSupport } from "@/app/actions/platform";
 import { Alerts } from "@/components/alerts";
 import { LangSelect, NavGroup, NavLink, SideFrame } from "@/components/client";
-import { Cap } from "@/components/ui";
+import { Cap, Letterhead } from "@/components/ui";
+import { paperColor } from "@/lib/papers";
 import { requireSchool } from "@/lib/core";
 import { ROLE_LABEL } from "@/lib/access";
 import { LANGS } from "@/lib/i18n";
@@ -56,7 +57,7 @@ export default async function SchoolLayout({ children }: { children: React.React
         <Link href="/app/account" className="row" style={{ textDecoration: "none", color: "inherit", flexWrap: "nowrap" }}><span className="avatar">{ctx.user.name.slice(0, 1).toUpperCase()}</span><span className="uname small"><b>{ctx.user.name}</b><br /><span className="muted">{t(ROLE_LABEL[ctx.role])}</span></span></Link>
         <form action={logout}><button className="icon-btn" aria-label={t("Sign out")} title={t("Sign out")}><LogOut size={20} /></button></form>
       </div>
-      <main className="main">{children}</main>
+      <main className="main"><div className="print-head" style={{ borderColor: paperColor(school.reportStyle.color).main }}><Letterhead school={school} /></div>{children}</main>
     </div>
   </div>;
 }

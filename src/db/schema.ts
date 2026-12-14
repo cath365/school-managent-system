@@ -54,6 +54,7 @@ export const schools = pgTable("schools", {
   timezone: text("timezone").notNull().default("UTC"),
   lang: text("lang").notNull().default("en"),
   admissionsOpen: boolean("admissions_open").notNull().default(true),
+  reportStyle: jsonb("report_style").$type<{ template?: string; color?: string; parts?: Record<string, boolean> }>().notNull().default({}), // how report cards look: lib/papers.ts
   trialEndsAt: timestamp("trial_ends_at", { withTimezone: true }).notNull(),
   paidUntil: timestamp("paid_until", { withTimezone: true }),
   planId: uuid("plan_id").references(() => plans.id, { onDelete: "set null" }),
@@ -554,7 +555,8 @@ export const media = pgTable("media", {
 }, bySchool("media"));
 export const certificates = pgTable("certificates", {
   ...base(), name: text("name").notNull(), heading: text("heading").notNull(), body: text("body").notNull(),
-  signatory: text("signatory"),
+  signatory: text("signatory"), signatory2: text("signatory2"),
+  template: text("template").notNull().default("classic"), color: text("color").notNull().default("green"), // see lib/papers.ts
 }, bySchool("certificates"));
 
 /* ---------------------------------------------------------------- mobile money */

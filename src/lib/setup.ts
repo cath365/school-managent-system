@@ -1,5 +1,6 @@
 import { eq, sql } from "drizzle-orm";
 import { s, type DB } from "@/db";
+import { CERT_WORDING } from "./papers";
 
 export const slugify = (v: string) => v.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "school";
 
@@ -27,8 +28,7 @@ export async function createSchool(db: DB, v: { name: string; email: string; pho
     await tx.insert(s.expenseCategories).values(names(["Salaries", "Utilities", "Repairs", "Supplies", "Food", "Transport"]));
     await tx.insert(s.enquiryCategories).values(names(["Admission", "Fees", "General"]));
     await tx.insert(s.certificates).values([
-      { schoolId: school.id, name: "Certificate of completion", heading: "Certificate of Completion", body: "This is to certify that\n{name}\nadmission number {admission_no}, has completed the programme of study in {class}\nat {school} in the {session} academic session.\n\nGiven on {date}", signatory: "Head of school" },
-      { schoolId: school.id, name: "Character certificate", heading: "Character Certificate", body: "This is to certify that {name}, admission number {admission_no}, was a student of {class} at {school}.\nDuring this time the student was of good character and conduct.\n\nGiven on {date}", signatory: "Head of school" },
+      ...CERT_WORDING.filter((c) => ["completion", "excellence", "character"].includes(c.key)).map(({ name, heading, body, template }) => ({ schoolId: school.id, name, heading, body, template, signatory: "Head of school" })),
     ]);
     await tx.insert(s.auditLog).values({ schoolId: school.id, userId: user.id, userName: user.name, action: "Started free trial", detail: school.name });
     return { school, user };

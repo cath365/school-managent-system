@@ -1,6 +1,7 @@
 import type { PgTable } from "drizzle-orm/pg-core";
 import * as s from "@/db/schema";
 import type { Module } from "./access";
+import { CERT_TEMPLATES, PAPER_COLORS } from "./papers";
 
 export type FieldType = "text" | "long" | "int" | "money" | "date" | "time" | "select" | "ref" | "bool" | "file" | "image" | "email" | "tel" | "url";
 export type Field = {
@@ -221,7 +222,7 @@ const list: Resource[] = [
     fields: [f("title", "Title", "text", RL), f("album", "Album", "text", L), f("fileId", "File", "file", L), f("url", "Video or web link", "url")] },
   { key: "certificates", table: s.certificates, one: "Certificate design", many: "Certificates", intro: "Write the wording once, then print it for any student.", read: FRONT, write: MGMT, title: (r) => r.name, search: ["name"], order: byName,
     links: (r) => [{ label: "Print for a student", href: `/app/certificates/${r.id}/print` }],
-    fields: [f("name", "Name", "text", RL), f("heading", "Heading", "text", RL), f("body", "Wording", "long", { required: true, hint: "Use {name}, {class}, {admission_no}, {school}, {date}, {session}" }), f("signatory", "Signed by", "text", L)] },
+    fields: [f("name", "Name", "text", RL), f("heading", "Heading", "text", RL), f("body", "Wording", "long", { required: true, hint: "Use {name}, {class}, {admission_no}, {school}, {date}, {session}, {born}, {joined}" }), sel("template", "Design", CERT_TEMPLATES, { ...RL, def: "classic" }), sel("color", "Colour", Object.fromEntries(Object.entries(PAPER_COLORS).map(([k, v]) => [k, v.label])), { ...R, def: "green" }), f("signatory", "Signed by", "text", L), f("signatory2", "Second signature", "text")] },
 ];
 export const RESOURCES: Record<string, Resource> = Object.fromEntries(list.map((r) => [r.key, r]));
 
