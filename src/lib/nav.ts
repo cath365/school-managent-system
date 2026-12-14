@@ -26,7 +26,7 @@ export const PAGES: Record<string, Page> = {
   "invoices/new": { label: "Create invoices", roles: ["admin", "accountant"], module: "finance" },
   payments: { label: "Payments received", roles: ["admin", "accountant"], module: "finance" },
   "fees-due": { label: "Unpaid fees", roles: ["admin", "accountant"], module: "finance" },
-  "mobile-money": { label: "Mobile money", roles: ["admin", "accountant"], module: "finance" },
+  "mobile-money": { label: "Online payments", roles: ["admin", "accountant"], module: "finance" },
   accounts: { label: "Income and expenses", roles: ["admin", "accountant"], module: "finance" },
   payroll: { label: "Payroll", roles: ["admin", "accountant"], module: "hr" },
   "my-payslips": { label: "My payslips", roles: [...STAFF, ...WORKERS], module: "hr" },

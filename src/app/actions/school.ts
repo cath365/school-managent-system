@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { and, count, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { s, type DB } from "@/db";
 import { UserError, action, audit, requireSchool, saveFile, str, teacherClassIds, underLimit } from "@/lib/core";
+import { notify } from "@/lib/alerts";
 import { checkStudentLimit, freeNumber } from "@/lib/engine";
 import { ALL_STAFF_ROLES, CYCLES, type Cycle } from "@/lib/access";
 import { CURRENCIES } from "@/lib/currencies";
@@ -65,7 +66,8 @@ export const sendMessage = action(async (f) => {
     const [u] = await ctx.db.select({ id: s.users.id }).from(s.users).where(and(eq(s.users.id, to), eq(s.users.schoolId, ctx.sid), or(await mayWriteTo(ctx), inArray(s.users.id, ctx.db.select({ id: s.messages.senderId }).from(s.messages).where(and(eq(s.messages.schoolId, ctx.sid), eq(s.messages.recipientId, ctx.user.id)))))));
     if (!u) throw new UserError("Choose who to write to."); ids = [u.id];
   }
-  await ctx.db.insert(s.messages).values(ids.map((recipientId) => ({ schoolId: ctx.sid, senderId: ctx.user.id, recipientId, subject, body })));
+  const sent = await ctx.db.insert(s.messages).values(ids.map((recipientId) => ({ schoolId: ctx.sid, senderId: ctx.user.id, recipientId, subject, body }))).returning({ id: s.messages.id, to: s.messages.recipientId });
+  await notify(ctx.db, { schoolId: ctx.sid, kind: "message", title: subject, from: ctx.user.name, skip: ctx.user.id }, sent.map((m) => ({ userId: m.to, href: `/app/messages?open=${m.id}` })));
   revalidatePath("/app/messages"); return { ok: ids.length === 1 ? "Message sent." : `Message sent to ${ids.length} people.` };
 });
 

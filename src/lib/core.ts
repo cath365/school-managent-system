@@ -78,7 +78,7 @@ export const getSession = cache(async () => {
   const token = (await cookies()).get(COOKIE)?.value;
   if (!token) return null;
   const db = await getDb();
-  const [row] = await db.select({ user: s.users, supportBy: s.userSessions.supportBy }).from(s.userSessions)
+  const [row] = await db.select({ id: s.userSessions.id, user: s.users, supportBy: s.userSessions.supportBy }).from(s.userSessions)
     .innerJoin(s.users, eq(s.users.id, s.userSessions.userId))
     .where(and(eq(s.userSessions.id, sha(token)), gt(s.userSessions.expiresAt, new Date()), eq(s.users.active, true)));
   return row ?? null;

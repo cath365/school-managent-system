@@ -34,6 +34,7 @@ export default async function Privacy() {
       <li>Schools never see each other's information.</li>
       <li>Our support staff, only when the school asks for help. A support visit lasts at most two hours, shows a banner on screen and is written in the school's activity log.</li>
       <li>The companies that run the system for us: Supabase (database and file storage, kept in Ireland, in the European Union) and Vercel (the servers that run the website). When someone pays online, the payment provider they choose, such as a mobile money service or a card payment company.</li>
+      <li>If you turn on notifications for a phone or computer, they are delivered by the maker of your browser, such as Google, Apple or Mozilla. They are encrypted, so those companies can't read them. Signing out stops them.</li>
       <li>Authorities, only when the law requires it.</li>
     </ul>
 

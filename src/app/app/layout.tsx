@@ -4,6 +4,7 @@ import { BarChart3, Bell, BedDouble, BookOpen, Boxes, Bus, CalendarCheck, Chevro
 import { s } from "@/db";
 import { logout } from "@/app/actions/auth";
 import { endSupport } from "@/app/actions/platform";
+import { Alerts } from "@/components/alerts";
 import { LangSelect, NavGroup, NavLink, SideFrame } from "@/components/client";
 import { Cap } from "@/components/ui";
 import { requireSchool } from "@/lib/core";
@@ -21,10 +22,11 @@ export async function generateMetadata() {
 export default async function SchoolLayout({ children }: { children: React.ReactNode }) {
   const ctx = await requireSchool({ evenIfClosed: true });
   const { db, sid, t, rent, school } = ctx; const admin = ctx.role === "admin";
-  const [[term], [{ n: unread }], [notice]] = await Promise.all([
+  const [[term], [{ n: unread }], [notice], [{ n: waiting }]] = await Promise.all([
     db.select({ term: s.terms.name, year: s.years.name }).from(s.terms).innerJoin(s.years, eq(s.years.id, s.terms.yearId)).where(and(eq(s.terms.schoolId, sid), eq(s.terms.isCurrent, true))).limit(1),
     db.select({ n: count() }).from(s.messages).where(and(eq(s.messages.schoolId, sid), eq(s.messages.recipientId, ctx.user.id), isNull(s.messages.readAt))),
     admin ? db.select().from(s.platformNotices).where(or(isNull(s.platformNotices.activeUntil), gte(s.platformNotices.activeUntil, ctx.today))).orderBy(desc(s.platformNotices.createdAt)).limit(1) : Promise.resolve([]),
+    db.select({ n: count() }).from(s.alerts).where(and(eq(s.alerts.userId, ctx.user.id), isNull(s.alerts.seenAt))),
   ]);
   const groups = rent.open ? navFor(ctx) : [];
   const days = (n: number) => `${n} ${t(n === 1 ? "day" : "days")}`;
@@ -49,6 +51,7 @@ export default async function SchoolLayout({ children }: { children: React.React
         <p className="session">{term ? <><span className="muted">{t("Current session")}:</span> <b>{term.year}, {term.term}</b></> : admin && <Link href="/app/terms">{t("Set the current term")}</Link>}</p>
         <LangSelect value={ctx.lang} options={LANGS} label={t("Language")} />
         {rent.open && <Link className="icon-btn" href="/app/messages" aria-label={`${t("Messages")} (${unread})`}><Mail size={20} />{unread > 0 && <span className="dot">{unread}</span>}</Link>}
+        {rent.open && !ctx.supportBy && <Alerts start={waiting} words={{ notifications: t("Notifications"), open: t("Open"), later: t("Later"), more: t("more"), also: t("Also ring when this site is closed"), setup: t("Setting up this device. The first time can take a minute…"), blocked: t("Notifications are blocked for this site. Allow them in your browser's settings, then try again."), failed: t("This device could not be set up. Check the internet connection and try again.") }} />}
         <Link href="/app/account" className="row" style={{ textDecoration: "none", color: "inherit", flexWrap: "nowrap" }}><span className="avatar">{ctx.user.name.slice(0, 1).toUpperCase()}</span><span className="uname small"><b>{ctx.user.name}</b><br /><span className="muted">{t(ROLE_LABEL[ctx.role])}</span></span></Link>
         <form action={logout}><button className="icon-btn" aria-label={t("Sign out")} title={t("Sign out")}><LogOut size={20} /></button></form>
       </div>

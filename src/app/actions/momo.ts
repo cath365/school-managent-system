@@ -1,23 +1,24 @@
 "use server";
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { and, count, eq, gt, sql } from "drizzle-orm";
 import { s } from "@/db";
 import { UserError, action, audit, requireOwner, requireSchool, str, underLimit, type Ctx } from "@/lib/core";
 import { CYCLES, type Cycle } from "@/lib/access";
 import { fmtMoney, isUuid, round2 } from "@/lib/format";
-import { accountCurrency, hasKeys, momoAccount, newToken, ownerAccounts, payerPhone, pretendAllowed, ready, refresh, rentAccounts, saveAccount, saveOwnerAccount, savePractice, settle, startRequest, testAccount, type Account, type MomoRow } from "@/lib/momo";
+import { accountCurrency, closeCard, hasKeys, momoAccount, newToken, ownerAccounts, ownerCardKey, payerPhone, pretendAllowed, ready, refresh, rentAccounts, rentCardKey, saveAccount, saveCardKey, saveOwnerAccount, savePractice, settle, startCard, startRequest, testAccount, testCardKey, wholeOnly, type Account, type MomoRow } from "@/lib/momo";
 
 const FINANCE = ["admin", "accountant"];
 const done = () => { revalidatePath("/app", "layout"); revalidatePath("/platform", "layout"); };
 
-/** The address the services report back to. Set APP_URL when the system is online. */
-async function callbackUrl(token: string) {
-  const env = process.env.APP_URL?.replace(/\/+$/, "");
-  if (env) return `${env}/momo/${token}`;
+/** This site's address, for services to report back to and to send payers back to. Set APP_URL when the system is online. */
+async function siteUrl() {
+  const env = process.env.APP_URL?.replace(/\/+$/, ""); if (env) return env;
   const h = await headers(); const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost";
-  return `${(h.get("x-forwarded-proto") ?? "http").split(",")[0]}://${host}/momo/${token}`;
+  return `${(h.get("x-forwarded-proto") ?? "http").split(",")[0]}://${host}`;
 }
+const callbackUrl = async (token: string) => `${await siteUrl()}/momo/${token}`;
 const amountOf = (raw: string) => {
   if (!/^\d{1,11}(\.\d{1,2})?$/.test(raw)) throw new UserError("Amount: enter an amount such as 1500 or 1500.50.");
   const n = Number(raw); if (n <= 0) throw new UserError("Enter an amount above zero."); return n;
@@ -66,6 +67,31 @@ export const saveOwnerPractice = action(async (f) => {
   await audit({ db, user }, "Changed the mobile money settings", on ? "practice" : "practice off"); done(); return { ok: on ? "Saved. Practice mode is on: no real money moves." : "Saved. Practice mode is off." };
 });
 
+/** A school's Stripe key for card payments. Empty with "remove" ticked switches cards off. */
+export const saveSchoolCard = action(async (f) => {
+  const ctx = await requireSchool({ roles: ["admin"], module: "finance" }); const key = str(f, "cardKey", 300); const off = f.get("remove") === "on";
+  if (off) { await saveCardKey(ctx.db, ctx.sid, null); await audit(ctx, "Turned off card payments"); done(); return { ok: "Card payments are off." }; }
+  if (!key && (await momoAccount(ctx.db, ctx.sid))?.cardKey) return { ok: "Saved." }; // left empty: keeps the saved key
+  if (!/^(sk|rk)_(test|live)_\w{10,}$/.test(key)) throw new UserError("Paste the secret key from your Stripe dashboard. It starts with sk_live_ or sk_test_.");
+  await testCardKey(key); await saveCardKey(ctx.db, ctx.sid, key); await audit(ctx, "Turned on card payments", key.includes("_test_") ? "test key" : "live key");
+  done(); return { ok: key.includes("_test_") ? "Saved. Card payments are on in test mode: use Stripe's test cards." : "Saved. Card payments are on." };
+});
+
+/** Opens Stripe's card page. The payer comes back to `back`, where the result is checked with Stripe. */
+async function sendToCard(ctx: Pick<Ctx, "db" | "sid" | "user">, key: string, v: { kind: "fee" | "rent"; amount: number; currency: string; invoiceId?: string; planId?: string; cycle?: string; name: string; back: string }) {
+  if (!(await underLimit(`momo:${ctx.user.id}`, 6, 10))) throw new UserError("Too many payment requests in a short time. Please wait a few minutes.");
+  if (wholeOnly(v.currency) && !Number.isInteger(v.amount)) throw new UserError(`Card payments in ${v.currency} take whole amounts only.`);
+  // An earlier card page for the same thing is closed first. If it turns out to be paid, or is being paid, a second one isn't opened.
+  const open = await ctx.db.select().from(s.momoPayments).where(and(eq(s.momoPayments.schoolId, ctx.sid), eq(s.momoPayments.provider, "stripe"), eq(s.momoPayments.status, "waiting"), v.invoiceId ? eq(s.momoPayments.invoiceId, v.invoiceId) : eq(s.momoPayments.kind, "rent")));
+  for (const x of open) { const st = (await closeCard(ctx.db, x)).status; if (st !== "failed") { done(); throw new UserError(st === "paid" ? "Your earlier card payment has just gone through. Check the balance before paying again." : "An earlier card payment is still being processed. Wait a minute and try again."); } }
+  const [m] = await ctx.db.insert(s.momoPayments).values({ schoolId: ctx.sid, kind: v.kind, provider: "stripe", phone: "", amount: v.amount, currency: v.currency, invoiceId: v.invoiceId, planId: v.planId, cycle: v.cycle, token: newToken(), userId: ctx.user.id, userName: ctx.user.name }).returning();
+  let page: { id: string; url: string };
+  try { page = await startCard(key, { amount: v.amount, currency: v.currency, name: v.name, ref: m.id, back: `${await siteUrl()}${v.back}` }); }
+  catch (e) { await settle(ctx.db, m.id, { paid: false, message: e instanceof UserError ? e.message : "The card payment could not be started." }); throw e; }
+  await ctx.db.update(s.momoPayments).set({ outsideId: page.id }).where(eq(s.momoPayments.id, m.id));
+  done(); redirect(page.url);
+}
+
 /* ------------------------------------------------------------------ school fees */
 
 async function invoiceFor(ctx: Ctx, id: string) {
@@ -86,6 +112,13 @@ export const payFeeByPhone = action(async (f) => {
   checkCurrency(a, ctx.school.currency); await busy(ctx, inv.id);
   await send(ctx, a, { kind: "fee", phone: str(f, "phone", 30), amount, currency: ctx.school.currency, invoiceId: inv.id, reference: inv.number, about: `${ctx.school.name.slice(0, 40)} ${inv.number}` });
   return { ok: a.provider === "practice" ? "Practice request made. Answer it below as if you were the phone." : "Request sent. The payer should now see it on their phone and enter their PIN." };
+});
+/** A parent, or the accountant, pays an invoice by card on Stripe's page. */
+export const payFeeByCard = action(async (f) => {
+  const ctx = await requireSchool({ roles: [...FINANCE, "parent", "student"], module: "finance" }); const { inv, left } = await invoiceFor(ctx, str(f, "invoice", 40));
+  const a = await momoAccount(ctx.db, ctx.sid); if (!a?.cardKey) throw new UserError("Card payments are not set up for this school yet.");
+  const amount = amountOf(str(f, "amount", 16)); if (amount > left) throw new UserError(`Only ${fmtMoney(left, ctx.school.currency)} is left to pay on this invoice.`);
+  await sendToCard(ctx, a.cardKey, { kind: "fee", amount, currency: ctx.school.currency, invoiceId: inv.id, name: `${ctx.school.name}: ${inv.number} ${inv.title}`, back: `/app/invoices/${inv.id}` });
 });
 /** A parent who sent money by themselves gives the transaction code. The accountant checks it before it counts. */
 export const reportFeePayment = action(async (f) => {
@@ -129,6 +162,20 @@ export const payRentByPhone = action(async (f) => {
   if (wait) throw new UserError("A payment request is already waiting. Answer it on the phone, or wait two minutes and try again.");
   await send(ctx, a, { kind: "rent", phone: str(f, "phone", 30), amount, currency: ctx.platform.currency, planId: plan.id, cycle, reference: ctx.school.slug.slice(0, 12), about: `${plan.name} ${CYCLES[cycle].label}` });
   return { ok: a.provider === "practice" ? "Practice request made. Answer it below as if you were the phone." : "Request sent. Check the phone and enter your PIN. Your time is added as soon as the payment goes through." };
+});
+
+export const payRentByCard = action(async (f) => {
+  const ctx = await requireSchool({ roles: ["admin"], evenIfClosed: true });
+  if (ctx.rent.state === "suspended") throw new UserError("This account is paused. Please contact us first.");
+  if (ctx.supportBy) throw new UserError("Payments can't be sent during a support visit. Record it from the platform instead.");
+  const key = rentCardKey(); if (!key) throw new UserError(ownerCardKey() ? "Paying by card is in test mode, so it can't be used for real subscriptions yet. Use the payment details instead." : "Paying by card is not available yet. Use the payment details instead.");
+  const planId = str(f, "plan", 40); const cycle = str(f, "cycle", 10) as Cycle;
+  const [plan] = isUuid(planId) ? await ctx.db.select().from(s.plans).where(and(eq(s.plans.id, planId), eq(s.plans.active, true))) : [];
+  if (!plan || !(cycle in CYCLES)) throw new UserError("Choose a plan and how long to pay for.");
+  const [{ n }] = await ctx.db.select({ n: count() }).from(s.students).where(and(eq(s.students.schoolId, ctx.sid), eq(s.students.status, "active")));
+  if (plan.studentLimit && n > plan.studentLimit) throw new UserError(`You have ${n} active students and the ${plan.name} plan covers ${plan.studentLimit}. Choose a larger plan.`);
+  const amount = round2({ monthly: plan.monthlyPrice, term: plan.termPrice, yearly: plan.yearlyPrice }[cycle]); if (amount <= 0) throw new UserError("This plan has no price for that period.");
+  await sendToCard(ctx, key, { kind: "rent", amount, currency: ctx.platform.currency, planId: plan.id, cycle, name: `${ctx.platform.name}: ${plan.name}, ${CYCLES[cycle].label} (${ctx.school.name})`, back: "/app/subscription" });
 });
 
 /* -------------------------------------------------------------- following a request */

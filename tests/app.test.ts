@@ -211,3 +211,73 @@ test("M-Pesa, MTN and Airtel requests are sent, checked and recorded once", asyn
   assert.deepEqual(await M.checkRequest(at, aid), { status: "failed", message: "Not enough money" });
   delete process.env.MOMO_TEST_URL;
 });
+
+test("card payments open Stripe's page, and a paid page becomes a receipt once", async (t) => {
+  const http = await import("node:http"); const seen: Record<string, string> = {}; let paid = false;
+  const server = http.createServer((req, res) => {
+    let raw = ""; req.on("data", (c) => (raw += c)); req.on("end", () => {
+      const send = (code: number, x: unknown) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(x)); };
+      const u = req.url ?? ""; seen[`${req.method} ${u.split("?")[0]}`] = raw;
+      if (req.headers.authorization !== "Bearer sk_test_good123456") return send(401, { error: { message: "Invalid API Key provided", type: "invalid_request_error" } });
+      if (u.startsWith("/v1/balance")) return send(200, { object: "balance", available: [] });
+      if (req.method === "POST" && u === "/v1/checkout/sessions") return send(200, { id: "cs_test_1", object: "checkout.session", url: "https://checkout.stripe.com/c/pay/cs_test_1", status: "open", payment_status: "unpaid" });
+      if (u.startsWith("/v1/checkout/sessions/cs_test_1")) return send(200, { id: "cs_test_1", object: "checkout.session", status: paid ? "complete" : "open", payment_status: paid ? "paid" : "unpaid", payment_intent: paid ? "pi_123" : null });
+      send(404, { error: { message: "no" } });
+    });
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); t.after(() => server.close());
+  process.env.MOMO_TEST_URL = `http://127.0.0.1:${(server.address() as any).port}`;
+  const { db, s, eq, a } = await world("lambda", "mu"); const M = await import("../src/lib/momo");
+  await assert.rejects(M.testCardKey("sk_test_bad"), /did not accept this key/); await M.testCardKey("sk_test_good123456");
+  await M.saveCardKey(db, a.sid, "sk_test_good123456"); assert.equal(await M.cardKeyFor(db, "fee", a.sid), "sk_test_good123456");
+  const page = await M.startCard("sk_test_good123456", { amount: 612.5, currency: "usd", name: "Fees", ref: "r1", back: "https://x.test/app/invoices/1" });
+  assert.equal(page.url, "https://checkout.stripe.com/c/pay/cs_test_1"); const sent = new URLSearchParams(seen["POST /v1/checkout/sessions"]);
+  assert.equal(sent.get("line_items[0][price_data][unit_amount]"), "61250"); assert.equal(sent.get("line_items[0][price_data][currency]"), "usd"); assert.equal(sent.get("client_reference_id"), "r1");
+  await M.startCard("sk_test_good123456", { amount: 5000, currency: "UGX", name: "Fees", ref: "r2", back: "https://x.test/" });
+  assert.equal(new URLSearchParams(seen["POST /v1/checkout/sessions"]).get("line_items[0][price_data][unit_amount]"), "5000", "shillings have no cents");
+  const [cls] = await db.insert(s.classes).values({ schoolId: a.sid, name: "C", level: 1 }).returning();
+  const [st] = await db.insert(s.students).values({ schoolId: a.sid, admissionNo: "C1", firstName: "Card", lastName: "Payer", classId: cls.id, status: "active", admittedOn: "2026-01-01" } as any).returning();
+  const [inv] = await db.insert(s.invoices).values({ schoolId: a.sid, studentId: st.id, number: "INV-9", title: "Term", issuedOn: "2026-06-01", dueOn: "2026-06-30", total: 1000 }).returning();
+  const [m] = await db.insert(s.momoPayments).values({ schoolId: a.sid, kind: "fee", provider: "stripe", phone: "", amount: 612.5, currency: "USD", invoiceId: inv.id, outsideId: "cs_test_1", token: M.newToken() }).returning();
+  assert.equal((await M.refresh(db, m)).status, "waiting", "not paid yet");
+  paid = true; await new Promise((r) => setTimeout(r, 3100)); assert.equal((await M.refresh(db, m)).status, "paid");
+  await M.settle(db, m.id, { paid: true }); const pays = await db.select().from(s.payments).where(eq(s.payments.invoiceId, inv.id));
+  assert.equal(pays.length, 1); assert.equal(pays[0].method, "card"); assert.equal(pays[0].reference, "pi_123"); assert.equal((await db.select().from(s.invoices).where(eq(s.invoices.id, inv.id)))[0].paid, 612.5);
+  delete process.env.MOMO_TEST_URL;
+});
+
+/* ----------------------------------------------------------------- notifications */
+test("homework, exams, classes and leave notify the right people, and only them", async () => {
+  const { db, s, eq, a, b } = await world("nu", "xi"); const { saveRecord } = await import("../src/lib/engine"); const { RESOURCES: R } = await import("../src/lib/resources"); const A = await import("../src/lib/alerts");
+  const login = async (sid: string, name: string, role: string) => (await db.insert(s.users).values({ schoolId: sid, login: `${name}@${sid}.test`, name, role, passwordHash: "x" }).returning())[0];
+  const [kid, mum, other, tess, stranger] = [await login(a.sid, "kid", "student"), await login(a.sid, "mum", "parent"), await login(a.sid, "other", "student"), await login(a.sid, "tess", "teacher"), await login(b.sid, "far", "student")];
+  const [mine, far] = await db.insert(s.classes).values([{ schoolId: a.sid, name: "Mine", level: 1 }, { schoolId: a.sid, name: "Far", level: 2 }]).returning(); const [maths] = await db.insert(s.subjects).values({ schoolId: a.sid, name: "Maths" }).returning();
+  const [par] = await db.insert(s.parents).values({ schoolId: a.sid, userId: mum.id, name: "Mum" }).returning();
+  await db.insert(s.students).values([{ schoolId: a.sid, admissionNo: "1", firstName: "Kid", lastName: "K", classId: mine.id, userId: kid.id, parentId: par.id, admittedOn: "2026-01-01" }, { schoolId: a.sid, admissionNo: "2", firstName: "Oth", lastName: "E", classId: far.id, userId: other.id, admittedOn: "2026-01-01" }] as any);
+  const [dep] = await db.select().from(s.positions).where(eq(s.positions.schoolId, a.sid)); const [st] = await db.insert(s.staff).values({ schoolId: a.sid, staffNo: "T9", userId: tess.id, firstName: "Tess", lastName: "T", role: "teacher", departmentId: dep.departmentId, positionId: dep.id }).returning();
+  const got = async (u: { id: string }) => (await db.select().from(s.alerts).where(eq(s.alerts.userId, u.id))).map((x) => x.kind).sort().join();
+
+  const hw = await saveRecord(a, R.homework, null, form({ classId: mine.id, subjectId: maths.id, title: "Page 4", dueOn: "2026-07-01", maxMarks: "20" }));
+  assert.equal(await got(kid), "homework"); assert.equal(await got(mum), "homework"); assert.equal(await got(other), "", "another class isn't disturbed");
+  await saveRecord(a, R.homework, hw.id, form({ classId: mine.id, subjectId: maths.id, title: "Page 5", dueOn: "2026-07-01", maxMarks: "20" })); assert.equal(await got(kid), "homework", "a correction doesn't ring again");
+  const exam = (published: boolean) => form({ classId: mine.id, subjectId: maths.id, title: "Quiz", minutes: "30", opensOn: "2026-07-01", closesOn: "2026-07-02", ...(published && { published: "on" }) });
+  const q = await saveRecord(a, R["online-exams"], null, exam(false)); assert.equal(await got(kid), "homework", "a hidden exam stays quiet"); await saveRecord(a, R["online-exams"], q.id, exam(true)); assert.equal(await got(kid), "exam,homework");
+  await saveRecord(a, R["class-subjects"], null, form({ classId: mine.id, subjectId: maths.id, staffId: st.id })); assert.equal(await got(tess), "class");
+  const asTess: any = { ...a, user: tess, role: "teacher", staffId: st.id, departmentId: dep.departmentId, headOf: [] };
+  const leave = await saveRecord(asTess, R.leave, null, form({ kind: Object.keys(R.leave.fields.find((x) => x.name === "kind")!.options as any)[0], fromDay: "2026-07-03", toDay: "2026-07-04" })); assert.equal(await got(a.user), "leave");
+  assert.equal(await got(tess), "class", "the person asking isn't rung"); assert.ok(leave.id); assert.equal(await got(stranger), "");
+
+  const seen = await A.unseen(db, kid.id, "fr"); assert.equal(seen.n, 2); assert.ok(seen.items.some((i) => i.kind === "Nouveau devoir" && i.title === "Maths: Page 4" && i.href === `/app/homework/${hw.id}`));
+  await A.markSeen(db, mum.id, { ids: seen.items.map((i) => i.id) }); assert.equal((await A.unseen(db, kid.id, "en")).n, 2, "nobody can clear someone else's");
+  await A.markSeen(db, kid.id, { href: `/app/homework/${hw.id}` }); assert.equal((await A.unseen(db, kid.id, "en")).n, 1); await A.markSeen(db, kid.id, {}); assert.equal((await A.unseen(db, kid.id, "en")).n, 1); await A.markSeen(db, kid.id, { all: true }); assert.equal((await A.unseen(db, kid.id, "en")).n, 0);
+});
+test("notifications go only to real browser services, and stop at sign-out", async () => {
+  const { db, s, eq, a } = await world("omicron", "pi"); const A = await import("../src/lib/alerts");
+  for (const ok of ["https://fcm.googleapis.com/fcm/send/x", "https://updates.push.services.mozilla.com/wpush/v2/x", "https://web.push.apple.com/x", "https://wns2-par02p.notify.windows.com/w/?token=x"]) assert.ok(A.pushHostOk(ok), ok);
+  for (const no of ["http://fcm.googleapis.com/x", "https://evil.test/x", "https://fcm.googleapis.com.evil.test/x", "https://localhost/x", "https://fcm.googleapis.com:8080/x", "x"]) assert.ok(!A.pushHostOk(no), no);
+  const k = await A.pushKeys(db); assert.equal((await A.pushKeys(db)).publicKey, k.publicKey, "the keys are made once");
+  await db.insert(s.userSessions).values({ id: "sess-1", userId: a.user.id, expiresAt: new Date(Date.now() + 1e6) });
+  await A.savePush(db, { userId: a.user.id, sessionId: "sess-1", lang: "en" }, { endpoint: "https://fcm.googleapis.com/1", p256dh: "p", auth: "a" }); await A.savePush(db, { userId: a.user.id, sessionId: "sess-1", lang: "fr" }, { endpoint: "https://fcm.googleapis.com/1", p256dh: "p", auth: "a" });
+  const subs = () => db.select().from(s.pushSubscriptions).where(eq(s.pushSubscriptions.userId, a.user.id)); assert.equal((await subs()).length, 1);
+  await db.delete(s.userSessions).where(eq(s.userSessions.id, "sess-1")); assert.equal((await subs()).length, 0);
+});

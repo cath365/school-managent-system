@@ -567,6 +567,7 @@ export const momoAccounts = pgTable("momo_accounts", {
   live: boolean("live").notNull().default(false), // false = the provider's test system
   settings: jsonb("settings").$type<Record<string, string>>().notNull().default({}),
   numbers: text("numbers"), // numbers payers can send money to by themselves
+  cardKey: text("card_key"), // the school's Stripe secret key, for card payments (rent uses STRIPE_SECRET_KEY)
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex("momo_accounts_school_uq").on(t.schoolId)]);
 
@@ -574,7 +575,7 @@ export const momoAccounts = pgTable("momo_accounts", {
 export const momoPayments = pgTable("momo_payments", {
   ...base(),
   kind: text("kind").notNull(), // fee | rent
-  provider: text("provider").notNull(), // practice | mpesa | mtn | airtel | manual
+  provider: text("provider").notNull(), // practice | mpesa | mtn | airtel | manual | stripe (card)
   status: text("status").notNull().default("waiting"), // waiting | paid | failed
   phone: text("phone").notNull(),
   amount: money("amount").notNull(),
@@ -590,3 +591,24 @@ export const momoPayments = pgTable("momo_payments", {
   paymentId: uuid("payment_id"), rentPaymentId: uuid("rent_payment_id"),
   doneAt: timestamp("done_at", { withTimezone: true }),
 }, (t) => [index("momo_payments_school_idx").on(t.schoolId, t.createdAt), uniqueIndex("momo_payments_token_uq").on(t.token), index("momo_payments_invoice_idx").on(t.invoiceId)]);
+
+/* --------------------------------------------------------------- notifications */
+
+/** Something that rings and pops up for one person until they open it. `kind` picks the heading, in the reader's language. */
+export const alerts = pgTable("alerts", {
+  ...base(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(), // see lib/alerts.ts
+  title: text("title").notNull(), fromName: text("from_name"), href: text("href").notNull(),
+  seenAt: timestamp("seen_at", { withTimezone: true }),
+}, (t) => [index("alerts_user_idx").on(t.userId, t.createdAt), index("alerts_school_idx").on(t.schoolId)]);
+/** Phones and computers that get notifications while the site is closed. Tied to the sign-in, so signing out stops them. */
+export const pushSubscriptions = pgTable("push_subscriptions", {
+  id: id(),
+  endpoint: text("endpoint").notNull().unique(), p256dh: text("p256dh").notNull(), auth: text("auth").notNull(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  sessionId: text("session_id").notNull().references(() => userSessions.id, { onDelete: "cascade" }),
+  lang: text("lang").notNull().default("en"), createdAt: createdAt(),
+}, (t) => [index("push_user_idx").on(t.userId)]);
+/** The site's own signing keys for push. Made by itself the first time. */
+export const pushKeys = pgTable("push_keys", { id: integer("id").primaryKey().default(1), publicKey: text("public_key").notNull(), privateKey: text("private_key").notNull() });

@@ -1,5 +1,6 @@
 import "server-only";
 import { randomBytes, randomUUID } from "node:crypto";
+import Stripe from "stripe";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { s, type DB } from "@/db";
 import { UserError, nextNumber } from "@/lib/core";
@@ -229,6 +230,59 @@ export function mpesaReceipt(body: any, outsideId: string | null) {
   return typeof item?.Value === "string" && /^[A-Z0-9]{6,20}$/.test(item.Value) ? item.Value : null;
 }
 
+/* ------------------------------------------------------------------- cards (Stripe) */
+
+/* Card payers type their card on Stripe's own page, so card numbers never reach this system.
+   Rent goes to the platform owner's Stripe (STRIPE_SECRET_KEY); fees to each school's own key. */
+const ZERO_DECIMAL = new Set(["BIF", "CLP", "DJF", "GNF", "JPY", "KMF", "KRW", "MGA", "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF"]);
+export const wholeOnly = (currency: string) => ZERO_DECIMAL.has(currency.toUpperCase());
+export const ownerCardKey = () => process.env.STRIPE_SECRET_KEY || null;
+export const isTestKey = (key: string | null | undefined) => !!key && /^(sk|rk)_test_/.test(key);
+/** The key schools can pay rent with now, or null. A test key doesn't count online: its test cards would give free time. */
+export const rentCardKey = () => { const k = ownerCardKey(); return k && (!isTestKey(k) || pretendAllowed()) ? k : null; };
+export async function cardKeyFor(db: DB, kind: string, schoolId: string) { return kind === "rent" ? ownerCardKey() : (await momoAccount(db, schoolId))?.cardKey ?? null; }
+function stripeFor(key: string) {
+  const fake = process.env.MOMO_TEST_URL ? new URL(process.env.MOMO_TEST_URL) : null; // automatic tests only
+  return new Stripe(key, { maxNetworkRetries: 1, timeout: 25_000, ...(fake && { host: fake.hostname, port: fake.port, protocol: "http" as const }) });
+}
+const stripeSays = (e: unknown) => String((e as { message?: string })?.message ?? "the payment could not be started").slice(0, 200);
+/** Checks that a school's key works. */
+export async function testCardKey(key: string) {
+  try { await stripeFor(key).balance.retrieve(); } catch { throw new UserError("Stripe did not accept this key. Copy the secret key (it starts with sk_) from your Stripe dashboard."); }
+}
+/** Saves a school's Stripe key, or removes it when empty. */
+export async function saveCardKey(db: DB, schoolId: string, key: string | null) {
+  const old = await momoAccount(db, schoolId);
+  if (old) await db.update(s.momoAccounts).set({ cardKey: key, updatedAt: new Date() }).where(eq(s.momoAccounts.id, old.id)); else await db.insert(s.momoAccounts).values({ schoolId, cardKey: key });
+}
+/** Opens a Stripe payment page. Returns its id and the address to send the payer to. */
+export async function startCard(key: string, v: { amount: number; currency: string; name: string; ref: string; back: string }) {
+  const cur = v.currency.toUpperCase(); const unit = Math.round(wholeOnly(cur) ? v.amount : v.amount * 100);
+  try {
+    const page = await stripeFor(key).checkout.sessions.create({
+      mode: "payment", client_reference_id: v.ref, metadata: { momo: v.ref }, expires_at: Math.floor(Date.now() / 1000) + 31 * 60,
+      line_items: [{ quantity: 1, price_data: { currency: cur.toLowerCase(), unit_amount: unit, product_data: { name: v.name.slice(0, 200) } } }],
+      success_url: v.back, cancel_url: v.back,
+    });
+    if (!page.url) throw new Error("Stripe did not return a payment page.");
+    return { id: page.id, url: page.url };
+  } catch (e) { throw new UserError(`Stripe: ${stripeSays(e)}`); }
+}
+/** Closes a payment page that was opened earlier, so the same thing can't be paid twice. Returns the payment's final state. */
+export async function closeCard(db: DB, m: MomoRow): Promise<MomoRow> {
+  const key = await cardKeyFor(db, m.kind, m.schoolId); const seen = await refresh(db, m, true); if (seen.status !== "waiting") return seen;
+  // Stripe refuses to close a page that is being paid; then the payment is looked at again.
+  if (key && m.outsideId) try { await stripeFor(key).checkout.sessions.expire(m.outsideId); } catch { return refresh(db, m, true); }
+  return settle(db, m.id, { paid: false, message: "Replaced by a newer card payment." });
+}
+/** Asks Stripe how the payment page went. */
+export async function checkCard(key: string, id: string): Promise<Result> {
+  const page = await stripeFor(key).checkout.sessions.retrieve(id);
+  if (page.payment_status === "paid") return { status: "paid", receipt: (typeof page.payment_intent === "string" ? page.payment_intent : page.payment_intent?.id) ?? page.id };
+  if (page.status === "expired") return { status: "failed", message: "The card payment was not finished." };
+  return { status: "waiting" };
+}
+
 /* -------------------------------------------------------------- recording the result */
 
 export const newToken = () => randomBytes(24).toString("base64url");
@@ -245,31 +299,37 @@ export async function settle(db: DB, id: string, outcome: { paid: boolean; recei
       const [r] = await t.update(s.momoPayments).set({ ...done, status: "failed", message: outcome.message?.slice(0, 300) ?? null }).where(eq(s.momoPayments.id, id)).returning(); return r;
     }
     const [school] = await t.select().from(s.schools).where(eq(s.schools.id, m.schoolId)).for("update");
-    const reference = done.receipt ?? m.outsideId;
+    const reference = done.receipt ?? m.outsideId; const card = m.provider === "stripe"; const how = card ? "card" : "mobile";
     if (m.kind === "fee") {
       const [inv] = await t.select().from(s.invoices).where(and(eq(s.invoices.id, m.invoiceId!), eq(s.invoices.schoolId, m.schoolId))).for("update");
-      const [p] = await t.insert(s.payments).values({ schoolId: m.schoolId, invoiceId: inv.id, studentId: inv.studentId, number: await nextNumber(t, m.schoolId, "receipt", "RCT-"), amount: m.amount, method: "mobile", reference, paidOn: today(school.timezone), receivedBy: outcome.by?.name ?? "Mobile money" }).returning();
+      const [p] = await t.insert(s.payments).values({ schoolId: m.schoolId, invoiceId: inv.id, studentId: inv.studentId, number: await nextNumber(t, m.schoolId, "receipt", "RCT-"), amount: m.amount, method: how, reference, paidOn: today(school.timezone), receivedBy: outcome.by?.name ?? (card ? "Card" : "Mobile money") }).returning();
       await t.update(s.invoices).set({ paid: sql`${s.invoices.paid} + ${m.amount}` }).where(eq(s.invoices.id, inv.id));
-      await log("Received a payment", `${p.number}, ${m.currency} ${m.amount} by mobile money`);
+      await log("Received a payment", `${p.number}, ${m.currency} ${m.amount} by ${card ? "card" : "mobile money"}`);
       const [r] = await t.update(s.momoPayments).set({ ...done, status: "paid", paymentId: p.id }).where(eq(s.momoPayments.id, id)).returning(); return r;
     }
     const [plan] = m.planId ? await t.select().from(s.plans).where(eq(s.plans.id, m.planId)) : [];
     const period = nextPeriod(school, m.cycle as Cycle);
-    const [rp] = await t.insert(s.rentPayments).values({ schoolId: m.schoolId, planId: m.planId, planName: plan?.name ?? "Plan", cycle: m.cycle!, amount: m.amount, currency: m.currency, method: "mobile", reference, status: "approved", decidedAt: new Date(), periodStart: period.start, periodEnd: period.end, note: "Paid by mobile money" }).returning();
+    const [rp] = await t.insert(s.rentPayments).values({ schoolId: m.schoolId, planId: m.planId, planName: plan?.name ?? "Plan", cycle: m.cycle!, amount: m.amount, currency: m.currency, method: how, reference, status: "approved", decidedAt: new Date(), periodStart: period.start, periodEnd: period.end, note: card ? "Paid by card" : "Paid by mobile money" }).returning();
     await t.update(s.schools).set({ planId: m.planId ?? school.planId, paidUntil: period.end }).where(eq(s.schools.id, school.id));
-    await log("Paid the subscription by mobile money", `${rp.planName}, ${m.currency} ${m.amount}`);
+    await log(card ? "Paid the subscription by card" : "Paid the subscription by mobile money", `${rp.planName}, ${m.currency} ${m.amount}`);
     const [r] = await t.update(s.momoPayments).set({ ...done, status: "paid", rentPaymentId: rp.id }).where(eq(s.momoPayments.id, id)).returning(); return r;
   });
 }
 
 const lastCheck = new Map<string, number>();
 const GIVE_UP = 60 * 60_000;
-/** Asks the service about a request that is still waiting, and records the answer. */
-export async function refresh(db: DB, m: MomoRow): Promise<MomoRow> {
+/** Asks the service about a request that is still waiting, and records the answer. `now` skips the pause between checks. */
+export async function refresh(db: DB, m: MomoRow, now = false): Promise<MomoRow> {
   if (m.status !== "waiting" || m.provider === "manual") return m;
   const old = Date.now() - m.createdAt.getTime() > GIVE_UP;
   if (m.provider === "practice") return old ? settle(db, m.id, { paid: false, message: "Nobody answered on the phone." }) : m;
-  if ((lastCheck.get(m.id) ?? 0) > Date.now() - 3000) return m; lastCheck.set(m.id, Date.now());
+  if (!now && (lastCheck.get(m.id) ?? 0) > Date.now() - 3000) return m; lastCheck.set(m.id, Date.now());
+  if (m.provider === "stripe") {
+    const key = await cardKeyFor(db, m.kind, m.schoolId);
+    if (!key || !m.outsideId) return old ? settle(db, m.id, { paid: false, message: "The card settings were changed before this payment finished, so it can't be checked. Look at your Stripe dashboard." }) : m;
+    let r: Result; try { r = await checkCard(key, m.outsideId); } catch { return m; }
+    return r.status === "waiting" ? m : settle(db, m.id, { paid: r.status === "paid", receipt: r.receipt, message: r.message });
+  }
   const a = m.kind === "rent" ? (await ownerAccounts(db)).find((x) => x.provider === m.provider && hasKeys(x)) ?? null : await momoAccount(db, m.schoolId);
   if (!a || a.provider !== m.provider || !m.outsideId) return settle(db, m.id, { paid: false, message: "The mobile money settings were changed before this payment finished, so it can't be checked. Look at your mobile money statement." });
   let r: Result; try { r = await checkRequest(a, m.outsideId); } catch { return m; } // try again later

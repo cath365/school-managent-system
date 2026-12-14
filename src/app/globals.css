@@ -121,3 +121,11 @@ footer.foot { border-top: 1px solid var(--line); padding: 1.6rem 0; color: var(-
 footer.foot .row { gap: 1rem; }
 .pay-service + .pay-service { border-top: 1px solid var(--line); padding-top: 1.2rem; margin-top: .4rem; } .pay-service summary { cursor: pointer; font-weight: 500; color: var(--brand-dark); }
 .btn.social { justify-content: center; gap: .6rem; width: 100%; background: #fff; } .or { display: flex; align-items: center; gap: .8rem; color: var(--muted); font-size: .9rem; } .or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+/* notifications that pop up */
+.popup { position: fixed; z-index: 60; right: 1.25rem; bottom: 1.25rem; width: min(410px, calc(100vw - 1.5rem)); display: grid; gap: .8rem; padding: 1rem; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-top: 4px solid #37b27c; border-radius: 10px; box-shadow: 0 14px 44px rgb(16 24 40 / .32); animation: popup .28s ease-out; }
+.popup-item { display: grid; grid-template-columns: auto 1fr auto; gap: .75rem; align-items: center; } .popup-item > svg { color: #0b6b43; } .popup-title { font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.shake { animation: shake 1.2s ease-in-out infinite; transform-origin: 50% 10%; }
+@keyframes popup { from { transform: translateY(18px); opacity: 0; } } @keyframes shake { 0%, 60%, 100% { transform: rotate(0); } 10%, 30%, 50% { transform: rotate(14deg); } 20%, 40% { transform: rotate(-14deg); } }
+@media (max-width: 860px) { .popup { left: .75rem; right: .75rem; bottom: .75rem; width: auto; } }
+@media (prefers-reduced-motion: reduce) { .popup, .shake { animation: none; } }
+@media (max-width: 480px) { .top .session { display: none; } .top > .burger { margin-right: auto; } .top { gap: .6rem; } }

@@ -1,4 +1,5 @@
 import "server-only";
+import { classPeople, notify, type AlertKind } from "./alerts";
 import { and, asc, count, desc, eq, ilike, inArray, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import { s, type DB } from "@/db";
 import { UserError, audit, nextNumber, requireSchool, saveFile, teacherClassIds, type Ctx } from "./core";
@@ -317,7 +318,28 @@ export async function freeNumber(ctx: { sid: string }, db: DB, name: string, pre
 }
 
 async function afterSave(ctx: Ctx, db: DB, res: Resource, row: any, old: any | null) {
+  const tell = (kind: AlertKind, title: string, to: (string | null | undefined)[], href: string) => notify(db, { schoolId: ctx.sid, kind, title, from: ctx.user.name, skip: ctx.user.id }, to.map((userId) => ({ userId, href })));
+  const nameOf = async (t: typeof s.classes | typeof s.subjects, id: string | null) => (id ? (await db.select({ n: t.name }).from(t).where(and(eq(t.id, id), eq(t.schoolId, ctx.sid))))[0]?.n : null) ?? "";
+  const loginOf = async (staffId: string) => (await db.select({ u: s.staff.userId }).from(s.staff).where(and(eq(s.staff.id, staffId), eq(s.staff.schoolId, ctx.sid))))[0]?.u;
   switch (res.table as unknown) {
+    case s.assignments: case s.quizzes: { // rings the class and its parents: homework when it is given, an exam when it becomes visible
+      const exam = res.table === (s.quizzes as any); if (exam && !row.published) break;
+      if (old && old.classId === row.classId && (!exam || old.published)) break;
+      const subject = await nameOf(s.subjects, row.subjectId);
+      await tell(exam ? "exam" : "homework", subject ? `${subject}: ${row.title}` : row.title, await classPeople(db, ctx.sid, row.classId), `/app/${res.key}/${row.id}`); break;
+    }
+    case s.classSubjects: if (row.staffId && row.staffId !== old?.staffId) await tell("class", [await nameOf(s.classes, row.classId), await nameOf(s.subjects, row.subjectId)].filter(Boolean).join(": "), [await loginOf(row.staffId)], `/app/class-subjects/${row.id}`); break;
+    case s.classes: if (row.teacherId && row.teacherId !== old?.teacherId) await tell("class", row.name, [await loginOf(row.teacherId)], `/app/classes/${row.id}`); break;
+    case s.leaves: {
+      if (old) { if (old.status !== row.status && ["approved", "rejected"].includes(row.status)) await tell(row.status === "approved" ? "leaveYes" : "leaveNo", `${row.fromDay} – ${row.toDay}`, [await loginOf(row.staffId)], `/app/leave/${row.id}`); break; }
+      if (row.status !== "pending") break; // a new request rings the administrators and the head of the department
+      const [w] = await db.select({ f: s.staff.firstName, l: s.staff.lastName, dep: s.staff.departmentId }).from(s.staff).where(and(eq(s.staff.id, row.staffId), eq(s.staff.schoolId, ctx.sid))); const title = `${w?.f ?? ""} ${w?.l ?? ""}: ${row.fromDay} – ${row.toDay}`;
+      const admins = (await db.select({ id: s.users.id }).from(s.users).where(and(eq(s.users.schoolId, ctx.sid), eq(s.users.role, "admin"), eq(s.users.active, true)))).map((u) => u.id);
+      const [head] = w?.dep ? await db.select({ u: s.staff.userId, id: s.staff.id }).from(s.departments).innerJoin(s.staff, eq(s.staff.id, s.departments.headId)).where(and(eq(s.departments.id, w.dep), eq(s.departments.schoolId, ctx.sid))) : [];
+      await tell("leave", title, admins, `/app/leave/${row.id}`);
+      if (head?.u && head.id !== row.staffId && !admins.includes(head.u)) await tell("leave", title, [head.u], `/app/team/${w!.dep}`);
+      break;
+    }
     case s.years: case s.terms: {
       if (!row.isCurrent) break; // one current session and one current term
       const t = res.table;

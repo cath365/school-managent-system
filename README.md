@@ -81,6 +81,23 @@ Schools can sign up, and everyone can sign in, with Google or Facebook. Each but
 
 Someone new gets the sign-up form with their name and email filled in. If the email already has a login, they type that login's password once and the two are connected. Staff, parents and students connect theirs under My account. A password reset by the school also disconnects Google and Facebook.
 
+## Notifications
+
+When someone gets a message, homework, an online exam, a class to teach, or a leave request or answer, a card pops up on whatever page they are on and **rings until they open it or tap Later** (Later brings it back after ten minutes). Homework and exams go to the students of the class and their parents. The bell in the top bar lists everything and has a switch for the sound.
+
+- **When the site is closed:** each person turns on **Also ring when this site is closed** once on their own phone or computer. This needs an https address. On iPhones the site must first be added to the home screen.
+- Nothing needs setting up: the site makes its own keys. Signing out stops notifications on that device.
+- Browsers allow sound only after the person has touched the page once. Until then the card only pops up.
+
+## Card payments
+
+Cards go through **Stripe**. The payer types the card on Stripe's own page, so card numbers never reach this system, and the payment is recorded when they come back.
+
+- **Your rent:** set `STRIPE_SECRET_KEY` on the host (Vercel's Stripe integration does this). Schools then see **Pay by card** on their Subscription page. With a test key (`sk_test_`) this works only on your own computer: online, a test card would give schools free time, so the button stays hidden until you use your live key.
+- **School fees:** each school's administrator pastes the school's own Stripe secret key under **Fees and accounts → Online payments**. The money goes straight to the school's Stripe account.
+- **Optional:** in each Stripe account, add a webhook to `https://your-address/momo/card` for `checkout.session.completed` and `checkout.session.expired`. Payments are then recorded even if the payer closes the browser before coming back.
+- Stripe only opens live accounts for businesses in the countries it supports. Check yours before you rely on it.
+
 ## Put it online
 
 You need a host that runs Node.js (version 22 or newer) and a PostgreSQL database. Most hosts offer both.
@@ -96,7 +113,6 @@ Without `DATABASE_URL` the data stays in the `.data` folder, which is right for 
 
 These need an account with an outside company:
 
-- Card payments.
 - Mobile money services other than M-Pesa, MTN and Airtel. For those, parents send the transaction code and the school confirms it.
 - Sending email or SMS. Messages and notices are read inside the system, and an administrator gives out new passwords.
 
@@ -112,6 +128,9 @@ Next.js, React, TypeScript, Drizzle ORM and PostgreSQL (PGlite when running loca
 | `npm run db:generate` | Makes a migration after a change in `src/db/schema.ts` |
 | `node tests/flows.mjs http://localhost:3000` | Plays through a school's first term in Chrome. Needs fresh demo data |
 | `node tests/forms.mjs http://localhost:3000` | Saves, edits and removes every kind of record. Needs fresh demo data |
+| `node tests/alerts.mjs http://localhost:3000` | Checks that messages and homework pop up and ring for the right people. Needs fresh demo data |
+| `node tests/push.mjs http://localhost:3000` | Checks a real notification with the site closed. Opens a Chrome window |
+| `STRIPE_TEST_KEY=sk_test_... node tests/cards.mjs http://localhost:3000` | Pays fees and rent by card on Stripe's test system. The app must run with the same key in `STRIPE_SECRET_KEY`. Needs fresh demo data |
 | `node tests/momo.mjs http://localhost:3000` | Pays fees and rent by mobile money in practice mode. Needs fresh demo data |
 | `node tests/crawl.mjs http://localhost:3000 [role] [phone]` | Opens every page as every role in Chrome |
 

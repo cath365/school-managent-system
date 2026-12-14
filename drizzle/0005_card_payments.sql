@@ -1,0 +1,1 @@
+ALTER TABLE "momo_accounts" ADD COLUMN "card_key" text;

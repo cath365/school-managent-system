@@ -11,6 +11,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   let body: unknown = null; try { body = JSON.parse((await req.text()).slice(0, 20_000)); } catch { /* not needed */ }
   const receipt = m.provider === "mpesa" ? mpesaReceipt(body, m.outsideId) : null;
   if (receipt && !m.receipt) await db.update(s.momoPayments).set({ receipt }).where(eq(s.momoPayments.id, m.id));
-  await refresh(db, { ...m, receipt: receipt ?? m.receipt }).catch((e) => console.error(e));
+  await refresh(db, { ...m, receipt: receipt ?? m.receipt }, true).catch((e) => console.error(e));
   return ok;
 }

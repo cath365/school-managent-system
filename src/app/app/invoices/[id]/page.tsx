@@ -3,9 +3,9 @@ import { notFound } from "next/navigation";
 import { and, desc, eq } from "drizzle-orm";
 import { s } from "@/db";
 import { cancelInvoice, receivePayment, voidPayment } from "@/app/actions/finance";
-import { payFeeByPhone, reportFeePayment } from "@/app/actions/momo";
+import { payFeeByCard, payFeeByPhone, reportFeePayment } from "@/app/actions/momo";
 import { MomoTable } from "@/components/momo";
-import { momoAccount, ready } from "@/lib/momo";
+import { isTestKey, momoAccount, ready, wholeOnly } from "@/lib/momo";
 import { ActionForm, PrintButton, Submit } from "@/components/client";
 import { Badge, Head, Input, Letterhead, Select, Table } from "@/components/ui";
 import { requireSchool } from "@/lib/core";
@@ -32,9 +32,12 @@ export default async function Invoice({ params }: { params: Promise<{ id: string
     {left > 0 && ready(account) && <section className="card no-print stack"><h2>{t("Pay with mobile money")}</h2><p className="muted small">{t(ctx.isStaff ? "A payment request goes to the parent's phone. They enter their PIN, and the receipt is made by itself." : "Type the number to pay from. A request comes to that phone: enter your PIN to pay. The receipt is made by itself.")}</p>
       {account.provider === "practice" && <p className="note">{t("Practice mode: no real money moves.")}</p>}
       <ActionForm action={payFeeByPhone}><input type="hidden" name="invoice" value={id} /><div className="fields"><Input label={t("Mobile money number")} name="phone" type="tel" defaultValue={parent?.phone ?? ""} required autoComplete="tel" /><Input label={`${t("Amount")} (${ctx.school.currency})`} name="amount" type="number" step={account.provider === "mpesa" ? "1" : "0.01"} min={account.provider === "mpesa" ? 1 : 0.01} max={left} defaultValue={account.provider === "mpesa" ? Math.floor(left) : left} required /></div><div><Submit>{t("Send the request to the phone")}</Submit></div></ActionForm></section>}
+    {left > 0 && account?.cardKey && <section className="card no-print stack"><h2>{t("Pay by card")}</h2><p className="muted small">{t("Visa, Mastercard and other cards. You type the card on Stripe's secure page, then come back here. The receipt is made by itself.")}</p>
+      {isTestKey(account.cardKey) && <p className="note">{t("Test mode: use Stripe's test card 4242 4242 4242 4242. No real money moves.")}</p>}
+      <ActionForm action={payFeeByCard}><input type="hidden" name="invoice" value={id} /><div className="fields"><Input label={`${t("Amount")} (${ctx.school.currency})`} name="amount" type="number" step={wholeOnly(ctx.school.currency) ? "1" : "0.01"} min="0.01" max={left} defaultValue={wholeOnly(ctx.school.currency) ? Math.floor(left) : left} required /></div><div><Submit>{t("Pay by card")}</Submit></div></ActionForm></section>}
     {left > 0 && !ctx.isStaff && account?.numbers && <section className="card no-print stack"><h2>{t("Sent the money yourself?")}</h2><p className="pre">{account.numbers}</p><p className="small">{t("Reference")}: <b>{i.number}</b></p>
       <ActionForm action={reportFeePayment} resetOnOk><input type="hidden" name="invoice" value={id} /><div className="fields"><Input label={t("Transaction code")} name="code" required hint={t("From the mobile money message you received")} /><Input label={t("Sent from number")} name="phone" type="tel" defaultValue={parent?.phone ?? ""} required /><Input label={`${t("Amount")} (${ctx.school.currency})`} name="amount" type="number" step="0.01" min="0.01" max={left} defaultValue={left} required /></div><div><Submit className="btn">{t("Send the transaction code")}</Submit></div></ActionForm></section>}
-    {momo.length > 0 && <section className="card flush no-print"><h2>{t("Mobile money")}</h2><MomoTable rows={momo} t={t} tz={ctx.tz} lang={ctx.lang} follow={() => true} empty="" /></section>}
+    {momo.length > 0 && <section className="card flush no-print"><h2>{t("Online payments")}</h2><MomoTable rows={momo} t={t} tz={ctx.tz} lang={ctx.lang} follow={() => true} empty="" /></section>}
     <section className="card flush no-print"><h2>{t("Payments")}</h2><Table head={[t("Receipt"), t("Date"), t("Paid by"), { num: t("Amount") }, ""]} empty={t("No payments yet.")} rows={pays.map((p) => [<Link key="a" href={`/app/receipts/${p.id}`}>{p.number}</Link>, fmtDay(p.paidOn, ctx.lang), methods[p.method], <span key="m" style={p.voided ? { textDecoration: "line-through" } : undefined}>{money(p.amount)}</span>,
       p.voided ? <Badge key="v" value="cancelled">{t("Cancelled")}: {p.voidReason}</Badge> : ctx.role === "admin" ? <ActionForm key="f" action={voidPayment} className="row" confirm={t("Cancel this payment?")}><input type="hidden" name="id" value={p.id} /><input name="reason" required placeholder={t("Reason")} aria-label={t("Reason")} style={{ width: 150 }} /><Submit className="btn danger slim">{t("Cancel payment")}</Submit></ActionForm> : null])} /></section>
     {ctx.isStaff && !i.cancelled && i.paid === 0 && <ActionForm action={cancelInvoice} className="no-print" confirm={t("Cancel this invoice?")}><input type="hidden" name="id" value={id} /><Submit className="btn danger slim">{t("Cancel invoice")}</Submit></ActionForm>}</>;
