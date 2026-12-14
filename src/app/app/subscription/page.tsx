@@ -8,8 +8,8 @@ import { ActionForm, Submit } from "@/components/client";
 import { PlanCards } from "@/components/plans";
 import { Badge, Field, Head, Input, Select, Table } from "@/components/ui";
 import { requireSchool } from "@/lib/core";
-import { CYCLES, freeTrial, type Cycle } from "@/lib/access";
-import { fmtMoney, fmtMoment } from "@/lib/format";
+import { CYCLES, freeTrial, movedTime, type Cycle } from "@/lib/access";
+import { fmtMoney, fmtMoment, fmtNum } from "@/lib/format";
 import { METHODS } from "@/lib/resources";
 export const metadata = { title: "Subscription" };
 const STATE: Record<string, string> = { trial: "Free trial", active: "Active", grace: "Payment due", expired: "Ended", suspended: "Paused" };
@@ -18,10 +18,13 @@ export default async function Subscription() {
   const [plans, pays, [{ n }]] = await Promise.all([db.select().from(s.plans).where(eq(s.plans.active, true)).orderBy(asc(s.plans.sort)), db.select().from(s.rentPayments).where(eq(s.rentPayments.schoolId, ctx.sid)).orderBy(desc(s.rentPayments.createdAt)), db.select({ n: count() }).from(s.students).where(and(eq(s.students.schoolId, ctx.sid), eq(s.students.status, "active")))]);
   const [accounts, phonePays] = await Promise.all([ownerAccounts(db), db.select().from(s.momoPayments).where(and(eq(s.momoPayments.schoolId, ctx.sid), eq(s.momoPayments.kind, "rent"))).orderBy(desc(s.momoPayments.createdAt)).limit(10)]);
   const card = rentCardKey(); const byPhone = rentAccounts(accounts, platform.currency); const numbers = accounts.filter((a) => a.numbers); const service = (p: string) => t(PROVIDERS[p as Provider].label);
+  const moves = ctx.plan ? plans.flatMap((p) => { const m = movedTime(school, ctx.plan, p); return m ? [{ p, m }] : []; }) : [];
+  const days = (n: number) => `${fmtNum(n)} ${t(n === 1 ? "day" : "days")}`;
   const waiting = pays.some((p) => p.status === "pending"); const cycles = Object.entries(CYCLES).map(([k, v]) => ({ id: k, label: `${t(v.label)} (${v.months} ${t(v.months === 1 ? "month" : "months")})` })); const label: Record<string, string> = { pending: "Being checked", approved: "Confirmed", rejected: "Rejected" };
   return <><Head title={t("Subscription")} />
     <section className="card"><dl className="facts"><div><dt>{t("Status")}</dt><dd><Badge value={rent.state}>{t(STATE[rent.state])}</Badge></dd></div><div><dt>{t("Plan")}</dt><dd>{ctx.plan?.name ?? t("No plan chosen yet")}</dd></div><div><dt>{t(rent.open ? "Open until" : "Ended on")}</dt><dd>{date(rent.end)}</dd></div><div><dt>{t("Active students")}</dt><dd>{n}{!freeTrial(rent) && ctx.plan?.studentLimit ? ` / ${ctx.plan.studentLimit}` : ""}</dd></div></dl></section>
-    <section><h2>{t("Plans")}</h2>{freeTrial(rent) && <p className="muted">{t("Your free trial opens every feature. Once you pay, only the features of the plan you paid for stay open. The trial days you have left are added to your time.")}</p>}<PlanCards plans={plans} currency={platform.currency} t={t} current={school.planId} /></section>
+    <section><h2>{t("Plans")}</h2>{freeTrial(rent) && <p className="muted">{t("Your free trial opens every feature. Once you pay, only the features of the plan you paid for stay open. The trial days you have left are added to your time.")}</p>}<PlanCards plans={plans} currency={platform.currency} t={t} current={school.planId} />
+      {moves.length > 0 && <div className="note" style={{ marginTop: "1rem" }}><b>{t("If you change your plan")}</b><p>{t("The new plan starts as soon as you pay. The time you have already paid for is converted by price, so you lose no money:")}</p><ul className="bullets">{moves.map(({ p, m }) => <li key={p.id}>{days(m.daysBefore)} {t("of")} {ctx.plan!.name} = {days(m.daysAfter)} {t("of")} <b>{p.name}</b></li>)}</ul><p className="small">{t("The time you pay for now is added to that.")}</p></div>}</section>
     {(byPhone.length > 0 || card) && rent.state !== "suspended" && <section className="card stack"><h2>{t(byPhone.length ? "Pay now with mobile money" : "Pay now")}</h2>{byPhone.length > 0 && <><p className="muted small">{t("A payment request comes to the phone. Enter your PIN, and your time is added as soon as the payment goes through.")}</p>
       {byPhone.some((a) => a.provider === "practice") && <p className="note">{t("Practice mode: no real money moves.")}</p>}
       <ActionForm action={payRentByPhone}>{byPhone.length === 1 && <input type="hidden" name="network" value={byPhone[0].provider} />}<div className="fields">{byPhone.length > 1 && <Select label={t("Mobile money service")} name="network" options={byPhone.map((a) => ({ id: a.provider, label: service(a.provider) }))} defaultValue="" blank={t("Choose")} required />}<Select label={t("Plan")} name="plan" options={plans.map((p) => ({ id: p.id, label: p.name }))} defaultValue={school.planId ?? ""} blank={t("Choose")} required /><Select label={t("Pay for")} name="cycle" options={cycles} defaultValue="term" /><Input label={t("Mobile money number")} name="phone" type="tel" defaultValue={school.phone ?? ""} required autoComplete="tel" /></div><div><Submit>{t("Send the request to the phone")}</Submit></div></ActionForm></>}

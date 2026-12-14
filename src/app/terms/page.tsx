@@ -12,7 +12,7 @@ export default async function Terms() {
     <p>{n} is an online system for running a school: students, attendance, exams, fees, staff and the other parts described on our home page. Which parts a school can use depends on its plan.</p>
 
     <h2>Free trial</h2>
-    <p>A new school can use every part free for {p.trialDays} days. No payment is needed to start. At the end of the trial, the school chooses a plan to keep using the system. Once a school pays, it gets the parts its plan includes, from the day it pays.</p>
+    <p>A new school can use every part free for {p.trialDays} days. No payment is needed to start. At the end of the trial, the school chooses a plan to keep using the system. Once a school pays, it gets the parts its plan includes, from the day it pays. If it later pays for another plan, the new plan starts at once and the paid time it still has is converted by price.</p>
 
     <h2>Plans and payment</h2>
     <ul>

@@ -4,7 +4,8 @@ import { redirect } from "next/navigation";
 import { and, eq } from "drizzle-orm";
 import { s, getDb, type DB } from "@/db";
 import { UserError, action, audit, createSession, endSession, getSession, requireOwner, str } from "@/lib/core";
-import { ALL_MODULES, CYCLES, nextPeriod, type Cycle } from "@/lib/access";
+import { ALL_MODULES, CYCLES, type Cycle } from "@/lib/access";
+import { periodFor } from "@/lib/rent";
 import { CURRENCIES } from "@/lib/currencies";
 import { isDay, isUuid, round2 } from "@/lib/format";
 import { removeObjects, storedPathsOf } from "@/lib/storage";
@@ -19,9 +20,9 @@ export const decidePayment = action(async (f) => {
   if (!yes && !note) throw new UserError("Write why, so the school knows what to fix.");
   await db.transaction(async (tx) => {
     const t = tx as unknown as DB; const [p] = isUuid(id) ? await t.select().from(s.rentPayments).where(eq(s.rentPayments.id, id)).for("update") : [];
-    if (!p || p.status !== "pending") throw new UserError("This payment was already decided."); const school = await getSchool(t, p.schoolId); const period = yes ? nextPeriod(school, p.cycle as Cycle) : null;
-    await t.update(s.rentPayments).set({ status: yes ? "approved" : "rejected", note, decidedAt: new Date(), periodStart: period?.start, periodEnd: period?.end }).where(eq(s.rentPayments.id, id));
-    if (period) await t.update(s.schools).set({ planId: p.planId, paidUntil: period.end }).where(eq(s.schools.id, school.id));
+    if (!p || p.status !== "pending") throw new UserError("This payment was already decided."); const school = await getSchool(t, p.schoolId); const period = yes ? await periodFor(t, school, p.planId, p.cycle as Cycle) : null;
+    await t.update(s.rentPayments).set({ status: yes ? "approved" : "rejected", note: [note, period?.note].filter(Boolean).join(". ") || null, decidedAt: new Date(), periodStart: period?.start, periodEnd: period?.end }).where(eq(s.rentPayments.id, id));
+    if (period) await t.update(s.schools).set({ planId: p.planId ?? school.planId, paidUntil: period.end }).where(eq(s.schools.id, school.id));
     await audit({ db: t, sid: school.id, user }, yes ? "Confirmed the subscription payment" : "Rejected the subscription payment", `${p.planName}, ${p.currency} ${p.amount}`);
   });
   done(); return { ok: yes ? "Payment confirmed. The school's time was extended." : "Payment rejected. The school can see your note." };
@@ -31,9 +32,9 @@ export const recordRent = action(async (f) => {
   const { db, user, platform } = await requireOwner(); const planId = str(f, "plan", 40); const cycle = str(f, "cycle", 10) as Cycle; const amount = num(str(f, "amount", 14), "Amount");
   const [plan] = isUuid(planId) ? await db.select().from(s.plans).where(eq(s.plans.id, planId)) : []; if (!plan || !(cycle in CYCLES)) throw new UserError("Choose a plan and a period.");
   await db.transaction(async (tx) => {
-    const t = tx as unknown as DB; const school = await getSchool(t, str(f, "school", 40)); const p = nextPeriod(school, cycle);
-    await t.insert(s.rentPayments).values({ schoolId: school.id, planId, planName: plan.name, cycle, amount, currency: platform.currency, method: str(f, "method", 10) || "cash", reference: str(f, "reference", 100) || null, status: "approved", decidedAt: new Date(), periodStart: p.start, periodEnd: p.end });
-    await t.update(s.schools).set({ planId, paidUntil: p.end }).where(eq(s.schools.id, school.id)); await audit({ db: t, sid: school.id, user }, "Recorded a subscription payment", `${plan.name}, ${platform.currency} ${amount}`);
+    const t = tx as unknown as DB; const school = await getSchool(t, str(f, "school", 40)); const p = await periodFor(t, school, planId, cycle);
+    await t.insert(s.rentPayments).values({ schoolId: school.id, planId, planName: plan.name, cycle, amount, currency: platform.currency, method: str(f, "method", 10) || "cash", reference: str(f, "reference", 100) || null, status: "approved", decidedAt: new Date(), periodStart: p.start, periodEnd: p.end, note: p.note });
+    await t.update(s.schools).set({ planId, paidUntil: p.end }).where(eq(s.schools.id, school.id)); await audit({ db: t, sid: school.id, user }, "Recorded a subscription payment", `${plan.name}, ${platform.currency} ${amount}${p.note ? `. ${p.note}` : ""}`);
   });
   done(); return { ok: "Payment recorded. The school's time was extended." };
 });

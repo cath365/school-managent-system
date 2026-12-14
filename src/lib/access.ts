@@ -67,9 +67,18 @@ export function addMonths(d: Date, months: number) {
   r.setUTCDate(Math.min(day, new Date(Date.UTC(r.getUTCFullYear(), r.getUTCMonth() + 1, 0)).getUTCDate()));
   return r;
 }
-/** New time is added after whatever the school already has, so paying early never loses days. */
-export function nextPeriod(school: Rentable, cycle: Cycle, now = new Date()) {
+type Priced = { id: string; name: string; monthlyPrice: number };
+/** Paid time a school still has, and what it becomes on another plan: the same money buys fewer days of a dearer plan and more of a cheaper one. Free trial days are not money, so they stay as they are. */
+export function movedTime(school: Rentable, from: Priced | null | undefined, to: Priced | null | undefined, now = new Date()) {
+  const paidFrom = school.trialEndsAt > now ? school.trialEndsAt : now;
+  const left = school.paidUntil ? school.paidUntil.getTime() - paidFrom.getTime() : 0;
+  if (left <= 0 || !from || !to || from.id === to.id || !(from.monthlyPrice > 0) || !(to.monthlyPrice > 0)) return null;
+  const ms = left * (from.monthlyPrice / to.monthlyPrice);
+  return { paidFrom, ms, daysBefore: Math.round(left / DAY), daysAfter: Math.round(ms / DAY) };
+}
+/** New time is added after whatever the school already has, so paying early never loses days. A change of plan starts now, with the paid time left converted by price. */
+export function nextPeriod(school: Rentable, cycle: Cycle, now = new Date(), moved: ReturnType<typeof movedTime> = null) {
   const current = school.paidUntil && school.paidUntil > school.trialEndsAt ? school.paidUntil : school.trialEndsAt;
-  const start = current > now ? current : now;
-  return { start, end: addMonths(start, CYCLES[cycle].months) };
+  const start = moved ? new Date(moved.paidFrom.getTime() + moved.ms) : current > now ? current : now;
+  return { start: moved ? moved.paidFrom : start, end: addMonths(start, CYCLES[cycle].months) };
 }

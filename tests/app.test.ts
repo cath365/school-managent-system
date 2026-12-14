@@ -2,7 +2,7 @@
 process.env.PGLITE_DIR = "memory"; delete process.env.DATABASE_URL;
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ALL_MODULES, addMonths, modulesFor, nextPeriod, rentState } from "../src/lib/access";
+import { ALL_MODULES, addMonths, modulesFor, movedTime, nextPeriod, rentState } from "../src/lib/access";
 import { gradeOf, rank, subjectPercents } from "../src/lib/grades";
 import { invoiceState, payslipFor } from "../src/lib/money";
 import { parseCsv, toCsv } from "../src/lib/csv";
@@ -27,6 +27,15 @@ test("paying early never loses days", () => {
   const p = nextPeriod(school(), "monthly", at("2026-03-10")); assert.equal(p.start.toISOString().slice(0, 10), "2026-03-31"); assert.equal(p.end.toISOString().slice(0, 10), "2026-04-30");
   const late = nextPeriod(school({ paidUntil: at("2026-06-30") }), "yearly", at("2026-08-15")); assert.equal(late.start.toISOString().slice(0, 10), "2026-08-15"); assert.equal(late.end.toISOString().slice(0, 10), "2027-08-15");
   assert.equal(addMonths(at("2026-01-31"), 1).toISOString().slice(0, 10), "2026-02-28");
+});
+test("changing plan converts the paid time left by price", () => {
+  const starter = { id: "s", name: "Starter", monthlyPrice: 3 }, complete = { id: "c", name: "Complete", monthlyPrice: 20 }; const now = at("2026-05-01");
+  const x = school({ paidUntil: at("2026-08-09") }); // 100 paid days left
+  const up = movedTime(x, starter, complete, now)!; assert.equal(up.daysBefore, 100); assert.equal(up.daysAfter, 15);
+  const p = nextPeriod(x, "monthly", now, up); assert.equal(p.start.getTime(), now.getTime()); assert.equal(p.end.toISOString().slice(0, 10), "2026-06-16"); // 15 days, then a month
+  assert.equal(movedTime(x, complete, starter, now)!.daysAfter, 667); assert.equal(movedTime(x, starter, starter, now), null); assert.equal(movedTime(x, null, starter, now), null);
+  assert.equal(movedTime(x, { ...starter, monthlyPrice: 0 }, complete, now), null, "free plans have nothing to convert"); assert.equal(movedTime(school({ paidUntil: at("2026-04-20") }), starter, complete, now), null, "nothing is left");
+  const early = movedTime(x, starter, complete, at("2026-03-01"))!; assert.equal(early.paidFrom.toISOString().slice(0, 10), "2026-03-31"); assert.equal(early.daysBefore, 131, "free trial days are kept, not converted");
 });
 test("grades, weights and shared places", () => {
   const scale = [{ name: "A", minPercent: 80, points: 1, remark: null }, { name: "F", minPercent: 0, points: 9, remark: null }, { name: "B", minPercent: 60, points: 2, remark: null }];
