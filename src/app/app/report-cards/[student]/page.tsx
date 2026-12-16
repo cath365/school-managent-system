@@ -9,7 +9,7 @@ import { Area, Empty, Head, Table } from "@/components/ui";
 import { requireSchool, teacherClassIds } from "@/lib/core";
 import { isUuid } from "@/lib/format";
 import { guard } from "@/lib/nav";
-import { DateStamp } from "@/components/date-stamp";
+import { StampAt } from "@/components/date-stamp";
 import { stampDay } from "@/lib/stamp";
 import { reportStyle } from "@/lib/papers";
 import { classInTerm, paperSchool, reportCards, reportWords, schoolStamp, termList } from "@/lib/report";
@@ -24,6 +24,6 @@ export default async function Card({ params, searchParams }: { params: Promise<{
     <div className="no-print"><AutoForm><div><label htmlFor="term">{t("Term")}</label><select id="term" name="term" defaultValue={term.id}>{terms.map((x) => <option key={x.id} value={x.id}>{x.name}, {x.year}</option>)}</select></div></AutoForm></div>
     <section className="card stack on-phone"><h2>{d.student.name}, {d.student.cls}</h2>{d.rows.length ? <Table head={[w.subject, { num: w.result }, w.grade]} rows={d.rows.map((r) => [r.subject, `${Math.round(r.pct)}%`, `${r.grade} ${r.remark}`.trim()])} /> : <Empty>{w.none}</Empty>}
       <dl className="facts">{d.overall && <div><dt>{w.average}</dt><dd>{d.overall.average.toFixed(1)}% {d.overall.grade}</dd></div>}{d.overall && parts.place && <div><dt>{w.place}</dt><dd>{d.overall.place} / {d.overall.of}</dd></div>}{d.days && parts.attendance && <div><dt>{w.attendance}</dt><dd>{d.days.here} / {d.days.all} {w.days}</dd></div>}{d.teacher && <div className="wide"><dt>{w.teacher}</dt><dd>{d.teacher}</dd></div>}{d.head && <div className="wide"><dt>{w.head}</dt><dd>{d.head}</dd></div>}</dl><p className="small muted">{t("The full page is below, and is what prints.")}</p></section>
-    <ReportCard look={ctx.school.reportStyle} school={paperSchool(ctx)} d={d} w={w} stamp={stamp.reports ? <DateStamp s={stamp} day={stampDay(ctx.today, ctx.lang)} /> : null} />
+    <ReportCard look={ctx.school.reportStyle} school={paperSchool(ctx)} d={d} w={w} stamp={stamp.reports ? <StampAt s={stamp} day={stampDay(ctx.today, ctx.lang)} at={stamp.place.reports} /> : null} />
     {ctx.isStaff && <section className="card no-print"><h2>{t("Comments")}</h2><ActionForm key={term.id} action={saveComment}><input type="hidden" name="student" value={id} /><input type="hidden" name="term" value={term.id} /><Area label={t("Class teacher's comment")} name="teacherComment" defaultValue={d.teacher} />{ctx.role === "admin" && <Area label={t("Head of school's comment")} name="headComment" defaultValue={d.head} />}<div><Submit>{t("Save comments")}</Submit></div></ActionForm></section>}</>;
 }

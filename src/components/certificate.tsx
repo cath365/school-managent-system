@@ -72,7 +72,7 @@ export function Certificate({ template, color, school, heading, body, signs, var
       <h1>{heading}</h1><p className="meta">{w.date}: <b>{vars.date}</b></p><p className="whom">{w.whom}</p>
       <div className="txt pre">{x.name ? <>{x.before} <b>{x.name}</b>{/^[,.;:]/.test(body.slice(body.indexOf("{name}") + 6)) ? "" : " "}{x.whole.slice(x.whole.indexOf(x.name, x.before.length) + x.name.length).replace(/^ /, "")}</> : x.whole}</div>
       <div className="who"><dl>{rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>{photo && <img src={photo} alt="" />}</div>
-      <footer>{(who.length ? who : [""]).slice(0, 2).map((v, i) => <div className="sg" key={i}>{v}</div>)}{dateStamp ? <div className="stamp-on">{dateStamp}</div> : <div className="stamp">{w.stamp}</div>}</footer></div></article>;
+      <footer>{(who.length ? who : [""]).slice(0, 2).map((v, i) => <div className="sg" key={i}>{v}</div>)}{!dateStamp && <div className="stamp">{w.stamp}</div>}</footer>{dateStamp}</div></article>;
   }
   const o: CertOptions = isPremium(kind) ? options ?? {} : {}; const metal = METALS[o.metal ?? ""] ? o.metal! : "gold"; const mine = o.main ? ownColor(o.main) : null; const style = { ...paperVars(color), ...(mine && { "--a": mine.main, "--ad": mine.deep, "--at": mine.tint }), "--mt": METALS[metal].flat, ...(kind === "own" && { "--top": `${o.top ?? 18}em` }) } as CSSProperties;
   const long = x.name.length > 24 ? " long" : x.name.length > 17 ? " mid" : ""; const wide = heading.length > 30 ? " wide" : heading.length > 22 ? " broad" : ""; const much = x.after.length > 330 ? " much" : x.after.length > 210 ? " some" : ""; const [one, two] = who; const ink = (id?: string) => id && <img className="ink" src={file(id)!} alt="" />;
@@ -86,5 +86,5 @@ export function Certificate({ template, color, school, heading, body, signs, var
     {o.mark && school.logo && <img className="mark" src={school.logo} alt="" />}
     {kind === "modern" || kind === "portrait" ? <aside>{face ?? <Crest school={school} />}<b className="sch">{school.name}</b>{school.motto && <i className="motto">{school.motto}</i>}{kind === "modern" && <Seal ribbon={false} />}</aside> : null}
     <div className="in">{kind !== "modern" && kind !== "portrait" && kind !== "own" && <>{logo}<p className="sch">{school.name}</p>{school.motto && <p className="motto">{school.motto}</p>}</>}
-      <h1>{heading}</h1>{x.before && <p className="lead">{x.before}</p>}{x.name && <p className="nm">{x.name}</p>}<p className="txt pre">{x.after}</p>{o.number && <p className="no">{w.serial} {vars.serial}</p>}<footer>{foot}</footer></div>{dateStamp && !o.stamp && <div className="cstamp">{dateStamp}</div>}</div>{sample && <Sample text={sample} />}</article>;
+      <h1>{heading}</h1>{x.before && <p className="lead">{x.before}</p>}{x.name && <p className="nm">{x.name}</p>}<p className="txt pre">{x.after}</p>{o.number && <p className="no">{w.serial} {vars.serial}</p>}<footer>{foot}</footer></div>{!o.stamp && dateStamp}</div>{sample && <Sample text={sample} />}</article>;
 }

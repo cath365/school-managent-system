@@ -320,6 +320,10 @@ test("the date stamp is free for three months, then each payment adds three more
   assert.deepEqual(stampTime("2026-12-16", ["2027-03-01"], "2027-05-01"), { state: "paid", until: "2027-06-16", active: true }, "paying early never loses days");
   assert.equal(stampTime("2026-12-16", ["2027-08-01"], "2027-09-01").until, "2027-11-01", "after a gap, three months start from the payment");
   assert.equal(stampOf({}, { name: "X", address: null, city: null, country: null, phone: null }).since, null); assert.equal(stampOf({ top: "X" }, { name: "X", address: null, city: null, country: null, phone: null }).since, "2026-12-16");
+  const { placeOf, PLACE_START, certPaper } = await import("../src/lib/stamp");
+  assert.deepEqual(placeOf(undefined), PLACE_START, "a new stamp sits where it always did");
+  const p = placeOf({ receipts: { x: 150, y: -4, size: 2, turn: 90 }, reports: { x: "10", y: 33.33 } });
+  assert.deepEqual(p.receipts, { x: 98, y: 2, size: 6, turn: 45 }, "kept on the paper"); assert.deepEqual(p.reports, { ...PLACE_START.reports, y: 33.3 }); assert.equal(certPaper("letter"), "letters"); assert.equal(certPaper("royal"), "certificates");
 });
 
 test("SMS are counted as the networks count them, and numbers are written the international way", async () => {

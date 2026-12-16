@@ -40,6 +40,6 @@ export function ReportCard({ look, school, d, w, stamp }: ReportProps) {
     {kind === "detailed" && n > 0 && <Chart rows={d.rows} w={w} />}
     <div className="says"><div><b>{w.teacherSays}</b><p>{d.teacher}</p></div><div><b>{w.headSays}</b><p>{d.head}</p></div></div>
     {parts.key && d.scale.length > 0 && n > 0 && !junior && <p className="key"><b>{w.key}:</b> {d.scale.map((g, i) => <span key={g.name}><b>{g.name}</b> {i ? `${g.from}–${d.scale[i - 1].from - 1}` : `${g.from}–100`}%{g.remark && ` ${g.remark}`}</span>)}</p>}
-    <footer><div className="sg">{w.teacher}</div><div className="sg">{stamp && <span className="rstamp">{stamp}</span>}{w.head}</div>{parts.parent && <div className="sg">{w.parent}</div>}</footer>
-    <p className="end">{parts.next && d.next ? <span>{w.next}: <b>{d.next}</b></span> : <span />}<span>{w.printed} {d.printed}</span></p></div></article>;
+    <footer><div className="sg">{w.teacher}</div><div className="sg">{w.head}</div>{parts.parent && <div className="sg">{w.parent}</div>}</footer>
+    <p className="end">{parts.next && d.next ? <span>{w.next}: <b>{d.next}</b></span> : <span />}<span>{w.printed} {d.printed}</span></p>{stamp}</div></article>;
 }

@@ -1773,4 +1773,13 @@ export const sw: Record<string, string> = {
   "receipt": "risiti",
   "was marked absent on": "aliwekwa hayupo tarehe",
   "we received": "tumepokea",
+  "Choose a paper, then tap where the stamp should go, or drag the stamp. Each paper keeps its own place. Press Save when you are done.": "Chagua karatasi, kisha gusa mahali muhuri unapotakiwa kukaa, au uburute muhuri. Kila karatasi ina mahali pake. Bonyeza Hifadhi ukimaliza.",
+  "Letter certificate": "Cheti cha barua",
+  "Put it back where it was": "Rudisha mahali pa mwanzo",
+  "Size": "Ukubwa",
+  "The stamp. Use the arrow keys to move it.": "Muhuri. Tumia vitufe vya mishale kuusogeza.",
+  "This paper is not stamped yet. Tick it under Stamp these by themselves.": "Karatasi hii bado haigongwi muhuri. Iweke tiki chini ya Gonga muhuri wenyewe kwenye.",
+  "Tilt": "Mwinamo",
+  "Where the stamp goes": "Muhuri unakaa wapi",
+  "You can also click the stamp and move it with the arrow keys.": "Unaweza pia kubofya muhuri na kuusogeza kwa vitufe vya mishale.",
 };

@@ -1,9 +1,13 @@
 import { useId } from "react";
-import { INKS, type Stamp } from "@/lib/stamp";
+import { INKS, type Place, type Stamp } from "@/lib/stamp";
 
 /* The date stamp, drawn. The ink is a little uneven, as a rubber stamp is on paper. Works on the server and in the browser. */
 const fit = (s: string, size: number, room: number) => (s.length * size * 0.66 > room ? { textLength: room, lengthAdjust: "spacingAndGlyphs" as const } : {});
 const UP = { fontFamily: "Figtree Variable, Arial, sans-serif", fontWeight: 800, letterSpacing: ".04em" } as const;
+/** The stamp where the school put it on a paper. The paper (or the box around it) must be positioned. */
+export function StampAt({ s, day, label, at }: { s: Pick<Stamp, "shape" | "ink" | "top" | "bottom" | "office" | "label">; day: string; label?: string; at: Place }) {
+  return <div className="at-stamp" style={{ left: `${at.x}%`, top: `${at.y}%`, width: `${at.size}%` }}><DateStamp s={s} day={day} label={label} tilt={at.turn} /></div>;
+}
 export function DateStamp({ s, day, label, className = "dstamp", tilt = -7 }: { s: Pick<Stamp, "shape" | "ink" | "top" | "bottom" | "office" | "label">; day: string; label?: string; className?: string; tilt?: number }) {
   const g = useId().replace(/\W/g, ""); const ink = (INKS[s.ink] ?? INKS.blue).ink; const top = s.top.toUpperCase(), bottom = s.bottom.toUpperCase(), office = s.office.toUpperCase(), word = (label ?? s.label).toUpperCase();
   const rough = <filter id={`${g}f`} x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" seed="7" result="n" /><feColorMatrix in="n" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -2.100 1.600" result="m" /><feComposite in="SourceGraphic" in2="m" operator="in" result="c" /><feTurbulence type="fractalNoise" baseFrequency=".05" seed="2" result="w" /><feDisplacementMap in="c" in2="w" scale="1.600" /></filter>;

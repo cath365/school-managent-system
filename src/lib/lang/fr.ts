@@ -1773,4 +1773,13 @@ export const fr: Record<string, string> = {
   "receipt": "reçu",
   "was marked absent on": "a été noté(e) absent(e) le",
   "we received": "nous avons reçu",
+  "Choose a paper, then tap where the stamp should go, or drag the stamp. Each paper keeps its own place. Press Save when you are done.": "Choisissez un document, puis touchez l'endroit où mettre le cachet, ou faites-le glisser. Chaque document garde sa propre place. Appuyez sur Enregistrer quand vous avez fini.",
+  "Letter certificate": "Attestation (lettre)",
+  "Put it back where it was": "Remettre à sa place d'origine",
+  "Size": "Taille",
+  "The stamp. Use the arrow keys to move it.": "Le cachet. Utilisez les flèches du clavier pour le déplacer.",
+  "This paper is not stamped yet. Tick it under Stamp these by themselves.": "Ce document n'est pas encore tamponné. Cochez-le sous Tamponner automatiquement.",
+  "Tilt": "Inclinaison",
+  "Where the stamp goes": "Où va le cachet",
+  "You can also click the stamp and move it with the arrow keys.": "Vous pouvez aussi cliquer sur le cachet et le déplacer avec les flèches du clavier.",
 };
