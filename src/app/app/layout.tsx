@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { and, count, desc, eq, gte, isNull, or } from "drizzle-orm";
-import { BarChart3, Bell, BedDouble, BookOpen, Boxes, Bus, CalendarCheck, ChevronRight, ClipboardList, Contact, GraduationCap, HeartPulse, Laptop, LayoutDashboard, Lock, LogOut, Mail, Megaphone, School, Settings, Users, Wallet, Banknote } from "lucide-react";
+import { BarChart3, Bell, BedDouble, BookOpen, Boxes, Bus, CalendarCheck, ChevronRight, ClipboardList, Contact, Globe, GraduationCap, HeartPulse, Laptop, LayoutDashboard, Lock, LogOut, Mail, Megaphone, School, Settings, Users, Wallet, Banknote } from "lucide-react";
 import { s } from "@/db";
 import { logout } from "@/app/actions/auth";
 import { endSupport } from "@/app/actions/platform";
@@ -14,7 +14,7 @@ import { LANGS } from "@/lib/i18n";
 import { fmtMoment } from "@/lib/format";
 import { navFor } from "@/lib/nav";
 
-const ICON: Record<string, typeof Users> = { students: GraduationCap, parents: Users, staff: Contact, classes: School, attendance: CalendarCheck, learning: Laptop, exams: ClipboardList, finance: Wallet, hr: Banknote, library: BookOpen, hostel: BedDouble, transport: Bus, inventory: Boxes, frontoffice: Bell, welfare: HeartPulse, communication: Megaphone, reports: BarChart3, settings: Settings };
+const ICON: Record<string, typeof Users> = { students: GraduationCap, parents: Users, staff: Contact, classes: School, attendance: CalendarCheck, learning: Laptop, exams: ClipboardList, finance: Wallet, hr: Banknote, library: BookOpen, hostel: BedDouble, transport: Bus, inventory: Boxes, frontoffice: Bell, welfare: HeartPulse, communication: Megaphone, website: Globe, reports: BarChart3, settings: Settings };
 
 export async function generateMetadata() {
   const ctx = await requireSchool({ evenIfClosed: true });

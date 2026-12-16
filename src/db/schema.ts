@@ -55,6 +55,7 @@ export const schools = pgTable("schools", {
   lang: text("lang").notNull().default("en"),
   admissionsOpen: boolean("admissions_open").notNull().default(true),
   reportStyle: jsonb("report_style").$type<{ template?: string; color?: string; parts?: Record<string, boolean> }>().notNull().default({}), // how report cards look: lib/papers.ts
+  site: jsonb("site").$type<Record<string, unknown>>().notNull().default({}), // the school's own website: lib/site.ts
   trialEndsAt: timestamp("trial_ends_at", { withTimezone: true }).notNull(),
   paidUntil: timestamp("paid_until", { withTimezone: true }),
   planId: uuid("plan_id").references(() => plans.id, { onDelete: "set null" }),
@@ -552,6 +553,7 @@ export const messages = pgTable("messages", {
 }, (t) => [index("messages_to_idx").on(t.recipientId), index("messages_from_idx").on(t.senderId)]);
 export const media = pgTable("media", {
   ...base(), title: text("title").notNull(), album: text("album"), url: text("url"), fileId: uuid("file_id"),
+  onSite: boolean("on_site").notNull().default(false), // also shown on the school's website
 }, bySchool("media"));
 export const certificates = pgTable("certificates", {
   ...base(), name: text("name").notNull(), heading: text("heading").notNull(), body: text("body").notNull(),

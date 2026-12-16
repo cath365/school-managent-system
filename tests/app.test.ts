@@ -291,3 +291,16 @@ test("notifications go only to real browser services, and stop at sign-out", asy
   const subs = () => db.select().from(s.pushSubscriptions).where(eq(s.pushSubscriptions.userId, a.user.id)); assert.equal((await subs()).length, 1);
   await db.delete(s.userSessions).where(eq(s.userSessions.id, "sess-1")); assert.equal((await subs()).length, 0);
 });
+
+test("a school's website keeps only what is safe and its own", async () => {
+  const { siteOf, sitePhotos, keepPhotos, marked, roundish, whatsappLink, IDEAS } = await import("../src/lib/site"); const id = "0b7d4e00-1111-4222-8333-444455556666";
+  const empty = siteOf(null); assert.equal(empty.color, "navy"); assert.equal(empty.showStudents, false, "nothing is counted before the school agrees"); assert.deepEqual(sitePhotos(empty), []);
+  const x = siteOf({ color: "pink", headline: "A".repeat(500), hero: id, campus: "../../secret", facilities: [{ title: "Library", icon: "nonsense", text: 5, photo: id }, { title: "" }, "x"], strengths: Array(9).fill({ title: "Good" }), facebook: "javascript:alert(1)", instagram: "@my.school", youtube: "https://evil.test/x", tiktok: "https://www.tiktok.com/@school", founded: "1999", awards: -4, passRate: 101 });
+  assert.equal(x.color, "navy"); assert.equal(x.headline.length, 110); assert.equal(x.campus, null); assert.deepEqual(x.facilities, [{ icon: "classroom", title: "Library", text: "", photo: id }]); assert.equal(x.strengths.length, 4);
+  assert.equal(x.facebook, ""); assert.equal(x.instagram, "https://www.instagram.com/my.school"); assert.equal(x.youtube, ""); assert.equal(x.tiktok, "https://www.tiktok.com/@school"); assert.equal(x.founded, 1999); assert.equal(x.awards, null); assert.equal(x.passRate, null);
+  const none = keepPhotos(x, new Set()); assert.equal(none.hero, null); assert.equal(none.facilities[0].photo, null);
+  assert.deepEqual(marked("We grow Leaders here", "leaders"), ["We grow ", "Leaders", " here"]); assert.deepEqual(marked("Hello", "zzz"), ["Hello", "", ""]);
+  assert.equal(roundish(72), "70+"); assert.equal(roundish(7), "7"); assert.equal(roundish(1543), "1,500+");
+  assert.equal(whatsappLink("0973 914 432", "Zambia"), "https://wa.me/260973914432"); assert.equal(whatsappLink("+254 700 000 000", null), "https://wa.me/254700000000"); assert.equal(whatsappLink("12", null), null);
+  for (const l of [IDEAS.facilities, IDEAS.programmes]) for (const d of l) assert.ok(siteOf({ facilities: [{ ...d, photo: null }] }).facilities[0].text === d.text);
+});

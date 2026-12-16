@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { asc, eq } from "drizzle-orm";
-import { BedDouble, BookOpen, Boxes, Bus, CalendarCheck, ClipboardList, GraduationCap, HeartPulse, Laptop, Megaphone, MessageSquare, Banknote, Wallet } from "lucide-react";
+import { BedDouble, BookOpen, Boxes, Bus, CalendarCheck, ClipboardList, Globe, GraduationCap, HeartPulse, Laptop, Megaphone, MessageSquare, Banknote, Wallet } from "lucide-react";
 import { getDb, s } from "@/db";
 import { LangSelect } from "@/components/client";
 import { LegalLinks } from "@/components/legal";
@@ -13,7 +13,7 @@ const MODS = [
   [ClipboardList, "Exams and report cards", "Teachers enter marks. Grades, averages, places and printable report cards are worked out for you."], [Wallet, "Fees and accounts", "Bill a whole class at once, print receipts, see who still owes, and follow income and expenses."],
   [Laptop, "Online learning", "Homework, study materials, live class links and online exams that mark themselves."], [Banknote, "Payroll and leave", "Monthly payslips, staff loans repaid from salary, and leave requests."],
   [BookOpen, "Library", "A book catalogue, lending and returns, with late books and fines."], [BedDouble, "Hostel", "Rooms, beds and who sleeps where."], [Bus, "Transport", "Routes, vehicles, drivers and a seat for each student."],
-  [MessageSquare, "Front office", "Online applications, enquiries, visitors and complaints."], [HeartPulse, "Student welfare", "Behaviour and health records that parents can follow."], [Megaphone, "Communication", "Notices, messages, a calendar and a photo gallery."], [Boxes, "Inventory", "What the school owns, where it is and what needs repair."],
+  [MessageSquare, "Front office", "Online applications, enquiries, visitors and complaints."], [HeartPulse, "Student welfare", "Behaviour and health records that parents can follow."], [Megaphone, "Communication", "Notices, messages, a calendar and a photo gallery."], [Globe, "School website", "Your own website with photos, news, programmes and online applications."], [Boxes, "Inventory", "What the school owns, where it is and what needs repair."],
 ] as const;
 export default async function Home() {
   const [platform, lang, db] = [await getPlatform(), await getLang(), await getDb()]; const t = translator(lang); const plans = await db.select().from(s.plans).where(eq(s.plans.active, true)).orderBy(asc(s.plans.sort));

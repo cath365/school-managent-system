@@ -62,6 +62,10 @@ Then open http://localhost:3000. Press Ctrl+C in the terminal to stop it.
 
 The backups hold personal details and login data, so keep the folder private.
 
+## School websites
+
+Every school has its own website at `/s/<school>`. The administrator fills it in under **School website**: colour, photos, headline, facilities, programmes, numbers, comments from parents and contact details. Parts left empty are not shown, and student numbers appear only after the school agrees. News comes from notices marked "Everyone and the school's website"; the photo section shows gallery items ticked for the website. Photos are made smaller in the browser before they are sent.
+
 ## Mobile money
 
 The system works with **M-Pesa** (Safaricom Daraja), **MTN Mobile Money** (MoMo Collections) and **Airtel Money** (Airtel Africa). The payer types their number, a request comes to their phone, they enter their PIN, and the payment is recorded by itself.
