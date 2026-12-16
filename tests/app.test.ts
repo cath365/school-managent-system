@@ -304,3 +304,11 @@ test("a school's website keeps only what is safe and its own", async () => {
   assert.equal(whatsappLink("0973 914 432", "Zambia"), "https://wa.me/260973914432"); assert.equal(whatsappLink("+254 700 000 000", null), "https://wa.me/254700000000"); assert.equal(whatsappLink("12", null), null);
   for (const l of [IDEAS.facilities, IDEAS.programmes]) for (const d of l) assert.ok(siteOf({ facilities: [{ ...d, photo: null }] }).facilities[0].text === d.text);
 });
+
+test("premium designs: what a school may change is kept safe, and prices have a sensible start", async () => {
+  const { certOptions, designPrices, ownColor, isPremium, PREMIUM } = await import("../src/lib/papers"); const id = "0b7d4e00-1111-4222-8333-444455556666";
+  assert.deepEqual(certOptions({ main: "#7A1F3D", metal: "silver", head: "old", name: "nonsense", sign1: id, stamp: "../x", back: 5, top: 99, mark: "yes", number: true }), { main: "#7a1f3d", metal: "silver", head: "old", sign1: id, number: true });
+  assert.equal(ownColor("#ffffff").main !== "#ffffff", true, "a pale colour is darkened so words stay readable"); assert.equal(ownColor("#17386b").main, "#17386b");
+  const p = designPrices(null, "ZMW"); assert.equal(p.prices.prestige, 50); assert.equal(p.prices.own, 100); assert.equal(p.pack, 400); assert.equal(designPrices({ prices: { prestige: 75 }, pack: -1 }, "ZMW").prices.prestige, 75); assert.equal(designPrices({ pack: -1 }, "ZMW").pack, 400);
+  assert.ok(isPremium("heritage") && !isPremium("classic") && Object.keys(PREMIUM).length === 13);
+});

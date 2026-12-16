@@ -21,6 +21,7 @@ export const platformSettings = pgTable("platform_settings", {
   supportPhone: text("support_phone"),
   paymentInstructions: text("payment_instructions"),
   signupsOpen: boolean("signups_open").notNull().default(true),
+  designPrices: jsonb("design_prices").$type<{ prices?: Record<string, number>; pack?: number }>().notNull().default({}), // lib/papers.ts designPrices
 });
 
 export const plans = pgTable("plans", {
@@ -559,7 +560,14 @@ export const certificates = pgTable("certificates", {
   ...base(), name: text("name").notNull(), heading: text("heading").notNull(), body: text("body").notNull(),
   signatory: text("signatory"), signatory2: text("signatory2"),
   template: text("template").notNull().default("classic"), color: text("color").notNull().default("green"), // see lib/papers.ts
+  options: jsonb("options").$type<Record<string, unknown>>().notNull().default({}), // a premium design made the school's own: lib/papers.ts certOptions
 }, bySchool("certificates"));
+/** Premium certificate designs a school bought. item is a design, or "all". */
+export const designPurchases = pgTable("design_purchases", {
+  ...base(), item: text("item").notNull(), amount: money("amount").notNull(), currency: text("currency").notNull(), method: text("method"), reference: text("reference"), proofId: uuid("proof_id"),
+  status: text("status").notNull().default("pending"), // pending | approved | rejected
+  note: text("note"), decidedAt: timestamp("decided_at", { withTimezone: true }), userName: text("user_name"),
+}, bySchool("design_purchases"));
 
 /* ---------------------------------------------------------------- mobile money */
 

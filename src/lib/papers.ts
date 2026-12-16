@@ -17,7 +17,44 @@ export const CERT_ABOUT: Record<string, string> = {
   classic: "Gold corners and a seal, for any occasion", royal: "Bold ribbons of colour and gold", elegant: "Fine lines and plenty of space", diploma: "Engraved border, for graduation",
   modern: "Clean, with a band of colour", award: "Medal and laurel, for prizes", junior: "Bright and cheerful, for young children", letter: "Upright page with the student's details, for leaving and character certificates",
 };
-export const certTemplate = (x?: string | null) => (x && Object.hasOwn(CERT_TEMPLATES, x) ? x : "classic");
+/** Designs schools buy. The order is the order of the shop. */
+export const PREMIUM: Record<string, { label: string; about: string; color: string; metal?: string }> = {
+  prestige: { label: "Prestige", about: "Deep colour and gold fans, for your highest honour", color: "navy" }, heritage: { label: "Heritage", about: "Engraved parchment with old lettering, like a university degree", color: "burgundy" },
+  floral: { label: "Floral", about: "Leaves and blossoms with touches of gold", color: "green" }, chitenge: { label: "Chitenge", about: "A border of African cloth, full of colour", color: "teal" },
+  portrait: { label: "Portrait", about: "With the student's photo in a gold ring", color: "navy" }, marble: { label: "Marble", about: "White marble with golden veins", color: "charcoal" },
+  secure: { label: "Banknote", about: "Fine engraving that is hard to copy, with your school's name in tiny print", color: "green" }, wave: { label: "Ribbons", about: "Flowing ribbons of colour and gold", color: "sky" },
+  graduate: { label: "Graduation day", about: "Caps in the air and a ribbon for the title", color: "purple" }, champion: { label: "Champion", about: "A trophy and bold stripes, for sport and competitions", color: "burgundy" },
+  scholar: { label: "Scholar", about: "Science, books and maths, for academic prizes", color: "navy" }, rainbow: { label: "Rainbow", about: "A happy rainbow scene, for nursery and lower primary", color: "sky" },
+  own: { label: "Your own background", about: "Upload your school's own design and the system writes the names on it", color: "navy" },
+};
+export const isPremium = (x: string) => Object.hasOwn(PREMIUM, x);
+export const ALL_CERTS: Record<string, string> = { ...CERT_TEMPLATES, ...Object.fromEntries(Object.entries(PREMIUM).map(([k, v]) => [k, v.label])) };
+export const certTemplate = (x?: string | null) => (x && Object.hasOwn(ALL_CERTS, x) ? x : "classic");
+
+/** What a school may change on the designs it has bought. */
+export const METALS: Record<string, { label: string; flat: string; stops: [string, string, string, string, string] }> = {
+  gold: { label: "Gold", flat: "#c99a37", stops: ["#8a6418", "#d9b45a", "#f3dfa0", "#c99a37", "#7d5812"] }, silver: { label: "Silver", flat: "#8f99a8", stops: ["#6b7482", "#c3cad4", "#f4f6f9", "#a3acb9", "#5f6875"] },
+  bronze: { label: "Bronze", flat: "#a9693a", stops: ["#6d3c1a", "#c98a56", "#ecc19a", "#b3713f", "#5f3315"] }, rose: { label: "Rose gold", flat: "#bd7b6d", stops: ["#8d5145", "#dba597", "#f8dcd3", "#c98878", "#80463b"] },
+};
+export const LETTERS: Record<string, string> = { script: "Flowing script", hand: "Handwriting", classic: "Classic", capitals: "Roman capitals", old: "Old English", modern: "Modern" };
+export type CertOptions = { main?: string; metal?: string; head?: string; name?: string; logo?: string; mark?: boolean; number?: boolean; sign1?: string; sign2?: string; stamp?: string; back?: string; top?: number; light?: boolean };
+export const CERT_PICTURES = ["sign1", "sign2", "stamp", "back"] as const;
+export function certOptions(raw: unknown): CertOptions {
+  const x = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>; const one = (k: string, o: object) => (typeof x[k] === "string" && Object.hasOwn(o, x[k] as string) ? (x[k] as string) : undefined); const id = (k: string) => (typeof x[k] === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x[k] as string) ? (x[k] as string).toLowerCase() : undefined);
+  const top = Math.round(Number(x.top)); const o: CertOptions = { main: typeof x.main === "string" && /^#[0-9a-f]{6}$/i.test(x.main) ? x.main.toLowerCase() : undefined, metal: one("metal", METALS), head: one("head", LETTERS), name: one("name", LETTERS), logo: one("logo", { small: 1, large: 1, none: 1 }), mark: x.mark === true || undefined, number: x.number === true || undefined, light: x.light === true || undefined, sign1: id("sign1"), sign2: id("sign2"), stamp: id("stamp"), back: id("back"), top: Number.isFinite(top) && top > 0 && top <= 50 ? top : undefined };
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as CertOptions;
+}
+const mix = (hex: string, to: number, k: number) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * (1 - k) + to * k).toString(16).padStart(2, "0")).join("");
+/** Main, deep and tint from the one colour a school picks. A very pale choice is darkened so the words stay readable. */
+export function ownColor(hex: string) { const light = [1, 3, 5].reduce((n, i, k) => n + parseInt(hex.slice(i, i + 2), 16) * [0.299, 0.587, 0.114][k], 0); const main = light > 150 ? mix(hex, 0, 0.45) : hex; return { main, deep: mix(main, 0, 0.38), tint: mix(main, 255, 0.9) }; }
+
+/* What the designs cost, until the owner sets prices. Bought once, kept for good. */
+export type DesignPrices = { prices?: Record<string, number>; pack?: number };
+const START: Record<string, [number, number, number]> = { ZMW: [50, 100, 400], USD: [3, 5, 20] };
+export function designPrices(raw: DesignPrices | null | undefined, currency: string) {
+  const d = START[currency] ?? START.ZMW; const ok = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0; return { prices: Object.fromEntries(Object.keys(PREMIUM).map((k) => [k, ok(raw?.prices?.[k]) ? raw!.prices![k] : k === "own" ? d[1] : d[0]])) as Record<string, number>, pack: ok(raw?.pack) ? raw!.pack! : d[2] };
+}
+export const designName = (item: string) => (item === "all" ? "All premium certificate designs" : `Certificate design: ${PREMIUM[item]?.label ?? item}`);
 
 /** Wording to start from. Schools change it as they like. */
 export const CERT_WORDING: { key: string; name: string; heading: string; body: string; template: string }[] = [

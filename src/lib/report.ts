@@ -3,6 +3,7 @@ import { and, asc, between, count, desc, eq, inArray } from "drizzle-orm";
 import { s } from "@/db";
 import type { Ctx } from "./core";
 import { gradeOf, rank, subjectPercents } from "./grades";
+import { PREMIUM, isPremium } from "./papers";
 import { fmtDay } from "./format";
 import type { ReportData, ReportWords } from "@/components/report-card";
 import type { CertWords, PaperSchool } from "@/components/certificate";
@@ -28,10 +29,10 @@ export async function classInTerm(ctx: Ctx, student: { id: string; classId: stri
 /* ------------------------------------------------------------- printed papers */
 
 export const paperSchool = (ctx: Ctx): PaperSchool => ({ name: ctx.school.name, motto: ctx.school.motto, logo: ctx.school.logoId ? `/files/${ctx.school.logoId}` : null, line: [ctx.school.address, ctx.school.city, ctx.school.phone, ctx.school.email].filter(Boolean).join(" · ") });
-export function certWords({ t }: Ctx): CertWords { return { date: t("Date"), stamp: t("School stamp"), whom: t("To whom it may concern"), student: t("Student"), number: t("Admission number"), cls: t("Class"), born: t("Date of birth"), joined: t("Date admitted"), session: t("Academic session") }; }
+export function certWords({ t }: Ctx): CertWords { return { date: t("Date"), stamp: t("School stamp"), whom: t("To whom it may concern"), student: t("Student"), number: t("Admission number"), cls: t("Class"), born: t("Date of birth"), joined: t("Date admitted"), session: t("Academic session"), serial: t("Certificate No.") }; }
 /** What {name} and the other words stand for on one student's certificate. */
 export const certVars = (ctx: Ctx, x: { firstName: string; lastName: string; admissionNo: string; birthDate: string | null; admittedOn: string | null }, cls: string | null, session: string, day: string): Record<string, string> => ({
-  name: `${x.firstName} ${x.lastName}`, class: cls ?? "", admission_no: x.admissionNo, school: ctx.school.name, date: fmtDay(day, ctx.lang), session, born: x.birthDate ? fmtDay(x.birthDate, ctx.lang) : "", joined: x.admittedOn ? fmtDay(x.admittedOn, ctx.lang) : "" });
+  name: `${x.firstName} ${x.lastName}`, class: cls ?? "", admission_no: x.admissionNo, serial: `${day.slice(0, 4)}/${x.admissionNo}`, school: ctx.school.name, date: fmtDay(day, ctx.lang), session, born: x.birthDate ? fmtDay(x.birthDate, ctx.lang) : "", joined: x.admittedOn ? fmtDay(x.admittedOn, ctx.lang) : "" });
 export function reportWords(ctx: Ctx): ReportWords {
   const { t } = ctx;
   return { title: t("Report card"), student: t("Student"), number: t("Admission number"), cls: t("Class"), term: t("Term"), year: t("Year"), born: t("Date of birth"), subject: t("Subject"), result: t("Result"), grade: t("Grade"), remark: t("Remark"), average: t("Average"), classAverage: t("Class average"), place: t("Place in class"), of: t("out of"), attendance: t("Attendance"), days: t("days"), late: t("Late"), absent: t("Absent"),
@@ -70,3 +71,13 @@ export function sampleReport(ctx: Ctx): ReportData {
   return { student: { name: "Chanda Mwale", number: "0142", photo: null, born: fmtDay("2014-05-03", ctx.lang), cls: "Grade 7" }, term: t("Term 1"), year, exams: [t("Mid-term test"), t("End of term exam")], rows, overall: { average: 80.6, grade: "A", remark: t("Excellent"), place: 4, of: 38 }, days: { here: 61, all: 64, late: 2, absent: 3 },
     teacher: t("Works hard and helps others. Keep reading every day."), head: t("A very good term. Well done."), scale: scale.map(([name, from, remark]) => ({ name, from, remark })), next: fmtDay(`${year}-05-04`, ctx.lang), printed: fmtDay(ctx.today, ctx.lang) };
 }
+
+/* ------------------------------------------------------------- premium designs */
+
+/** The premium designs this school may print without the SAMPLE mark. */
+export async function ownedDesigns(ctx: Pick<Ctx, "db" | "sid">) {
+  const rows = await ctx.db.select({ item: s.designPurchases.item }).from(s.designPurchases).where(and(eq(s.designPurchases.schoolId, ctx.sid), eq(s.designPurchases.status, "approved")));
+  return new Set(rows.some((r) => r.item === "all") ? Object.keys(PREMIUM) : rows.map((r) => r.item));
+}
+/** True when a certificate may print cleanly. */
+export const mayPrint = (template: string, owned: Set<string>) => !isPremium(template) || owned.has(template);
