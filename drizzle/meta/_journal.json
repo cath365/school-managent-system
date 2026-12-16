@@ -71,6 +71,13 @@
       "when": 1797434583011,
       "tag": "0009_premium_designs",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797436406097,
+      "tag": "0010_date_stamp",
+      "breakpoints": true
     }
   ]
 }

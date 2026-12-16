@@ -1,0 +1,1 @@
+ALTER TABLE "schools" ADD COLUMN "stamp" jsonb DEFAULT '{}'::jsonb NOT NULL;

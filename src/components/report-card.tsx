@@ -11,7 +11,7 @@ export type ReportData = {
   teacher: string; head: string; scale: { name: string; from: number; remark: string }[]; next: string; printed: string;
 };
 export type ReportWords = Record<"title" | "student" | "number" | "cls" | "term" | "year" | "born" | "subject" | "result" | "grade" | "remark" | "average" | "classAverage" | "place" | "of" | "attendance" | "days" | "late" | "absent" | "teacher" | "head" | "parent" | "key" | "next" | "printed" | "none" | "teacherSays" | "headSays" | "compare" | "you", string>;
-export type ReportProps = { look: ReportStyle | null | undefined; school: PaperSchool; d: ReportData; w: ReportWords };
+export type ReportProps = { look: ReportStyle | null | undefined; school: PaperSchool; d: ReportData; w: ReportWords; stamp?: ReactNode };
 
 const Stars = ({ pct }: { pct: number }) => { const n = Math.max(1, Math.min(5, Math.round(pct / 20))); return <span className="stars" aria-label={`${n} / 5`}>{[0, 1, 2, 3, 4].map((i) => <svg key={i} viewBox="0 0 20 20" aria-hidden><path d="M10 1.500l2.600 5.600 6 .7-4.500 4.100 1.200 6L10 14.900l-5.300 3 1.200-6L1.400 7.800l6-.7Z" fill={i < n ? "#ffb627" : "#e3e6eb"} /></svg>)}</span>; };
 
@@ -23,7 +23,7 @@ function Chart({ rows, w }: { rows: ReportRow[]; w: ReportWords }) {
     {rows.map((r, i) => { const x = 80 + gap * (i + 0.5); return <g key={r.subject}><rect x={x - bar - 3} width={bar} y={30 + H - (H * r.pct) / 100} height={(H * r.pct) / 100} rx="5" fill="var(--a)" />{r.average !== null && <rect x={x + 3} width={bar} y={30 + H - (H * r.average) / 100} height={(H * r.average) / 100} rx="5" fill="#c3cad5" />}<text x={x} y={H + 74} textAnchor="middle" style={{ fontSize: rows.length > 7 ? 24 : 29 }} fill="#3d4553">{r.subject.length > most ? `${r.subject.slice(0, most - 1).trim()}.` : r.subject}</text></g>; })}</svg></figure>;
 }
 
-export function ReportCard({ look, school, d, w }: ReportProps) {
+export function ReportCard({ look, school, d, w, stamp }: ReportProps) {
   const { template: kind, color, parts } = reportStyle(look); const half = kind === "compact"; const junior = kind === "junior";
   const exams = parts.exams && !junior ? d.exams : []; const avg = (parts.average || kind === "detailed") && !junior; const n = d.rows.length;
   const facts: [string, ReactNode][] = [[w.student, d.student.name], [w.number, d.student.number], [w.cls, d.student.cls], [w.term, `${d.term}, ${d.year}`], ...(d.student.born && !half ? [[w.born, d.student.born] as [string, ReactNode]] : [])];
@@ -40,6 +40,6 @@ export function ReportCard({ look, school, d, w }: ReportProps) {
     {kind === "detailed" && n > 0 && <Chart rows={d.rows} w={w} />}
     <div className="says"><div><b>{w.teacherSays}</b><p>{d.teacher}</p></div><div><b>{w.headSays}</b><p>{d.head}</p></div></div>
     {parts.key && d.scale.length > 0 && n > 0 && !junior && <p className="key"><b>{w.key}:</b> {d.scale.map((g, i) => <span key={g.name}><b>{g.name}</b> {i ? `${g.from}–${d.scale[i - 1].from - 1}` : `${g.from}–100`}%{g.remark && ` ${g.remark}`}</span>)}</p>}
-    <footer><div className="sg">{w.teacher}</div><div className="sg">{w.head}</div>{parts.parent && <div className="sg">{w.parent}</div>}</footer>
+    <footer><div className="sg">{w.teacher}</div><div className="sg">{stamp && <span className="rstamp">{stamp}</span>}{w.head}</div>{parts.parent && <div className="sg">{w.parent}</div>}</footer>
     <p className="end">{parts.next && d.next ? <span>{w.next}: <b>{d.next}</b></span> : <span />}<span>{w.printed} {d.printed}</span></p></div></article>;
 }

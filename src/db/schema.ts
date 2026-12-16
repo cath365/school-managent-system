@@ -56,6 +56,7 @@ export const schools = pgTable("schools", {
   lang: text("lang").notNull().default("en"),
   admissionsOpen: boolean("admissions_open").notNull().default(true),
   reportStyle: jsonb("report_style").$type<{ template?: string; color?: string; parts?: Record<string, boolean> }>().notNull().default({}), // how report cards look: lib/papers.ts
+  stamp: jsonb("stamp").$type<Record<string, unknown>>().notNull().default({}), // the date stamp: lib/stamp.ts
   site: jsonb("site").$type<Record<string, unknown>>().notNull().default({}), // the school's own website: lib/site.ts
   trialEndsAt: timestamp("trial_ends_at", { withTimezone: true }).notNull(),
   paidUntil: timestamp("paid_until", { withTimezone: true }),

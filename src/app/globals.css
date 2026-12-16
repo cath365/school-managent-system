@@ -151,3 +151,7 @@ footer.foot .row { gap: 1rem; }
 
 .add-paper.shop { background: linear-gradient(135deg, #17386b, #0c2147); color: #fff; border: 0; text-align: center; padding: 1.4rem; } .add-paper.shop b { color: #f3dfa0; font-size: 1.25rem; } .add-paper.shop .muted { color: #ffffffcc; } .buy { border: 2px solid #e8c56a; background: #fffcf2; } .buy .pack { text-align: right; } .design .badge { justify-self: start; margin: .15rem 0; }
 @media print { .sheet .sample { display: block !important; } }
+
+/* the date stamp */
+.stamp-place { position: relative; } .paper .stamp-place .dstamp { position: absolute; left: 50%; bottom: 30%; width: 170px; transform-origin: center; translate: -50% 0; } .stamp-pick { width: 9.5rem; justify-items: center; text-align: center; } .mini-stamp { width: 7.5rem; height: 5.5rem; display: block; } .stamp-big { display: grid; place-items: center; padding: 1.5rem; background: #fff; border-radius: var(--r); } .stamp-big .dstamp { max-width: 380px; } .stamp-studio .swatches input + span { border-radius: 50%; }
+@media print { .main:has(.stamp-big) > :not(.stamp-studio) { display: none; } .stamp-studio > .stack:first-of-type, .stamp-studio .no-print, .stamp-studio .hint, .stamp-studio p.muted { display: none !important; } .stamp-studio, .stamp-see { display: block; border: 0; } }
