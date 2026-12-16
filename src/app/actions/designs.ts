@@ -5,7 +5,7 @@ import { and, eq, inArray, like, lt, notInArray } from "drizzle-orm";
 import { s, type DB } from "@/db";
 import { UserError, action, audit, requireOwner, requireSchool, saveFile, str, underLimit } from "@/lib/core";
 import { isUuid, round2 } from "@/lib/format";
-import { CERT_PICTURES, PREMIUM, certOptions, designName, designPrices, isPremium } from "@/lib/papers";
+import { CERT_PICTURES, PREMIUM, certOptions, designName, designPrices, isPremium, markOnly } from "@/lib/papers";
 import { openResource, saveRecord } from "@/lib/engine";
 import { ownedDesigns } from "@/lib/report";
 import { deleteFiles } from "@/lib/storage";
@@ -22,7 +22,7 @@ async function cleanOptions(db: DB, sid: string, raw: string) {
 /** Saves a certificate with its design and how it was made the school's own. */
 export const saveCertificate = action(async (f) => {
   const o = await openResource("certificates", "add"); if (!o) throw new UserError("That page doesn't exist."); const { ctx, res } = o;
-  const row = await saveRecord(ctx, res, str(f, "_id", 40) || null, f); const options = isPremium(row.template) ? await cleanOptions(ctx.db, ctx.sid, str(f, "options", 4000)) : {};
+  const row = await saveRecord(ctx, res, str(f, "_id", 40) || null, f); const options = isPremium(row.template) ? await cleanOptions(ctx.db, ctx.sid, str(f, "options", 4000)) : markOnly(await cleanOptions(ctx.db, ctx.sid, str(f, "options", 4000)));
   await ctx.db.update(s.certificates).set({ options }).where(and(eq(s.certificates.id, row.id), eq(s.certificates.schoolId, ctx.sid)));
   // Pictures uploaded for certificates that no certificate uses any more
   const used = (await ctx.db.select({ o: s.certificates.options }).from(s.certificates).where(eq(s.certificates.schoolId, ctx.sid))).flatMap((r) => CERT_PICTURES.flatMap((k) => (r.o as Record<string, string>)?.[k] ?? []));

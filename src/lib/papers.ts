@@ -37,13 +37,19 @@ export const METALS: Record<string, { label: string; flat: string; stops: [strin
   bronze: { label: "Bronze", flat: "#a9693a", stops: ["#6d3c1a", "#c98a56", "#ecc19a", "#b3713f", "#5f3315"] }, rose: { label: "Rose gold", flat: "#bd7b6d", stops: ["#8d5145", "#dba597", "#f8dcd3", "#c98878", "#80463b"] },
 };
 export const LETTERS: Record<string, string> = { script: "Flowing script", hand: "Handwriting", classic: "Classic", capitals: "Roman capitals", old: "Old English", modern: "Modern" };
-export type CertOptions = { main?: string; metal?: string; head?: string; name?: string; logo?: string; mark?: boolean; number?: boolean; sign1?: string; sign2?: string; stamp?: string; back?: string; top?: number; light?: boolean };
+/** The school's logo, faded across a report card or certificate. */
+export const MARK_LOOKS: Record<string, { label: string; ink: number }> = { faint: { label: "Faint", ink: 0.06 }, medium: { label: "Medium", ink: 0.11 }, strong: { label: "Strong", ink: 0.17 } };
+export const MARK_SIZES: Record<string, { label: string; em: number }> = { small: { label: "Small", em: 34 }, medium: { label: "Medium", em: 52 }, large: { label: "Large", em: 68 } };
+export const markNames = (t: (x: string) => string) => ({ looks: Object.fromEntries(Object.entries(MARK_LOOKS).map(([k, v]) => [k, t(v.label)])), sizes: Object.fromEntries(Object.entries(MARK_SIZES).map(([k, v]) => [k, t(v.label)])) });
+export type CertOptions = { main?: string; metal?: string; head?: string; name?: string; logo?: string; mark?: boolean; markLook?: string; markSize?: string; number?: boolean; sign1?: string; sign2?: string; stamp?: string; back?: string; top?: number; light?: boolean };
 export const CERT_PICTURES = ["sign1", "sign2", "stamp", "back"] as const;
 export function certOptions(raw: unknown): CertOptions {
   const x = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>; const one = (k: string, o: object) => (typeof x[k] === "string" && Object.hasOwn(o, x[k] as string) ? (x[k] as string) : undefined); const id = (k: string) => (typeof x[k] === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x[k] as string) ? (x[k] as string).toLowerCase() : undefined);
-  const top = Math.round(Number(x.top)); const o: CertOptions = { main: typeof x.main === "string" && /^#[0-9a-f]{6}$/i.test(x.main) ? x.main.toLowerCase() : undefined, metal: one("metal", METALS), head: one("head", LETTERS), name: one("name", LETTERS), logo: one("logo", { small: 1, large: 1, none: 1 }), mark: x.mark === true || undefined, number: x.number === true || undefined, light: x.light === true || undefined, sign1: id("sign1"), sign2: id("sign2"), stamp: id("stamp"), back: id("back"), top: Number.isFinite(top) && top > 0 && top <= 50 ? top : undefined };
+  const top = Math.round(Number(x.top)); const o: CertOptions = { main: typeof x.main === "string" && /^#[0-9a-f]{6}$/i.test(x.main) ? x.main.toLowerCase() : undefined, metal: one("metal", METALS), head: one("head", LETTERS), name: one("name", LETTERS), logo: one("logo", { small: 1, large: 1, none: 1 }), mark: x.mark === true || undefined, markLook: one("markLook", MARK_LOOKS), markSize: one("markSize", MARK_SIZES), number: x.number === true || undefined, light: x.light === true || undefined, sign1: id("sign1"), sign2: id("sign2"), stamp: id("stamp"), back: id("back"), top: Number.isFinite(top) && top > 0 && top <= 50 ? top : undefined };
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as CertOptions;
 }
+/** Free designs keep only the watermark; everything else is for premium designs. */
+export const markOnly = (o: CertOptions): CertOptions => (o.mark ? { mark: true, ...(o.markLook && { markLook: o.markLook }), ...(o.markSize && { markSize: o.markSize }) } : {});
 const mix = (hex: string, to: number, k: number) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * (1 - k) + to * k).toString(16).padStart(2, "0")).join("");
 /** Main, deep and tint from the one colour a school picks. A very pale choice is darkened so the words stay readable. */
 export function ownColor(hex: string) { const light = [1, 3, 5].reduce((n, i, k) => n + parseInt(hex.slice(i, i + 2), 16) * [0.299, 0.587, 0.114][k], 0); const main = light > 150 ? mix(hex, 0, 0.45) : hex; return { main, deep: mix(main, 0, 0.38), tint: mix(main, 255, 0.9) }; }
@@ -80,12 +86,12 @@ export const REPORT_ABOUT: Record<string, string> = {
 /** What a report card may show, and whether it does until the school decides. */
 export const REPORT_PARTS: Record<string, { label: string; on: boolean }> = {
   photo: { label: "Student's photo", on: true }, exams: { label: "Marks of each exam", on: true }, average: { label: "Class average in each subject", on: false }, place: { label: "Place in class", on: true },
-  attendance: { label: "Attendance", on: true }, key: { label: "What the grades mean", on: true }, next: { label: "When the next term starts", on: true }, parent: { label: "A line for the parent to sign", on: true },
+  attendance: { label: "Attendance", on: true }, key: { label: "What the grades mean", on: true }, next: { label: "When the next term starts", on: true }, parent: { label: "A line for the parent to sign", on: true }, watermark: { label: "The school's logo as a watermark", on: false },
 };
-export type ReportStyle = { template?: string; color?: string; parts?: Record<string, boolean> };
+export type ReportStyle = { template?: string; color?: string; parts?: Record<string, boolean>; markLook?: string; markSize?: string };
 export function reportStyle(x: ReportStyle | null | undefined) {
   const template = x?.template && Object.hasOwn(REPORT_TEMPLATES, x.template) ? x.template : "classic";
-  return { template, color: x?.color && Object.hasOwn(PAPER_COLORS, x.color) ? x.color : "green", parts: Object.fromEntries(Object.entries(REPORT_PARTS).map(([k, v]) => [k, x?.parts?.[k] ?? v.on])) as Record<string, boolean> };
+  return { template, color: x?.color && Object.hasOwn(PAPER_COLORS, x.color) ? x.color : "green", markLook: x?.markLook && Object.hasOwn(MARK_LOOKS, x.markLook) ? x.markLook : "faint", markSize: x?.markSize && Object.hasOwn(MARK_SIZES, x.markSize) ? x.markSize : "medium", parts: Object.fromEntries(Object.entries(REPORT_PARTS).map(([k, v]) => [k, x?.parts?.[k] ?? v.on])) as Record<string, boolean> };
 }
 
 /** Fills {name} and the other words. The first {name} is taken out, because most designs write it large on a line of its own. */

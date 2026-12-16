@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { reportStyle, type ReportStyle } from "@/lib/papers";
-import { Crest, paperVars, type PaperSchool } from "./certificate";
+import { Crest, Watermark, paperVars, type PaperSchool } from "./certificate";
 
 /* Report cards. Like certificates, everything is measured against the width of the page. */
 
@@ -24,7 +24,7 @@ function Chart({ rows, w }: { rows: ReportRow[]; w: ReportWords }) {
 }
 
 export function ReportCard({ look, school, d, w, stamp }: ReportProps) {
-  const { template: kind, color, parts } = reportStyle(look); const half = kind === "compact"; const junior = kind === "junior";
+  const { template: kind, color, parts, markLook, markSize } = reportStyle(look); const half = kind === "compact"; const junior = kind === "junior";
   const exams = parts.exams && !junior ? d.exams : []; const avg = (parts.average || kind === "detailed") && !junior; const n = d.rows.length;
   const facts: [string, ReactNode][] = [[w.student, d.student.name], [w.number, d.student.number], [w.cls, d.student.cls], [w.term, `${d.term}, ${d.year}`], ...(d.student.born && !half ? [[w.born, d.student.born] as [string, ReactNode]] : [])];
   const sums: [string, ReactNode, string?][] = d.overall ? [[w.average, `${d.overall.average.toFixed(1)}%`], [w.grade, d.overall.grade || "–", d.overall.remark], ...(parts.place ? [[w.place, `${d.overall.place} ${w.of} ${d.overall.of}`] as [string, ReactNode]] : [])] : [];
@@ -41,5 +41,5 @@ export function ReportCard({ look, school, d, w, stamp }: ReportProps) {
     <div className="says"><div><b>{w.teacherSays}</b><p>{d.teacher}</p></div><div><b>{w.headSays}</b><p>{d.head}</p></div></div>
     {parts.key && d.scale.length > 0 && n > 0 && !junior && <p className="key"><b>{w.key}:</b> {d.scale.map((g, i) => <span key={g.name}><b>{g.name}</b> {i ? `${g.from}–${d.scale[i - 1].from - 1}` : `${g.from}–100`}%{g.remark && ` ${g.remark}`}</span>)}</p>}
     <footer><div className="sg">{w.teacher}</div><div className="sg">{w.head}</div>{parts.parent && <div className="sg">{w.parent}</div>}</footer>
-    <p className="end">{parts.next && d.next ? <span>{w.next}: <b>{d.next}</b></span> : <span />}<span>{w.printed} {d.printed}</span></p>{stamp}</div></article>;
+    <p className="end">{parts.next && d.next ? <span>{w.next}: <b>{d.next}</b></span> : <span />}<span>{w.printed} {d.printed}</span></p>{parts.watermark && <Watermark school={school} look={markLook} size={markSize} />}{stamp}</div></article>;
 }

@@ -1,5 +1,5 @@
 import { useId, type CSSProperties, type ReactNode } from "react";
-import { METALS, certTemplate, isPremium, ownColor, paperColor, wording, type CertOptions } from "@/lib/papers";
+import { MARK_LOOKS, MARK_SIZES, METALS, certTemplate, isPremium, markOnly, ownColor, paperColor, wording, type CertOptions } from "@/lib/papers";
 import { PREMIUM_ART } from "./certificate-premium";
 import "./papers.css";
 
@@ -11,6 +11,11 @@ export type CertWords = { date: string; stamp: string; whom: string; student: st
 export type CertProps = { template: string; color: string; school: PaperSchool; heading: string; body: string; signs: (string | null | undefined)[]; vars: Record<string, string>; photo?: string | null; w: CertWords; options?: CertOptions | null; sample?: string | null; dateStamp?: ReactNode };
 
 const initials = (n: string) => n.split(/\s+/).filter((x) => /^[A-Za-zÀ-ž]/.test(x)).slice(0, 2).map((x) => x[0].toUpperCase()).join("");
+/** The school's logo, faded across the paper like a watermark. Without a logo, the school's initials in a ring. */
+export function Watermark({ school, look, size }: { school: PaperSchool; look?: string; size?: string }) {
+  const em = (MARK_SIZES[size ?? ""] ?? MARK_SIZES.medium).em; const style = { width: `${em}em`, height: `${em}em`, opacity: (MARK_LOOKS[look ?? ""] ?? MARK_LOOKS.faint).ink } as CSSProperties;
+  return school.logo ? <img className="wmark" src={school.logo} alt="" style={style} /> : <span className="wmark mono" style={style} aria-hidden><b style={{ fontSize: `${em * 0.34}em` }}>{initials(school.name)}</b></span>;
+}
 export const Crest = ({ school, className = "crest" }: { school: PaperSchool; className?: string }) => school.logo ? <img className={className} src={school.logo} alt="" /> : <span className={`${className} mono`} aria-hidden>{initials(school.name)}</span>;
 export const paperVars = (color: string) => { const c = paperColor(color); return { "--a": c.main, "--ad": c.deep, "--at": c.tint } as CSSProperties; };
 
@@ -67,14 +72,14 @@ export function Certificate({ template, color, school, heading, body, signs, var
   if (kind === "letter") {
     const rows = [[w.student, vars.name], [w.number, vars.admission_no], [w.cls, vars.class], [w.born, vars.born], [w.joined, vars.joined], [w.session, vars.session]].filter((r) => r[1]);
     return <article className="sheet port" style={paperVars(color)}><div className="pg lx">
-      <svg className="art" viewBox="0 0 210 297" aria-hidden><defs><Gold id={g} /></defs><rect width="210" height="297" fill="#fff" /><rect width="210" height="7" fill="var(--a)" /><rect y="7" width="210" height="1.300" fill={`url(#${g})`} /><rect y="289" width="210" height="8" fill="var(--a)" /><rect y="287.700" width="210" height="1.300" fill={`url(#${g})`} /><rect x="9" y="15" width="192" height="266" fill="none" stroke="var(--a)" strokeWidth=".3" /></svg>
+      <svg className="art" viewBox="0 0 210 297" aria-hidden><defs><Gold id={g} /></defs><rect width="210" height="297" fill="#fff" /><rect width="210" height="7" fill="var(--a)" /><rect y="7" width="210" height="1.300" fill={`url(#${g})`} /><rect y="289" width="210" height="8" fill="var(--a)" /><rect y="287.700" width="210" height="1.300" fill={`url(#${g})`} /><rect x="9" y="15" width="192" height="266" fill="none" stroke="var(--a)" strokeWidth=".3" /></svg>{options?.mark && <Watermark school={school} look={options.markLook} size={options.markSize} />}
       <header><Crest school={school} /><div><b className="sch">{school.name}</b>{school.motto && <i>{school.motto}</i>}<span>{school.line}</span></div></header>
       <h1>{heading}</h1><p className="meta">{w.date}: <b>{vars.date}</b></p><p className="whom">{w.whom}</p>
       <div className="txt pre">{x.name ? <>{x.before} <b>{x.name}</b>{/^[,.;:]/.test(body.slice(body.indexOf("{name}") + 6)) ? "" : " "}{x.whole.slice(x.whole.indexOf(x.name, x.before.length) + x.name.length).replace(/^ /, "")}</> : x.whole}</div>
       <div className="who"><dl>{rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>{photo && <img src={photo} alt="" />}</div>
       <footer>{(who.length ? who : [""]).slice(0, 2).map((v, i) => <div className="sg" key={i}>{v}</div>)}{!dateStamp && <div className="stamp">{w.stamp}</div>}</footer>{dateStamp}</div></article>;
   }
-  const o: CertOptions = isPremium(kind) ? options ?? {} : {}; const metal = METALS[o.metal ?? ""] ? o.metal! : "gold"; const mine = o.main ? ownColor(o.main) : null; const style = { ...paperVars(color), ...(mine && { "--a": mine.main, "--ad": mine.deep, "--at": mine.tint }), "--mt": METALS[metal].flat, ...(kind === "own" && { "--top": `${o.top ?? 18}em` }) } as CSSProperties;
+  const o: CertOptions = isPremium(kind) ? options ?? {} : markOnly(options ?? {}); const metal = METALS[o.metal ?? ""] ? o.metal! : "gold"; const mine = o.main ? ownColor(o.main) : null; const style = { ...paperVars(color), ...(mine && { "--a": mine.main, "--ad": mine.deep, "--at": mine.tint }), "--mt": METALS[metal].flat, ...(kind === "own" && { "--top": `${o.top ?? 18}em` }) } as CSSProperties;
   const long = x.name.length > 24 ? " long" : x.name.length > 17 ? " mid" : ""; const wide = heading.length > 30 ? " wide" : heading.length > 22 ? " broad" : ""; const much = x.after.length > 330 ? " much" : x.after.length > 210 ? " some" : ""; const [one, two] = who; const ink = (id?: string) => id && <img className="ink" src={file(id)!} alt="" />;
   const bare = ["elegant", "junior", "modern", "champion", "rainbow", "own", "portrait"].includes(kind); const seal = o.stamp ? <img className="stamped" src={file(o.stamp)!} alt="" /> : bare ? null : <Seal metal={metal} />;
   const dated = <div className="sg"><span className="val">{vars.date}</span>{w.date}</div>; const stamp = <div className="sg">{w.stamp}</div>;
@@ -83,7 +88,7 @@ export function Certificate({ template, color, school, heading, body, signs, var
   const face = kind === "portrait" ? photo ? <img className="face" src={photo} alt="" /> : <span className="face"><Crest school={school} /></span> : null;
   return <article className="sheet land" style={style}><div className={`pg cx cx-${kind}${long}${wide}${much}${o.head ? ` hf-${o.head}` : ""}${o.name ? ` nf-${o.name}` : ""}${kind === "own" && o.light ? " light" : ""}`}>
     {kind === "own" ? (o.back ? <img className="art back" src={file(o.back)!} alt="" /> : <div className="art blank" />) : <svg className="art" viewBox="0 0 297 210" aria-hidden><defs><Gold id={g} metal={metal} /></defs>{drawing}</svg>}
-    {o.mark && school.logo && <img className="mark" src={school.logo} alt="" />}
+    {o.mark && <Watermark school={school} look={o.markLook} size={o.markSize} />}
     {kind === "modern" || kind === "portrait" ? <aside>{face ?? <Crest school={school} />}<b className="sch">{school.name}</b>{school.motto && <i className="motto">{school.motto}</i>}{kind === "modern" && <Seal ribbon={false} />}</aside> : null}
     <div className="in">{kind !== "modern" && kind !== "portrait" && kind !== "own" && <>{logo}<p className="sch">{school.name}</p>{school.motto && <p className="motto">{school.motto}</p>}</>}
       <h1>{heading}</h1>{x.before && <p className="lead">{x.before}</p>}{x.name && <p className="nm">{x.name}</p>}<p className="txt pre">{x.after}</p>{o.number && <p className="no">{w.serial} {vars.serial}</p>}<footer>{foot}</footer></div>{!o.stamp && dateStamp}</div>{sample && <Sample text={sample} />}</article>;
