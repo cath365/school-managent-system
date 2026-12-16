@@ -321,3 +321,11 @@ test("the date stamp is free for three months, then each payment adds three more
   assert.equal(stampTime("2026-12-16", ["2027-08-01"], "2027-09-01").until, "2027-11-01", "after a gap, three months start from the payment");
   assert.equal(stampOf({}, { name: "X", address: null, city: null, country: null, phone: null }).since, null); assert.equal(stampOf({ top: "X" }, { name: "X", address: null, city: null, country: null, phone: null }).since, "2026-12-16");
 });
+
+test("SMS are counted as the networks count them, and numbers are written the international way", async () => {
+  const { smsParts, smsNumber, fillSms, smsPrices } = await import("../src/lib/sms-count");
+  assert.equal(smsParts("a".repeat(160)), 1); assert.equal(smsParts("a".repeat(161)), 2); assert.equal(smsParts("a".repeat(306)), 2); assert.equal(smsParts("[]".repeat(40)), 1); assert.equal(smsParts("[]".repeat(80)), 3, "brackets count double"); assert.equal(smsParts("ü".repeat(160)), 1, "ü is in the plain set");
+  assert.equal(smsParts("é✓".repeat(35)), 1); assert.equal(smsParts("✓".repeat(71)), 2);
+  assert.equal(smsNumber("0971 234 567"), "+260971234567"); assert.equal(smsNumber("+254 712 345678", "Zambia"), "+254712345678"); assert.equal(smsNumber("0712345678", "Kenya"), "+254712345678"); assert.equal(smsNumber("12345"), null); assert.equal(smsNumber(null), null);
+  assert.equal(fillSms("Hi {parent}, {child} {nope}", { parent: "Mary", child: "Chanda" }), "Hi Mary, Chanda {nope}"); assert.equal(smsPrices(undefined, "ZMW")[1000], 300);
+});

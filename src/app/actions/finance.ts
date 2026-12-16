@@ -1,4 +1,5 @@
 "use server";
+import { smsReceipt } from "@/lib/sms";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
@@ -94,7 +95,7 @@ export const receivePayment = action(async (f) => {
     await audit({ ...ctx, db }, "Received a payment", `${p.number}, ${fmtMoney(sum, ctx.school.currency)}`);
     return p;
   });
-  finish(); redirect(`/app/receipts/${pay.id}`);
+  await smsReceipt(ctx.db, pay.id).catch((e) => console.error("receipt sms", e)); finish(); redirect(`/app/receipts/${pay.id}`);
 });
 
 export const voidPayment = action(async (f) => {

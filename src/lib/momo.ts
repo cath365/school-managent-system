@@ -290,6 +290,11 @@ export const newToken = () => randomBytes(24).toString("base64url");
 
 /** Records the outcome once. A paid fee becomes a receipt; paid rent extends the school's time. */
 export async function settle(db: DB, id: string, outcome: { paid: boolean; receipt?: string | null; message?: string | null; by?: { id: string; name: string } }) {
+  const r = await settleOnce(db, id, outcome);
+  if (r?.kind === "fee" && r.status === "paid" && r.paymentId) { const { smsReceipt } = await import("./sms"); await smsReceipt(db, r.paymentId).catch((e) => console.error("receipt sms", e)); }
+  return r;
+}
+async function settleOnce(db: DB, id: string, outcome: { paid: boolean; receipt?: string | null; message?: string | null; by?: { id: string; name: string } }) {
   return db.transaction(async (tx) => {
     const t = tx as unknown as DB;
     const [m] = await t.select().from(s.momoPayments).where(eq(s.momoPayments.id, id)).for("update");

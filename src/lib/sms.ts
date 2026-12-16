@@ -1,0 +1,88 @@
+import "server-only";
+import { after } from "next/server";
+import { and, eq, inArray, like, sql } from "drizzle-orm";
+import { s, type DB } from "@/db";
+import { UserError } from "./core";
+import { smsNumber, smsParts } from "./sms-count";
+
+/* Text messages to parents and staff, sent through Zambox (zambox.zambrite.com), which reaches MTN, Airtel and Zamtel.
+   The owner has one Zambox account (ZAMBOX_API_KEY, and ZAMBOX_SENDER once a sender name is approved). Schools buy
+   SMS from the owner; every message part they send is counted against what they bought. */
+
+const key = () => process.env.ZAMBOX_API_KEY?.trim() || null;
+// SMS_TEST_URL is only for the automatic tests, which answer in place of Zambox. It is ignored online.
+const endpoint = () => `${(!process.env.DATABASE_URL && process.env.SMS_TEST_URL) || "https://zambox.zambrite.com"}/api/messaging/v1/sms/send`;
+/** "live": real messages. "practice": recorded but not sent (only on a computer, never online). "off": not set up. */
+export const smsMode = () => (key() ? "live" : process.env.DATABASE_URL ? "off" : "practice");
+
+/** What a school has left: bundles bought minus every part not refused. */
+export async function smsLeft(db: DB, sid: string) {
+  const [[b], [u]] = await Promise.all([db.select({ n: sql<number>`coalesce(sum(substring(${s.designPurchases.item} from 5)::int), 0)::int` }).from(s.designPurchases).where(and(eq(s.designPurchases.schoolId, sid), eq(s.designPurchases.status, "approved"), like(s.designPurchases.item, "sms-%"))),
+    db.select({ n: sql<number>`coalesce(sum(${s.smsMessages.parts}), 0)::int` }).from(s.smsMessages).where(and(eq(s.smsMessages.schoolId, sid), sql`${s.smsMessages.status} <> 'failed'`))]);
+  return b.n - u.n;
+}
+
+type Out = { to: string | null | undefined; body: string; kind: string; ref?: string };
+/** Records the messages and sends them once the page has answered. With quiet, a shortage or a missing set-up skips them instead of stopping the work that caused them. */
+export async function sendSms(db: DB, school: { id: string; country: string | null }, list: Out[], by: string, quiet = false) {
+  const mode = smsMode(); if (mode === "off") { if (quiet) return 0; throw new UserError("Sending SMS isn't switched on yet. Please contact us."); }
+  const seen = new Set<string>(); const rows = list.flatMap((m) => { const to = smsNumber(m.to, school.country); const body = m.body.trim().slice(0, 918); if (!to || !body || seen.has(to + body)) return []; seen.add(to + body); return [{ schoolId: school.id, to, body, parts: smsParts(body), kind: m.kind, ref: m.ref ?? null, userName: by, status: mode === "live" ? "queued" : "practice" }]; });
+  if (!rows.length) { if (quiet) return 0; throw new UserError("None of them has a phone number that can receive SMS."); }
+  const saved = await db.transaction(async (tx) => {
+    const t = tx as unknown as DB; await t.execute(sql`select 1 from schools where id = ${school.id} for update`); // one at a time, so the same credit isn't spent twice
+    const refs = rows.flatMap((r) => r.ref ?? []); const done = refs.length ? new Set((await t.select({ ref: s.smsMessages.ref }).from(s.smsMessages).where(and(eq(s.smsMessages.schoolId, school.id), inArray(s.smsMessages.ref, refs)))).map((r) => r.ref)) : new Set();
+    const todo = rows.filter((r) => !r.ref || !done.has(r.ref)); if (!todo.length) return [];
+    const need = todo.reduce((n, r) => n + r.parts, 0), left = await smsLeft(t, school.id);
+    if (need > left) { if (quiet) return []; throw new UserError(`Not enough SMS: this needs ${need} and your school has ${Math.max(0, left)}. Buy more under SMS.`); }
+    return t.insert(s.smsMessages).values(todo).returning({ id: s.smsMessages.id, to: s.smsMessages.to, body: s.smsMessages.body, status: s.smsMessages.status });
+  });
+  const go = saved.filter((r) => r.status === "queued"); if (go.length) { try { after(() => deliver(db, go)); } catch { await deliver(db, go); } }
+  return saved.length;
+}
+/** Hands the messages to Zambox, a few at a time. A refused message gives its credit back. */
+async function deliver(db: DB, list: { id: string; to: string; body: string }[]) {
+  const k = key(); if (!k) return; let i = 0;
+  const one = async () => { for (let m = list[i++]; m; m = list[i++]) {
+    try { const r = await fetch(endpoint(), { method: "POST", headers: { Authorization: `Bearer ${k}`, "Content-Type": "application/json" }, body: JSON.stringify({ to: m.to, body: m.body, senderId: process.env.ZAMBOX_SENDER?.trim() || null }), signal: AbortSignal.timeout(20_000) }); const j: any = await r.json().catch(() => null);
+      if (!r.ok || !j?.id) throw new Error(String(j?.message ?? j?.error ?? `answered ${r.status}`).slice(0, 200)); await db.update(s.smsMessages).set({ status: "sent", outsideId: String(j.id) }).where(eq(s.smsMessages.id, m.id)); }
+    catch (e) { await db.update(s.smsMessages).set({ status: "failed", error: (e instanceof Error ? e.message : "not sent").slice(0, 200) }).where(eq(s.smsMessages.id, m.id)); }
+  } };
+  await Promise.all(Array.from({ length: Math.min(6, list.length) }, one));
+}
+/** The school's own choices for messages that go out by themselves. */
+export const smsAuto = (raw: unknown) => { const x = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>; return { absence: x.absence === true, receipts: x.receipts === true }; };
+
+/* ------------------------------------------------------------- who receives */
+type Ctx = { db: DB; sid: string; school: { currency: string } };
+/** Every family with an active child: the parent, their children, their classes and what is still owed. */
+export async function smsFamilies(ctx: Ctx) {
+  const [rows, owed] = await Promise.all([ctx.db.select({ pid: s.parents.id, name: s.parents.name, phone: s.parents.phone, child: s.students.firstName, classId: s.students.classId, sid: s.students.id }).from(s.students).innerJoin(s.parents, eq(s.parents.id, s.students.parentId)).where(and(eq(s.students.schoolId, ctx.sid), eq(s.students.status, "active"))),
+    ctx.db.select({ sid: s.invoices.studentId, n: sql<number>`sum(${s.invoices.total} - ${s.invoices.paid})::float8` }).from(s.invoices).where(and(eq(s.invoices.schoolId, ctx.sid), eq(s.invoices.cancelled, false))).groupBy(s.invoices.studentId)]);
+  const due = new Map(owed.map((o) => [o.sid, o.n])); const out = new Map<string, { name: string; phone: string | null; children: string[]; classes: Set<string>; balance: number }>();
+  for (const r of rows) { const f = out.get(r.pid) ?? out.set(r.pid, { name: r.name, phone: r.phone, children: [], classes: new Set(), balance: 0 }).get(r.pid)!; f.children.push(r.child); if (r.classId) f.classes.add(r.classId); f.balance += Math.max(0, due.get(r.sid) ?? 0); }
+  return [...out.values()];
+}
+export const staffPhones = (ctx: Ctx) => ctx.db.select({ name: s.staff.firstName, phone: s.staff.phone }).from(s.staff).where(and(eq(s.staff.schoolId, ctx.sid), eq(s.staff.status, "active")));
+
+/* -------------------------------------------------------- messages that go by themselves */
+import { fmtDay, fmtMoney } from "./format";
+import { translator } from "./i18n";
+const both = (l: string[], and: string) => (l.length > 1 ? `${l.slice(0, -1).join(", ")} ${and} ${l.at(-1)}` : l[0] ?? "");
+/** "Chanda was absent today", to the parents of the children just marked absent. Once per child and day. */
+export async function smsAbsence(db: DB, sid: string, ids: string[], day: string) {
+  const [x] = await db.select().from(s.schools).where(eq(s.schools.id, sid)); if (!x || !smsAuto(x.sms).absence || !ids.length) return;
+  const t = translator(x.lang); const kids = await db.select({ id: s.students.id, name: s.students.firstName, phone: s.parents.phone }).from(s.students).innerJoin(s.parents, eq(s.parents.id, s.students.parentId)).where(and(eq(s.students.schoolId, sid), inArray(s.students.id, ids)));
+  await sendSms(db, x, kids.map((k) => ({ to: k.phone, kind: "absence", ref: `absence:${k.id}:${day}`, body: `${x.name}: ${k.name} ${t("was marked absent on")} ${fmtDay(day, x.lang)}. ${t("Please contact the school if this is a mistake.")}` })), "Attendance", true);
+}
+/** A receipt by SMS when fees are paid. */
+export async function smsReceipt(db: DB, paymentId: string) {
+  const [r] = await db.select({ p: s.payments, i: s.invoices, child: s.students.firstName, phone: s.parents.phone, x: s.schools }).from(s.payments).innerJoin(s.invoices, eq(s.invoices.id, s.payments.invoiceId)).innerJoin(s.students, eq(s.students.id, s.payments.studentId)).innerJoin(s.parents, eq(s.parents.id, s.students.parentId)).innerJoin(s.schools, eq(s.schools.id, s.payments.schoolId)).where(eq(s.payments.id, paymentId));
+  if (!r || !smsAuto(r.x.sms).receipts) return; const t = translator(r.x.lang); const money = (n: number) => fmtMoney(n, r.x.currency);
+  await sendSms(db, r.x, [{ to: r.phone, kind: "receipt", ref: `receipt:${paymentId}`, body: `${r.x.name}: ${t("we received")} ${money(r.p.amount)} ${t("for")} ${r.child}, ${t("receipt")} ${r.p.number}. ${t("Still to pay on this invoice")}: ${money(Math.max(0, r.i.total - r.i.paid))}. ${t("Thank you.")}` }], "Payments", true);
+}
+export { both as joinNames };
+/** The owner's balance at Zambox, for the owner's settings page. Null when not connected; a string when Zambox refused. */
+export async function zamboxWallet(): Promise<{ available: number; currency: string } | string | null> {
+  const k = key(); if (!k) return null;
+  try { const r = await fetch(`${(!process.env.DATABASE_URL && process.env.SMS_TEST_URL) || "https://zambox.zambrite.com"}/api/billing/v1/wallet`, { headers: { Authorization: `Bearer ${k}` }, cache: "no-store", signal: AbortSignal.timeout(8000) }); const j: any = await r.json().catch(() => null); return r.ok && j ? { available: Number(j.available ?? j.balance ?? 0), currency: String(j.currency ?? "ZMW") } : String(j?.message ?? j?.error ?? r.status); } catch { return "no answer"; }
+}

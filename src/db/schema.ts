@@ -21,7 +21,7 @@ export const platformSettings = pgTable("platform_settings", {
   supportPhone: text("support_phone"),
   paymentInstructions: text("payment_instructions"),
   signupsOpen: boolean("signups_open").notNull().default(true),
-  designPrices: jsonb("design_prices").$type<{ prices?: Record<string, number>; pack?: number; stamp?: number }>().notNull().default({}), // lib/papers.ts designPrices
+  designPrices: jsonb("design_prices").$type<{ prices?: Record<string, number>; pack?: number; stamp?: number; sms?: Record<string, number> }>().notNull().default({}), // lib/papers.ts designPrices
 });
 
 export const plans = pgTable("plans", {
@@ -56,6 +56,7 @@ export const schools = pgTable("schools", {
   lang: text("lang").notNull().default("en"),
   admissionsOpen: boolean("admissions_open").notNull().default(true),
   reportStyle: jsonb("report_style").$type<{ template?: string; color?: string; parts?: Record<string, boolean> }>().notNull().default({}), // how report cards look: lib/papers.ts
+  sms: jsonb("sms").$type<Record<string, unknown>>().notNull().default({}), // messages that go out by themselves: lib/sms.ts smsAuto
   stamp: jsonb("stamp").$type<Record<string, unknown>>().notNull().default({}), // the date stamp: lib/stamp.ts
   site: jsonb("site").$type<Record<string, unknown>>().notNull().default({}), // the school's own website: lib/site.ts
   trialEndsAt: timestamp("trial_ends_at", { withTimezone: true }).notNull(),
@@ -563,6 +564,13 @@ export const certificates = pgTable("certificates", {
   template: text("template").notNull().default("classic"), color: text("color").notNull().default("green"), // see lib/papers.ts
   options: jsonb("options").$type<Record<string, unknown>>().notNull().default({}), // a premium design made the school's own: lib/papers.ts certOptions
 }, bySchool("certificates"));
+/** Every SMS a school sent. Parts are what it costs; a failed message costs nothing. */
+export const smsMessages = pgTable("sms_messages", {
+  ...base(), to: text("to").notNull(), body: text("body").notNull(), parts: integer("parts").notNull(), kind: text("kind").notNull(), // manual | absence | receipt | reminder
+  ref: text("ref"), // so an automatic message goes once, for example absence:<student>:<day>
+  status: text("status").notNull(), // queued | sent | failed | practice
+  outsideId: text("outside_id"), error: text("error"), userName: text("user_name"),
+}, (t) => [index("sms_school_idx").on(t.schoolId, t.createdAt), index("sms_ref_idx").on(t.schoolId, t.ref)]);
 /** Premium certificate designs a school bought. item is a design, or "all". */
 export const designPurchases = pgTable("design_purchases", {
   ...base(), item: text("item").notNull(), amount: money("amount").notNull(), currency: text("currency").notNull(), method: text("method"), reference: text("reference"), proofId: uuid("proof_id"),

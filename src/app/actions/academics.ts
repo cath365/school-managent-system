@@ -1,4 +1,5 @@
 "use server";
+import { smsAbsence } from "@/lib/sms";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
@@ -27,6 +28,7 @@ export const saveAttendance = action(async (f) => {
   if (!rows.length) throw new UserError("Mark at least one student.");
   await ctx.db.insert(s.attendance).values(rows).onConflictDoUpdate({ target: [s.attendance.studentId, s.attendance.day], set: { status: sql`excluded.status`, note: sql`excluded.note`, classId: sql`excluded.class_id` } });
   await audit(ctx, "Took attendance", `${cls.name}, ${day}`); revalidatePath("/app", "layout");
+  if (day === ctx.today) await smsAbsence(ctx.db, ctx.sid, rows.filter((r) => r.status === "absent").map((r) => r.studentId), day).catch((e) => console.error("absence sms", e));
   return { ok: `Attendance saved for ${rows.length} students.` };
 });
 export const saveStaffAttendance = action(async (f) => {

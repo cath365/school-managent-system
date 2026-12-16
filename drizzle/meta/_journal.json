@@ -78,6 +78,13 @@
       "when": 1797436406097,
       "tag": "0010_date_stamp",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797440183762,
+      "tag": "0011_sms",
+      "breakpoints": true
     }
   ]
 }
