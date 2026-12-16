@@ -4,6 +4,7 @@ import { s } from "@/db";
 import type { Ctx } from "./core";
 import { gradeOf, rank, subjectPercents } from "./grades";
 import { PREMIUM, isPremium } from "./papers";
+import { stampOf, stampTime } from "./stamp";
 import { fmtDay } from "./format";
 import type { ReportData, ReportWords } from "@/components/report-card";
 import type { CertWords, PaperSchool } from "@/components/certificate";
@@ -78,6 +79,11 @@ export function sampleReport(ctx: Ctx): ReportData {
 export async function ownedDesigns(ctx: Pick<Ctx, "db" | "sid">) {
   const rows = await ctx.db.select({ item: s.designPurchases.item }).from(s.designPurchases).where(and(eq(s.designPurchases.schoolId, ctx.sid), eq(s.designPurchases.status, "approved")));
   return new Set(rows.some((r) => r.item === "all") ? Object.keys(PREMIUM) : rows.map((r) => r.item));
+}
+/** The date stamp with how long it may be used, and the stamp documents should carry: none once its time has ended. */
+export async function schoolStamp(ctx: Pick<Ctx, "db" | "sid" | "school" | "today">) {
+  const s0 = stampOf(ctx.school.stamp, ctx.school); const paid = await ctx.db.select({ at: s.designPurchases.decidedAt }).from(s.designPurchases).where(and(eq(s.designPurchases.schoolId, ctx.sid), eq(s.designPurchases.item, "stamp"), eq(s.designPurchases.status, "approved")));
+  const time = stampTime(s0.since, paid.flatMap((p) => (p.at ? [p.at.toISOString().slice(0, 10)] : [])), ctx.today); return { stamp: s0, time, use: time.active ? s0 : { ...s0, receipts: false, reports: false, certificates: false } };
 }
 /** True when a certificate may print cleanly. */
 export const mayPrint = (template: string, owned: Set<string>) => !isPremium(template) || owned.has(template);

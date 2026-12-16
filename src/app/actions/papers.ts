@@ -16,7 +16,7 @@ export const saveReportStyle = action(async (f) => {
 
 export const saveStamp = action(async (f) => {
   const ctx = await requireSchool(guard("date-stamp")); const on = (k: string) => f.get(k) === "on";
-  const stamp = { ...stampOf({ shape: str(f, "shape", 10), ink: str(f, "ink", 10), top: str(f, "top", 60), bottom: str(f, "bottom", 60), office: str(f, "office", 30), label: str(f, "label", 20), receipts: on("receipts"), reports: on("reports"), certificates: on("certificates") }, ctx.school) };
+  const stamp = { ...stampOf({ shape: str(f, "shape", 10), ink: str(f, "ink", 10), top: str(f, "top", 60), bottom: str(f, "bottom", 60), office: str(f, "office", 30), label: str(f, "label", 20), receipts: on("receipts"), reports: on("reports"), certificates: on("certificates") }, ctx.school), since: stampOf(ctx.school.stamp, ctx.school).since ?? ctx.today };
   if (!stamp.top) throw new UserError("Write what goes around the top, usually the school's name.");
   await ctx.db.update(s.schools).set({ stamp }).where(eq(s.schools.id, ctx.sid)); await audit(ctx, "Changed the date stamp"); revalidatePath("/app", "layout"); return { ok: "Saved. The stamp is ready." };
 });

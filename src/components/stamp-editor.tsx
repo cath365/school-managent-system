@@ -7,7 +7,7 @@ import type { FormState } from "@/lib/core";
 import { INKS, SHAPES, type Stamp } from "@/lib/stamp";
 
 type W = Record<string, string>;
-export function StampEditor({ start, day, action, w, inks, shapes }: { start: Stamp; day: string; action: (p: FormState, f: FormData) => Promise<FormState>; w: W; inks: W; shapes: W }) {
+export function StampEditor({ start, day, ended, action, w, inks, shapes }: { start: Stamp; day: string; ended: boolean; action: (p: FormState, f: FormData) => Promise<FormState>; w: W; inks: W; shapes: W }) {
   const [v, setV] = useState(start); const up = (x: Partial<Stamp>) => setV((o) => ({ ...o, ...x })); const big = useRef<HTMLDivElement>(null);
   const text = (k: "top" | "bottom" | "office" | "label", label: string, max: number, hint?: string) => <div><label htmlFor={`s-${k}`}>{label}</label><input id={`s-${k}`} name={k} value={v[k]} maxLength={max} onChange={(e) => up({ [k]: e.target.value })} />{hint && <p className="hint">{hint}</p>}</div>;
   /** Saves the stamp as a picture with a see-through background, to use in letters and messages. */
@@ -23,6 +23,6 @@ export function StampEditor({ start, day, action, w, inks, shapes }: { start: St
       <fieldset className="plain"><legend className="label">{w.ink}</legend><div className="swatches">{Object.entries(INKS).map(([k, c]) => <label key={k} title={inks[k]}><input type="radio" name="ink" value={k} checked={v.ink === k} onChange={() => up({ ink: k })} /><span style={{ background: c.ink }} /><span className="sr">{inks[k]}</span></label>)}</div></fieldset></section>
       <section className="card stack-s"><h2>{w.where}</h2><p className="hint" style={{ marginTop: 0 }}>{w.whereHint}</p>{(["receipts", "reports", "certificates"] as const).map((k) => <label key={k} className="check"><input type="checkbox" name={k} checked={v[k]} onChange={(e) => up({ [k]: e.target.checked })} /> {w[k]}</label>)}</section>
       <div className="row"><Submit>{w.save}</Submit></div></div>
-    <div className="stack"><section className="card stack stamp-see"><p className="muted small">{w.today}</p><div ref={big} className="stamp-big"><DateStamp s={v} day={day} /></div><div className="row no-print"><button type="button" className="btn" onClick={download}><Download size={17} /> {w.download}</button><button type="button" className="btn" onClick={() => print()}><Printer size={17} /> {w.print}</button></div><p className="hint">{w.downloadHint}</p></section></div>
+    <div className="stack"><section className="card stack stamp-see"><p className="muted small">{w.today}</p><div ref={big} className={`stamp-big ${ended ? "ended" : ""}`}><DateStamp s={v} day={day} />{ended && <b className="stamp-sample" aria-hidden>{w.sample}</b>}</div>{ended ? <p className="note">{w.ended}</p> : <><div className="row no-print"><button type="button" className="btn" onClick={download}><Download size={17} /> {w.download}</button><button type="button" className="btn" onClick={() => print()}><Printer size={17} /> {w.print}</button></div><p className="hint">{w.downloadHint}</p></>}</section></div>
   </ActionForm>;
 }

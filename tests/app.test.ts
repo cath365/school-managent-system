@@ -312,3 +312,12 @@ test("premium designs: what a school may change is kept safe, and prices have a 
   const p = designPrices(null, "ZMW"); assert.equal(p.prices.prestige, 50); assert.equal(p.prices.own, 100); assert.equal(p.pack, 400); assert.equal(designPrices({ prices: { prestige: 75 }, pack: -1 }, "ZMW").prices.prestige, 75); assert.equal(designPrices({ pack: -1 }, "ZMW").pack, 400);
   assert.ok(isPremium("heritage") && !isPremium("classic") && Object.keys(PREMIUM).length === 13);
 });
+
+test("the date stamp is free for three months, then each payment adds three more", async () => {
+  const { stampTime, stampOf } = await import("../src/lib/stamp");
+  assert.equal(stampTime(null, [], "2027-01-01").active, true, "not saved yet: nothing has started");
+  assert.deepEqual(stampTime("2026-12-16", [], "2027-03-15"), { state: "free", until: "2027-03-16", active: true }); assert.equal(stampTime("2026-12-16", [], "2027-03-16").state, "ended");
+  assert.deepEqual(stampTime("2026-12-16", ["2027-03-01"], "2027-05-01"), { state: "paid", until: "2027-06-16", active: true }, "paying early never loses days");
+  assert.equal(stampTime("2026-12-16", ["2027-08-01"], "2027-09-01").until, "2027-11-01", "after a gap, three months start from the payment");
+  assert.equal(stampOf({}, { name: "X", address: null, city: null, country: null, phone: null }).since, null); assert.equal(stampOf({ top: "X" }, { name: "X", address: null, city: null, country: null, phone: null }).since, "2026-12-16");
+});

@@ -21,7 +21,7 @@ export const platformSettings = pgTable("platform_settings", {
   supportPhone: text("support_phone"),
   paymentInstructions: text("payment_instructions"),
   signupsOpen: boolean("signups_open").notNull().default(true),
-  designPrices: jsonb("design_prices").$type<{ prices?: Record<string, number>; pack?: number }>().notNull().default({}), // lib/papers.ts designPrices
+  designPrices: jsonb("design_prices").$type<{ prices?: Record<string, number>; pack?: number; stamp?: number }>().notNull().default({}), // lib/papers.ts designPrices
 });
 
 export const plans = pgTable("plans", {

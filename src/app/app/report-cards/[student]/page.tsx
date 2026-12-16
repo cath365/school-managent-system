@@ -10,16 +10,16 @@ import { requireSchool, teacherClassIds } from "@/lib/core";
 import { isUuid } from "@/lib/format";
 import { guard } from "@/lib/nav";
 import { DateStamp } from "@/components/date-stamp";
-import { stampDay, stampOf } from "@/lib/stamp";
+import { stampDay } from "@/lib/stamp";
 import { reportStyle } from "@/lib/papers";
-import { classInTerm, paperSchool, reportCards, reportWords, termList } from "@/lib/report";
+import { classInTerm, paperSchool, reportCards, reportWords, schoolStamp, termList } from "@/lib/report";
 export const metadata = { title: "Report card" };
 export default async function Card({ params, searchParams }: { params: Promise<{ student: string }>; searchParams: Promise<{ term?: string }> }) {
   const ctx = await requireSchool(guard("report-cards")); const { t, db, sid } = ctx; const id = (await params).student; if (!isUuid(id)) notFound();
   const [st] = await db.select().from(s.students).where(and(eq(s.students.id, id), eq(s.students.schoolId, sid))); if (!st || (!ctx.isStaff && !ctx.children.some((c) => c.id === id))) notFound();
   const mine = await teacherClassIds(ctx); if (mine && !mine.includes(st.classId ?? "")) notFound();
   const terms = await termList(ctx); const want = (await searchParams).term; const term = terms.find((x) => x.id === want) ?? terms.find((x) => x.isCurrent) ?? terms[0]; if (!term) return <section className="card"><Empty>{t("Add a term first.")}</Empty></section>;
-  const [{ d }] = await reportCards(ctx, term, terms, await classInTerm(ctx, st, term.id), [st]); const w = reportWords(ctx); const { parts } = reportStyle(ctx.school.reportStyle); const stamp = stampOf(ctx.school.stamp, ctx.school);
+  const [{ d }] = await reportCards(ctx, term, terms, await classInTerm(ctx, st, term.id), [st]); const w = reportWords(ctx); const { parts } = reportStyle(ctx.school.reportStyle); const stamp = (await schoolStamp(ctx)).use;
   return <><Head title={t("Report card")} back={`/app/report-cards?term=${term.id}${st.classId && ctx.isStaff ? `&class=${st.classId}` : ""}`} backLabel={t("Report cards")}>{ctx.role === "admin" && <Link className="btn" href="/app/report-design">{t("Change the design")}</Link>}<PrintButton>{t("Print")}</PrintButton></Head>
     <div className="no-print"><AutoForm><div><label htmlFor="term">{t("Term")}</label><select id="term" name="term" defaultValue={term.id}>{terms.map((x) => <option key={x.id} value={x.id}>{x.name}, {x.year}</option>)}</select></div></AutoForm></div>
     <section className="card stack on-phone"><h2>{d.student.name}, {d.student.cls}</h2>{d.rows.length ? <Table head={[w.subject, { num: w.result }, w.grade]} rows={d.rows.map((r) => [r.subject, `${Math.round(r.pct)}%`, `${r.grade} ${r.remark}`.trim()])} /> : <Empty>{w.none}</Empty>}

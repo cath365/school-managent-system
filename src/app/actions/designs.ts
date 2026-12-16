@@ -40,13 +40,13 @@ export async function addCertPicture(f: FormData): Promise<{ id?: string; error?
 /** A school sends the owner a payment for a design, or for all of them. */
 export const buyDesign = action(async (f) => {
   const ctx = await requireSchool(ADMIN); if (ctx.supportBy) throw new UserError("Payments can't be sent during a support visit. Record it from the platform instead.");
-  const item = str(f, "item", 20); if (item !== "all" && !isPremium(item)) throw new UserError("Choose a design."); const reference = str(f, "reference", 100); if (!reference) throw new UserError("Enter the payment reference, so we can find your payment.");
-  const owned = await ownedDesigns(ctx); if (item === "all" ? owned.size === Object.keys(PREMIUM).length : owned.has(item)) throw new UserError("Your school already has this design.");
-  const [waiting] = await ctx.db.select({ id: s.designPurchases.id }).from(s.designPurchases).where(and(eq(s.designPurchases.schoolId, ctx.sid), eq(s.designPurchases.status, "pending"), inArray(s.designPurchases.item, [item, "all"]))); if (waiting) throw new UserError("We are already checking a payment for this design.");
-  const price = designPrices(ctx.platform.designPrices, ctx.platform.currency); const amount = item === "all" ? price.pack : price.prices[item];
+  const item = str(f, "item", 20); if (item !== "all" && item !== "stamp" && !isPremium(item)) throw new UserError("Choose a design."); const reference = str(f, "reference", 100); if (!reference) throw new UserError("Enter the payment reference, so we can find your payment.");
+  const owned = await ownedDesigns(ctx); if (item !== "stamp" && (item === "all" ? owned.size === Object.keys(PREMIUM).length : owned.has(item))) throw new UserError("Your school already has this design.");
+  const [waiting] = await ctx.db.select({ id: s.designPurchases.id }).from(s.designPurchases).where(and(eq(s.designPurchases.schoolId, ctx.sid), eq(s.designPurchases.status, "pending"), inArray(s.designPurchases.item, item === "stamp" ? ["stamp"] : [item, "all"]))); if (waiting) throw new UserError("We are already checking a payment for this design.");
+  const price = designPrices(ctx.platform.designPrices, ctx.platform.currency); const amount = item === "all" ? price.pack : item === "stamp" ? price.stamp : price.prices[item];
   const proofId = await saveFile(ctx, f.get("proof"), { access: "platform" });
   await ctx.db.insert(s.designPurchases).values({ schoolId: ctx.sid, item, amount: round2(amount), currency: ctx.platform.currency, method: str(f, "method", 10) || "mobile", reference, proofId, userName: ctx.user.name, status: amount > 0 ? "pending" : "approved", decidedAt: amount > 0 ? null : new Date() });
-  await audit(ctx, "Sent a payment for a certificate design", designName(item)); done(); return { ok: amount > 0 ? "Thank you. We will check the payment, and the design opens here as soon as it is confirmed." : "This design is free. It is yours." };
+  await audit(ctx, "Sent a payment for a certificate design", designName(item)); done(); return { ok: item === "stamp" ? "Thank you. We will check the payment, and the stamp gets three more months as soon as it is confirmed." : amount > 0 ? "Thank you. We will check the payment, and the design opens here as soon as it is confirmed." : "This design is free. It is yours." };
 });
 
 /* ------------------------------------------------------------------- the owner */
@@ -58,12 +58,12 @@ export const decideDesign = action(async (f) => {
 });
 /** For a payment received another way, or a gift. */
 export const giveDesign = action(async (f) => {
-  const { db, user, platform } = await requireOwner(); const school = str(f, "school", 40); const item = str(f, "item", 20); if (!isUuid(school) || (item !== "all" && !isPremium(item))) throw new UserError("Choose a design.");
+  const { db, user, platform } = await requireOwner(); const school = str(f, "school", 40); const item = str(f, "item", 20); if (!isUuid(school) || (item !== "all" && item !== "stamp" && !isPremium(item))) throw new UserError("Choose a design.");
   const raw = str(f, "amount", 14) || "0"; if (!/^\d{1,9}(\.\d{1,2})?$/.test(raw)) throw new UserError("Amount: enter a number."); const [x] = await db.select({ id: s.schools.id }).from(s.schools).where(eq(s.schools.id, school)); if (!x) throw new UserError("This school no longer exists.");
   await db.insert(s.designPurchases).values({ schoolId: school, item, amount: Number(raw), currency: platform.currency, method: str(f, "method", 10) || "cash", reference: str(f, "reference", 100) || null, status: "approved", decidedAt: new Date(), userName: user.name });
   await audit({ db, sid: school, user }, "Gave a certificate design", `${designName(item)}, ${platform.currency} ${raw}`); done(); return { ok: "Done. The school can use it now." };
 });
 export const saveDesignPrices = action(async (f) => {
   const { db, user } = await requireOwner(); const n = (k: string) => { const v = str(f, k, 14); if (!/^\d{1,9}(\.\d{1,2})?$/.test(v)) throw new UserError("Prices: enter numbers."); return Number(v); };
-  await db.update(s.platformSettings).set({ designPrices: { prices: Object.fromEntries(Object.keys(PREMIUM).map((k) => [k, n(`p_${k}`)])), pack: n("pack") } }); await audit({ db, user }, "Changed certificate design prices"); done(); return { ok: "Prices saved." };
+  await db.update(s.platformSettings).set({ designPrices: { prices: Object.fromEntries(Object.keys(PREMIUM).map((k) => [k, n(`p_${k}`)])), pack: n("pack"), stamp: n("stamp") } }); await audit({ db, user }, "Changed certificate design prices"); done(); return { ok: "Prices saved." };
 });

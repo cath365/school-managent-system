@@ -49,12 +49,12 @@ const mix = (hex: string, to: number, k: number) => "#" + [1, 3, 5].map((i) => M
 export function ownColor(hex: string) { const light = [1, 3, 5].reduce((n, i, k) => n + parseInt(hex.slice(i, i + 2), 16) * [0.299, 0.587, 0.114][k], 0); const main = light > 150 ? mix(hex, 0, 0.45) : hex; return { main, deep: mix(main, 0, 0.38), tint: mix(main, 255, 0.9) }; }
 
 /* What the designs cost, until the owner sets prices. Bought once, kept for good. */
-export type DesignPrices = { prices?: Record<string, number>; pack?: number };
-const START: Record<string, [number, number, number]> = { ZMW: [50, 100, 400], USD: [3, 5, 20] };
+export type DesignPrices = { prices?: Record<string, number>; pack?: number; stamp?: number };
+const START: Record<string, [number, number, number, number]> = { ZMW: [50, 100, 400, 45], USD: [3, 5, 20, 2] };
 export function designPrices(raw: DesignPrices | null | undefined, currency: string) {
-  const d = START[currency] ?? START.ZMW; const ok = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0; return { prices: Object.fromEntries(Object.keys(PREMIUM).map((k) => [k, ok(raw?.prices?.[k]) ? raw!.prices![k] : k === "own" ? d[1] : d[0]])) as Record<string, number>, pack: ok(raw?.pack) ? raw!.pack! : d[2] };
+  const d = START[currency] ?? START.ZMW; const ok = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0; return { prices: Object.fromEntries(Object.keys(PREMIUM).map((k) => [k, ok(raw?.prices?.[k]) ? raw!.prices![k] : k === "own" ? d[1] : d[0]])) as Record<string, number>, pack: ok(raw?.pack) ? raw!.pack! : d[2], stamp: ok(raw?.stamp) ? raw!.stamp! : d[3] };
 }
-export const designName = (item: string) => (item === "all" ? "All premium certificate designs" : `Certificate design: ${PREMIUM[item]?.label ?? item}`);
+export const designName = (item: string) => (item === "all" ? "All premium certificate designs" : item === "stamp" ? "Date stamp, 3 months" : `Certificate design: ${PREMIUM[item]?.label ?? item}`);
 
 /** Wording to start from. Schools change it as they like. */
 export const CERT_WORDING: { key: string; name: string; heading: string; body: string; template: string }[] = [
