@@ -3,9 +3,9 @@ import { notFound } from "next/navigation";
 import { and, desc, eq } from "drizzle-orm";
 import { s } from "@/db";
 import { cancelInvoice, receivePayment, voidPayment } from "@/app/actions/finance";
-import { payFeeByCard, payFeeByPhone, reportFeePayment } from "@/app/actions/momo";
+import { payFeeByCard, payFeeByFlutterwave, payFeeByPhone, reportFeePayment } from "@/app/actions/momo";
 import { MomoTable } from "@/components/momo";
-import { isTestKey, momoAccount, ready, wholeOnly } from "@/lib/momo";
+import { isFlwTestKey, isTestKey, momoAccount, ready, wholeOnly } from "@/lib/momo";
 import { ActionForm, PrintButton, Submit } from "@/components/client";
 import { Badge, Head, Input, Letterhead, Select, Table } from "@/components/ui";
 import { requireSchool } from "@/lib/core";
@@ -29,6 +29,9 @@ export default async function Invoice({ params }: { params: Promise<{ id: string
       <table><thead><tr><th>{t("Description")}</th><th className="num">{t("Amount")}</th></tr></thead><tbody>{items.map((l) => <tr key={l.id}><td>{l.label}</td><td className="num">{money(l.amount)}</td></tr>)}{i.discount > 0 && <tr><td>{t("Discount")}</td><td className="num">-{money(i.discount)}</td></tr>}</tbody>
         <tfoot><tr><td>{t("Total")}</td><td className="num">{money(i.total)}</td></tr><tr><td>{t("Paid")}</td><td className="num">{money(i.paid)}</td></tr><tr><td>{t("Balance")}</td><td className="num">{money(left)}</td></tr></tfoot></table></article>
     {ctx.isStaff && left > 0 && <section className="card no-print"><h2>{t("Receive a payment")}</h2><ActionForm action={receivePayment}><input type="hidden" name="invoice" value={id} /><div className="fields"><Input label={`${t("Amount")} (${ctx.school.currency})`} name="amount" type="number" step="0.01" min="0.01" max={left} defaultValue={left} required /><Select label={t("Paid by")} name="method" options={methods} /><Input label={t("Date")} name="paidOn" type="date" defaultValue={ctx.today} max={ctx.today} required /><Input label={t("Reference")} name="reference" hint={t("Transaction or slip number")} /></div><div><Submit>{t("Save payment and print receipt")}</Submit></div></ActionForm></section>}
+    {left > 0 && account?.flwKey && <section className="card no-print stack" id="pay-online"><h2>{t("Pay with MTN, Airtel, Zamtel or a card")}</h2><p className="muted small">{t("You go to Flutterwave's secure page, choose how to pay, then come back here. The receipt is made by itself. Flutterwave's small fee is added on top: you see the total before you pay.")}</p>
+      {isFlwTestKey(account.flwKey) && <p className="note">{t("Test mode: no real money moves.")}</p>}
+      <ActionForm action={payFeeByFlutterwave}><input type="hidden" name="invoice" value={id} /><div className="fields"><Input label={`${t("Amount")} (${ctx.school.currency})`} name="amount" type="number" step="0.01" min="1" max={left} defaultValue={left} required /></div><div><Submit>{t("Pay now")}</Submit></div></ActionForm></section>}
     {left > 0 && ready(account) && <section className="card no-print stack"><h2>{t("Pay with mobile money")}</h2><p className="muted small">{t(ctx.isStaff ? "A payment request goes to the parent's phone. They enter their PIN, and the receipt is made by itself." : "Type the number to pay from. A request comes to that phone: enter your PIN to pay. The receipt is made by itself.")}</p>
       {account.provider === "practice" && <p className="note">{t("Practice mode: no real money moves.")}</p>}
       <ActionForm action={payFeeByPhone}><input type="hidden" name="invoice" value={id} /><div className="fields"><Input label={t("Mobile money number")} name="phone" type="tel" defaultValue={parent?.phone ?? ""} required autoComplete="tel" /><Input label={`${t("Amount")} (${ctx.school.currency})`} name="amount" type="number" step={account.provider === "mpesa" ? "1" : "0.01"} min={account.provider === "mpesa" ? 1 : 0.01} max={left} defaultValue={account.provider === "mpesa" ? Math.floor(left) : left} required /></div><div><Submit>{t("Send the request to the phone")}</Submit></div></ActionForm></section>}

@@ -589,6 +589,7 @@ export const momoAccounts = pgTable("momo_accounts", {
   settings: jsonb("settings").$type<Record<string, string>>().notNull().default({}),
   numbers: text("numbers"), // numbers payers can send money to by themselves
   cardKey: text("card_key"), // the school's Stripe secret key, for card payments (rent uses STRIPE_SECRET_KEY)
+  flwKey: text("flw_key"), // the school's Flutterwave secret key: parents pay with MTN, Airtel, Zamtel or a card on Flutterwave's page
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex("momo_accounts_school_uq").on(t.schoolId)]);
 
@@ -596,10 +597,12 @@ export const momoAccounts = pgTable("momo_accounts", {
 export const momoPayments = pgTable("momo_payments", {
   ...base(),
   kind: text("kind").notNull(), // fee | rent
-  provider: text("provider").notNull(), // practice | mpesa | mtn | airtel | manual | stripe (card)
+  provider: text("provider").notNull(), // practice | mpesa | mtn | airtel | manual | stripe (card) | flutterwave
   status: text("status").notNull().default("waiting"), // waiting | paid | failed
   phone: text("phone").notNull(),
   amount: money("amount").notNull(),
+  fee: money("fee").notNull().default(0), // Flutterwave's fee, paid by the payer on top of the amount
+  link: text("link"), // Flutterwave's payment page, so a payer who left can carry on
   currency: text("currency").notNull(),
   invoiceId: uuid("invoice_id").references(() => invoices.id, { onDelete: "no action" }),
   planId: uuid("plan_id").references(() => plans.id, { onDelete: "set null" }),

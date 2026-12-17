@@ -7,7 +7,7 @@ import { s } from "@/db";
 import { UserError, action, audit, requireOwner, requireSchool, str, underLimit, type Ctx } from "@/lib/core";
 import { CYCLES, type Cycle } from "@/lib/access";
 import { fmtMoney, isUuid, round2 } from "@/lib/format";
-import { accountCurrency, closeCard, hasKeys, momoAccount, newToken, ownerAccounts, ownerCardKey, payerPhone, pretendAllowed, ready, refresh, rentAccounts, rentCardKey, saveAccount, saveCardKey, saveOwnerAccount, savePractice, settle, startCard, startRequest, testAccount, testCardKey, wholeOnly, type Account, type MomoRow } from "@/lib/momo";
+import { accountCurrency, checkFlw, closeCard, flwFee, isFlwTestKey, looksLikeFlwKey, saveFlwKey, startFlw, testFlwKey, hasKeys, momoAccount, newToken, ownerAccounts, ownerCardKey, payerPhone, pretendAllowed, ready, refresh, rentAccounts, rentCardKey, saveAccount, saveCardKey, saveOwnerAccount, savePractice, settle, startCard, startRequest, testAccount, testCardKey, wholeOnly, type Account, type MomoRow } from "@/lib/momo";
 
 const FINANCE = ["admin", "accountant"];
 const done = () => { revalidatePath("/app", "layout"); revalidatePath("/platform", "layout"); };
@@ -119,6 +119,37 @@ export const payFeeByCard = action(async (f) => {
   const a = await momoAccount(ctx.db, ctx.sid); if (!a?.cardKey) throw new UserError("Card payments are not set up for this school yet.");
   const amount = amountOf(str(f, "amount", 16)); if (amount > left) throw new UserError(`Only ${fmtMoney(left, ctx.school.currency)} is left to pay on this invoice.`);
   await sendToCard(ctx, a.cardKey, { kind: "fee", amount, currency: ctx.school.currency, invoiceId: inv.id, name: `${ctx.school.name}: ${inv.number} ${inv.title}`, back: `/app/invoices/${inv.id}` });
+});
+/** A school's Flutterwave key. Empty with "remove" ticked switches Flutterwave off. */
+export const saveSchoolFlutterwave = action(async (f) => {
+  const ctx = await requireSchool({ roles: ["admin"], module: "finance" }); const key = str(f, "flwKey", 300); const off = f.get("remove") === "on";
+  if (off) { await saveFlwKey(ctx.db, ctx.sid, null); await audit(ctx, "Turned off Flutterwave payments"); done(); return { ok: "Flutterwave payments are off." }; }
+  if (!key && (await momoAccount(ctx.db, ctx.sid))?.flwKey) return { ok: "Saved." }; // left empty: keeps the saved key
+  if (!looksLikeFlwKey(key)) throw new UserError("Paste the secret key from your Flutterwave dashboard. It starts with FLWSECK-.");
+  await testFlwKey(key, ctx.school.currency); await saveFlwKey(ctx.db, ctx.sid, key); await audit(ctx, "Turned on Flutterwave payments", isFlwTestKey(key) ? "test key" : "live key");
+  done(); return { ok: isFlwTestKey(key) ? "Saved. Flutterwave is on in test mode: no real money moves." : "Saved. Parents can now pay with MTN, Airtel, Zamtel or a card." };
+});
+/** A parent, or the accountant, pays an invoice on Flutterwave's page. Flutterwave's fee is added on top, so the school gets the whole amount. */
+export const payFeeByFlutterwave = action(async (f) => {
+  const ctx = await requireSchool({ roles: [...FINANCE, "parent", "student"], module: "finance" }); const { inv, left } = await invoiceFor(ctx, str(f, "invoice", 40));
+  const key = (await momoAccount(ctx.db, ctx.sid))?.flwKey; if (!key) throw new UserError("Flutterwave payments are not set up for this school yet.");
+  const amount = amountOf(str(f, "amount", 16)); if (amount > left) throw new UserError(`Only ${fmtMoney(left, ctx.school.currency)} is left to pay on this invoice.`);
+  if (!(await underLimit(`momo:${ctx.user.id}`, 6, 10))) throw new UserError("Too many payment requests in a short time. Please wait a few minutes.");
+  // A payment page opened earlier for this invoice: if it was paid, say so; if it is still open, carry on with it; if it expired, close it.
+  const open = await ctx.db.select().from(s.momoPayments).where(and(eq(s.momoPayments.schoolId, ctx.sid), eq(s.momoPayments.provider, "flutterwave"), eq(s.momoPayments.status, "waiting"), eq(s.momoPayments.invoiceId, inv.id)));
+  for (const x of open) {
+    const r = await checkFlw(key, x).catch(() => ({ status: "waiting" as const })); if (r.status !== "waiting") { await refresh(ctx.db, x, true); if (r.status === "paid") { done(); throw new UserError("Your earlier payment has just gone through. Check the balance before paying again."); } continue; }
+    if (Date.now() - x.createdAt.getTime() > 31 * 60_000) { await settle(ctx.db, x.id, { paid: false, message: "The payment was not finished." }); continue; }
+    if (x.link && x.amount === amount) { done(); redirect(x.link); }
+    throw new UserError("A payment for this invoice was started less than half an hour ago. Finish it, or wait half an hour to start a new one.");
+  }
+  const fee = await flwFee(key, amount, ctx.school.currency); const [parent] = await ctx.db.select({ phone: s.parents.phone }).from(s.students).innerJoin(s.parents, eq(s.parents.id, s.students.parentId)).where(eq(s.students.id, inv.studentId));
+  const [m] = await ctx.db.insert(s.momoPayments).values({ schoolId: ctx.sid, kind: "fee", provider: "flutterwave", phone: "", amount, fee, currency: ctx.school.currency, invoiceId: inv.id, token: newToken(), userId: ctx.user.id, userName: ctx.user.name }).returning();
+  let link: string;
+  try { link = await startFlw(key, { total: Math.round((amount + fee) * 100) / 100, currency: ctx.school.currency, ref: m.id, back: `${await siteUrl()}/app/invoices/${inv.id}`, email: ctx.user.login.includes("@") ? ctx.user.login : ctx.school.email, phone: parent?.phone, name: ctx.user.name, title: `${ctx.school.name}: ${inv.number}` }); }
+  catch (e) { await settle(ctx.db, m.id, { paid: false, message: e instanceof UserError ? e.message : "The payment could not be started." }); throw e; }
+  await ctx.db.update(s.momoPayments).set({ link, outsideId: m.id }).where(eq(s.momoPayments.id, m.id));
+  done(); redirect(link);
 });
 /** A parent who sent money by themselves gives the transaction code. The accountant checks it before it counts. */
 export const reportFeePayment = action(async (f) => {

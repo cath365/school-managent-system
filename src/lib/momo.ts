@@ -284,17 +284,62 @@ export async function checkCard(key: string, id: string): Promise<Result> {
   return { status: "waiting" };
 }
 
+/* Flutterwave: the payer picks MTN, Airtel, Zamtel or a card on Flutterwave's own page, so nothing secret reaches this system.
+   The money goes to the school's own Flutterwave account. Flutterwave's fee is added on top, so the school gets the whole amount. */
+const flwBase = () => process.env.FLW_TEST_URL && pretendAllowed() ? process.env.FLW_TEST_URL : "https://api.flutterwave.com"; // FLW_TEST_URL: automatic tests only
+export const isFlwTestKey = (key: string | null | undefined) => !!key && /^FLWSECK_TEST/i.test(key);
+export const looksLikeFlwKey = (key: string) => /^FLWSECK(_TEST)?-[\w-]{16,}$/.test(key);
+class FlwError extends UserError { constructor(message: string, readonly code: number) { super(message); } }
+async function flw(key: string, path: string, body?: unknown) {
+  const { status, body: b } = await call(`${flwBase()}${path}`, { method: body ? "POST" : "GET", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  if (status >= 300 || b?.status !== "success") throw new FlwError(`Flutterwave: ${String(b?.message || "the request was refused").slice(0, 200)}`, status);
+  return b;
+}
+/** What Flutterwave charges for receiving this amount. */
+export async function flwFee(key: string, amount: number, currency: string) {
+  const b = await flw(key, `/v3/transactions/fee?amount=${amount}&currency=${encodeURIComponent(currency)}`); const fee = Number(b.data?.fee);
+  if (!Number.isFinite(fee) || fee < 0) throw new UserError("Flutterwave did not say what its fee is. Please try again.");
+  return Math.round(fee * 100) / 100;
+}
+/** Checks that a school's key works, by asking for a fee. */
+export async function testFlwKey(key: string, currency: string) {
+  try { await flwFee(key, 100, currency); } catch (e) { throw new UserError(e instanceof FlwError && e.code === 401 ? "Flutterwave did not accept this key. Copy the secret key from Settings, then API keys, in your Flutterwave dashboard." : e instanceof UserError ? e.message : "Couldn't reach Flutterwave."); }
+}
+export async function saveFlwKey(db: DB, schoolId: string, key: string | null) {
+  const old = await momoAccount(db, schoolId);
+  if (old) await db.update(s.momoAccounts).set({ flwKey: key, updatedAt: new Date() }).where(eq(s.momoAccounts.id, old.id)); else await db.insert(s.momoAccounts).values({ schoolId, flwKey: key });
+}
+/** Opens Flutterwave's payment page for the amount plus the fee. Returns the address to send the payer to. */
+export async function startFlw(key: string, v: { total: number; currency: string; ref: string; back: string; email: string; phone?: string | null; name: string; title: string }) {
+  const b = await flw(key, "/v3/payments", {
+    tx_ref: v.ref, amount: v.total, currency: v.currency, redirect_url: v.back, payment_options: v.currency === "ZMW" ? "mobilemoneyzambia, card" : "card, mobilemoney",
+    customer: { email: v.email, name: v.name.slice(0, 100), ...(v.phone ? { phone_number: v.phone } : {}) }, customizations: { title: v.title.slice(0, 100) }, configuration: { session_duration: 30 }, meta: { momo: v.ref },
+  });
+  const link = b.data?.link; if (typeof link !== "string" || !/^https:\/\//.test(link) && !process.env.FLW_TEST_URL) throw new UserError("Flutterwave did not return a payment page."); return link as string;
+}
+/** Asks Flutterwave how the payment went. A payment that isn't there yet is still waiting. Only the full amount in the right currency counts. */
+export async function checkFlw(key: string, m: Pick<MomoRow, "id" | "amount" | "fee" | "currency">): Promise<Result & { how?: string }> {
+  let b; try { b = await flw(key, `/v3/transactions/verify_by_reference?tx_ref=${m.id}`); } catch (e) { if (e instanceof FlwError && e.code !== 401 && e.code < 500) return { status: "waiting" }; throw e; }
+  const d = b.data ?? {}; const st = String(d.status ?? "").toLowerCase();
+  if (st === "successful") {
+    if (d.currency !== m.currency || Number(d.amount) + 0.005 < m.amount + m.fee) return { status: "failed", message: `Flutterwave says ${d.currency} ${d.amount} was paid, not ${m.currency} ${m.amount + m.fee}. Look at your Flutterwave dashboard.` };
+    return { status: "paid", receipt: String(d.flw_ref || d.id || m.id), how: /card/i.test(String(d.payment_type ?? "")) ? "card" : "mobile" };
+  }
+  if (st === "failed" || st === "cancelled") return { status: "failed", message: String(d.processor_response || "The payment did not go through.").slice(0, 200) };
+  return { status: "waiting" };
+}
+
 /* -------------------------------------------------------------- recording the result */
 
 export const newToken = () => randomBytes(24).toString("base64url");
 
 /** Records the outcome once. A paid fee becomes a receipt; paid rent extends the school's time. */
-export async function settle(db: DB, id: string, outcome: { paid: boolean; receipt?: string | null; message?: string | null; by?: { id: string; name: string } }) {
+export async function settle(db: DB, id: string, outcome: { paid: boolean; receipt?: string | null; message?: string | null; by?: { id: string; name: string }; how?: string }) {
   const r = await settleOnce(db, id, outcome);
   if (r?.kind === "fee" && r.status === "paid" && r.paymentId) { const { smsReceipt } = await import("./sms"); await smsReceipt(db, r.paymentId).catch((e) => console.error("receipt sms", e)); }
   return r;
 }
-async function settleOnce(db: DB, id: string, outcome: { paid: boolean; receipt?: string | null; message?: string | null; by?: { id: string; name: string } }) {
+async function settleOnce(db: DB, id: string, outcome: { paid: boolean; receipt?: string | null; message?: string | null; by?: { id: string; name: string }; how?: string }) {
   return db.transaction(async (tx) => {
     const t = tx as unknown as DB;
     const [m] = await t.select().from(s.momoPayments).where(eq(s.momoPayments.id, id)).for("update");
@@ -305,12 +350,12 @@ async function settleOnce(db: DB, id: string, outcome: { paid: boolean; receipt?
       const [r] = await t.update(s.momoPayments).set({ ...done, status: "failed", message: outcome.message?.slice(0, 300) ?? null }).where(eq(s.momoPayments.id, id)).returning(); return r;
     }
     const [school] = await t.select().from(s.schools).where(eq(s.schools.id, m.schoolId)).for("update");
-    const reference = done.receipt ?? m.outsideId; const card = m.provider === "stripe"; const how = card ? "card" : "mobile";
+    const reference = done.receipt ?? m.outsideId; const how = outcome.how ?? (m.provider === "stripe" ? "card" : "mobile"); const card = how === "card"; const via = m.provider === "flutterwave" ? "Flutterwave" : card ? "Card" : "Mobile money";
     if (m.kind === "fee") {
       const [inv] = await t.select().from(s.invoices).where(and(eq(s.invoices.id, m.invoiceId!), eq(s.invoices.schoolId, m.schoolId))).for("update");
-      const [p] = await t.insert(s.payments).values({ schoolId: m.schoolId, invoiceId: inv.id, studentId: inv.studentId, number: await nextNumber(t, m.schoolId, "receipt", "RCT-"), amount: m.amount, method: how, reference, paidOn: today(school.timezone), receivedBy: outcome.by?.name ?? (card ? "Card" : "Mobile money") }).returning();
+      const [p] = await t.insert(s.payments).values({ schoolId: m.schoolId, invoiceId: inv.id, studentId: inv.studentId, number: await nextNumber(t, m.schoolId, "receipt", "RCT-"), amount: m.amount, method: how, reference, paidOn: today(school.timezone), receivedBy: outcome.by?.name ?? via }).returning();
       await t.update(s.invoices).set({ paid: sql`${s.invoices.paid} + ${m.amount}` }).where(eq(s.invoices.id, inv.id));
-      await log("Received a payment", `${p.number}, ${m.currency} ${m.amount} by ${card ? "card" : "mobile money"}`);
+      await log("Received a payment", `${p.number}, ${m.currency} ${m.amount} by ${card ? "card" : "mobile money"}${m.provider === "flutterwave" ? ` through Flutterwave (the payer also paid ${m.currency} ${m.fee} fee)` : ""}`);
       const [r] = await t.update(s.momoPayments).set({ ...done, status: "paid", paymentId: p.id }).where(eq(s.momoPayments.id, id)).returning(); return r;
     }
     const [plan] = m.planId ? await t.select().from(s.plans).where(eq(s.plans.id, m.planId)) : [];
@@ -335,6 +380,13 @@ export async function refresh(db: DB, m: MomoRow, now = false): Promise<MomoRow>
     if (!key || !m.outsideId) return old ? settle(db, m.id, { paid: false, message: "The card settings were changed before this payment finished, so it can't be checked. Look at your Stripe dashboard." }) : m;
     let r: Result; try { r = await checkCard(key, m.outsideId); } catch { return m; }
     return r.status === "waiting" ? m : settle(db, m.id, { paid: r.status === "paid", receipt: r.receipt, message: r.message });
+  }
+  if (m.provider === "flutterwave") {
+    const key = (await momoAccount(db, m.schoolId))?.flwKey;
+    if (!key) return old ? settle(db, m.id, { paid: false, message: "The Flutterwave settings were changed before this payment finished, so it can't be checked. Look at your Flutterwave dashboard." }) : m;
+    let r: Awaited<ReturnType<typeof checkFlw>>; try { r = await checkFlw(key, m); } catch { return m; }
+    if (r.status === "waiting") return old ? settle(db, m.id, { paid: false, message: "The payment was not finished." }) : m;
+    return settle(db, m.id, { paid: r.status === "paid", receipt: r.receipt, message: r.message, how: r.how });
   }
   const a = m.kind === "rent" ? (await ownerAccounts(db)).find((x) => x.provider === m.provider && hasKeys(x)) ?? null : await momoAccount(db, m.schoolId);
   if (!a || a.provider !== m.provider || !m.outsideId) return settle(db, m.id, { paid: false, message: "The mobile money settings were changed before this payment finished, so it can't be checked. Look at your mobile money statement." });

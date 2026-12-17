@@ -85,6 +85,13 @@
       "when": 1797440183762,
       "tag": "0011_sms",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797512091894,
+      "tag": "0012_flutterwave",
+      "breakpoints": true
     }
   ]
 }

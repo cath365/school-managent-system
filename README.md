@@ -66,6 +66,10 @@ The backups hold personal details and login data, so keep the folder private.
 
 Every school has its own website at `/s/<school>`. The administrator fills it in under **School website**: colour, photos, headline, facilities, programmes, numbers, comments from parents and contact details. Parts left empty are not shown, and student numbers appear only after the school agrees. News comes from notices marked "Everyone and the school's website"; the photo section shows gallery items ticked for the website. Photos are made smaller in the browser before they are sent.
 
+## Fees through Flutterwave
+
+Each school can paste its own Flutterwave secret key under **Online payments**. Parents then pay an invoice on Flutterwave's page with MTN, Airtel, Zamtel or a card, and come back to a receipt made by itself. Flutterwave's fee (asked from Flutterwave each time) is added on top, so the school gets the whole amount. The money goes straight to the school's Flutterwave account; the owner sees each school's monthly total and their 1% under **Payments**. Payments are checked with Flutterwave itself; the optional webhook (`/momo/flutterwave`) only says which payment to check. Tests: `node tests/flw-stub.mjs 54600`, start the app with `FLW_TEST_URL=http://127.0.0.1:54600`, then `node tests/flutterwave.mjs <url>`.
+
 ## SMS
 
 Schools text parents through Zambox (zambox.zambrite.com), which reaches MTN, Airtel and Zamtel. You keep one Zambox account: set `ZAMBOX_API_KEY`, and `ZAMBOX_SENDER` once your sender name is approved there. Schools buy SMS bundles from you (prices in Settings), you confirm the payment under Payments, and each message part they send is counted against what they bought. A message Zambox refuses costs nothing. Schools can also switch on absence alerts and fee receipts by SMS. Without a key the system records messages without sending them on your own computer, and refuses to send online.

@@ -48,11 +48,11 @@ export function OwnerMomo({ accounts, currency, action, practice }: { accounts: 
 export function MomoTable({ rows, t, tz, lang, follow, invoices, empty, extra }: { rows: MomoRow[]; t: T; tz: string; lang: string; follow: (m: MomoRow) => boolean; invoices?: Record<string, string>; empty: string; extra?: (m: MomoRow) => ReactNode }) {
   const words = momoWords(t);
   return <Table head={[t("Date"), t("Paid from"), ...(invoices ? [t("Invoice")] : []), { num: t("Amount") }, t("Status"), t("Details")]} empty={empty} rows={rows.map((m) => [
-    fmtMoment(m.createdAt, tz, lang), <span key="p">{m.provider === "stripe" ? t("Card") : m.phone}<br /><span className="muted small">{m.userName}</span></span>,
+    fmtMoment(m.createdAt, tz, lang), <span key="p">{m.provider === "stripe" ? t("Card") : m.provider === "flutterwave" ? "Flutterwave" : m.phone}<br /><span className="muted small">{m.userName}</span></span>,
     ...(invoices ? [m.invoiceId ? <Link key="i" href={`/app/invoices/${m.invoiceId}`}>{invoices[m.invoiceId] ?? t("Open")}</Link> : ""] : []),
-    fmtMoney(m.amount, m.currency),
+    m.fee > 0 ? <span key="a">{fmtMoney(m.amount, m.currency)}<br /><span className="muted small">+ {fmtMoney(m.fee, m.currency)} {t("fee")}</span></span> : fmtMoney(m.amount, m.currency),
     <Badge key="s" value={m.status}>{m.provider === "manual" && m.status === "waiting" ? t("To be checked") : t(STATUS[m.status])}</Badge>,
     <div key="d" className="stack-s">{m.receipt && <span className="small">{t("Transaction")}: <b>{m.receipt}</b></span>}{m.message && <span className="small">{t(m.message)}</span>}
-      {m.status === "waiting" && m.provider !== "manual" && follow(m) && <MomoWatch id={m.id} practice={m.provider === "practice"} card={m.provider === "stripe"} words={m.provider === "stripe" ? { ...words, waiting: t("Waiting for the card payment to finish.") } : words} />}{extra?.(m)}</div>,
+      {m.status === "waiting" && m.provider !== "manual" && follow(m) && <MomoWatch id={m.id} practice={m.provider === "practice"} card={m.provider === "stripe" || m.provider === "flutterwave"} words={m.provider === "stripe" ? { ...words, waiting: t("Waiting for the card payment to finish.") } : m.provider === "flutterwave" ? { ...words, waiting: t("Waiting for the payment on Flutterwave to finish.") } : words} />}{extra?.(m)}</div>,
   ])} />;
 }
