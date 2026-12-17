@@ -1820,4 +1820,12 @@ export const sw: Record<string, string> = {
   "Your 1%": "Asilimia 1 yako",
   "Your earlier payment has just gone through. Check the balance before paying again.": "Malipo yako ya awali yamekamilika sasa hivi. Angalia salio kabla ya kulipa tena.",
   "fee": "ada",
+  "API token": "Tokeni ya API",
+  "Enter an MTN, Airtel or Zamtel number, such as 097 123 4567.": "Weka namba ya MTN, Airtel au Zamtel, kama 097 123 4567.",
+  "Lenco": "Lenco",
+  "Lenco: MTN, Airtel and Zamtel (Zambia)": "Lenco: MTN, Airtel na Zamtel (Zambia)",
+  "MTN, Airtel or Zamtel. Lenco's small fee is added on top of the amount, so the request on the phone is a little more.": "MTN, Airtel au Zamtel. Ada ndogo ya Lenco huongezwa juu ya kiasi, kwa hiyo ombi kwenye simu ni kidogo zaidi.",
+  "Optional: so payments are recorded even when nobody keeps the invoice open, add this address as the webhook URL in the Lenco Pay part of your Lenco dashboard:": "Hiari: ili malipo yarekodiwe hata kama hakuna aliyeacha ankara wazi, ongeza anwani hii kama webhook URL kwenye sehemu ya Lenco Pay ya dashibodi yako ya Lenco:",
+  "The easiest way in Zambia. Open a Lenco business account, then create an API token in the Lenco Pay part of your Lenco dashboard. Lenco's fee is added on top for the payer, so the school receives the whole amount. Kwacha only.": "Njia rahisi zaidi nchini Zambia. Fungua akaunti ya biashara ya Lenco, kisha tengeneza tokeni ya API kwenye sehemu ya Lenco Pay ya dashibodi yako. Ada ya Lenco huongezwa kwa mlipaji, hivyo shule inapokea kiasi chote. Kwacha pekee.",
+  "Parents choose MTN, Airtel, Zamtel or a card on Flutterwave's secure page, and the money goes to your school's own Flutterwave account. Flutterwave's fee is added on top for the parent, so the school gets the whole fee.": "Wazazi huchagua MTN, Airtel, Zamtel au kadi kwenye ukurasa salama wa Flutterwave, na pesa huenda kwenye akaunti ya Flutterwave ya shule yako. Ada ya Flutterwave huongezwa kwa mzazi, hivyo shule inapata ada yote.",
 };

@@ -1820,4 +1820,12 @@ export const fr: Record<string, string> = {
   "Your 1%": "Votre 1 %",
   "Your earlier payment has just gone through. Check the balance before paying again.": "Votre paiement précédent vient d'aboutir. Vérifiez le solde avant de payer à nouveau.",
   "fee": "frais",
+  "API token": "Jeton d'API",
+  "Enter an MTN, Airtel or Zamtel number, such as 097 123 4567.": "Saisissez un numéro MTN, Airtel ou Zamtel, par exemple 097 123 4567.",
+  "Lenco": "Lenco",
+  "Lenco: MTN, Airtel and Zamtel (Zambia)": "Lenco : MTN, Airtel et Zamtel (Zambie)",
+  "MTN, Airtel or Zamtel. Lenco's small fee is added on top of the amount, so the request on the phone is a little more.": "MTN, Airtel ou Zamtel. Les petits frais de Lenco s'ajoutent au montant, la demande sur le téléphone est donc un peu plus élevée.",
+  "Optional: so payments are recorded even when nobody keeps the invoice open, add this address as the webhook URL in the Lenco Pay part of your Lenco dashboard:": "Facultatif : pour que les paiements soient enregistrés même si personne ne garde la facture ouverte, ajoutez cette adresse comme URL de webhook dans la partie Lenco Pay de votre tableau de bord Lenco :",
+  "The easiest way in Zambia. Open a Lenco business account, then create an API token in the Lenco Pay part of your Lenco dashboard. Lenco's fee is added on top for the payer, so the school receives the whole amount. Kwacha only.": "Le plus simple en Zambie. Ouvrez un compte professionnel Lenco, puis créez un jeton d'API dans la partie Lenco Pay de votre tableau de bord. Les frais de Lenco s'ajoutent pour le payeur, l'école reçoit donc la totalité. Kwacha uniquement.",
+  "Parents choose MTN, Airtel, Zamtel or a card on Flutterwave's secure page, and the money goes to your school's own Flutterwave account. Flutterwave's fee is added on top for the parent, so the school gets the whole fee.": "Les parents choisissent MTN, Airtel, Zamtel ou une carte sur la page sécurisée de Flutterwave, et l'argent va sur le compte Flutterwave de votre école. Les frais de Flutterwave sont ajoutés pour le parent, ainsi l'école reçoit la totalité.",
 };

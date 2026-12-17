@@ -584,7 +584,7 @@ export const designPurchases = pgTable("design_purchases", {
 export const momoAccounts = pgTable("momo_accounts", {
   id: id(),
   schoolId: uuid("school_id").references(() => schools.id, { onDelete: "cascade" }), // null = the platform owner
-  provider: text("provider").notNull().default("off"), // off | practice | mpesa | mtn | airtel
+  provider: text("provider").notNull().default("off"), // off | practice | lenco | mpesa | mtn | airtel
   live: boolean("live").notNull().default(false), // false = the provider's test system
   settings: jsonb("settings").$type<Record<string, string>>().notNull().default({}),
   numbers: text("numbers"), // numbers payers can send money to by themselves
