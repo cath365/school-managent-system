@@ -6,6 +6,7 @@ import { and, count, eq, gt, sql } from "drizzle-orm";
 import { s } from "@/db";
 import { UserError, action, audit, requireOwner, requireSchool, str, underLimit, type Ctx } from "@/lib/core";
 import { CYCLES, type Cycle } from "@/lib/access";
+import { notifyRoles } from "@/lib/alerts";
 import { fmtMoney, isUuid, round2 } from "@/lib/format";
 import { accountCurrency, checkFlw, closeCard, flwFee, isFlwTestKey, looksLikeFlwKey, saveFlwKey, startFlw, testFlwKey, hasKeys, momoAccount, newToken, ownerAccounts, ownerCardKey, payerPhone, pretendAllowed, ready, refresh, rentAccounts, rentCardKey, saveAccount, saveCardKey, saveOwnerAccount, savePractice, settle, startCard, startRequest, testAccount, testCardKey, wholeOnly, type Account, type MomoRow } from "@/lib/momo";
 
@@ -161,6 +162,7 @@ export const reportFeePayment = action(async (f) => {
   if (same) throw new UserError("This transaction code was already sent.");
   if (!(await underLimit(`momo:${ctx.user.id}`, 6, 10))) throw new UserError("Too many payment requests in a short time. Please wait a few minutes.");
   await ctx.db.insert(s.momoPayments).values({ schoolId: ctx.sid, kind: "fee", provider: "manual", phone, amount, currency: ctx.school.currency, invoiceId: inv.id, receipt: code, token: newToken(), userId: ctx.user.id, userName: ctx.user.name });
+  await notifyRoles(ctx.db, { schoolId: ctx.sid, kind: "pay", title: `${ctx.school.currency} ${amount}, ${code}`, from: ctx.user.name }, FINANCE, "/app/mobile-money");
   done(); return { ok: "Thank you. The school will check the payment and it will then show on the invoice." };
 });
 /** The accountant confirms or turns down a payment a parent reported. */

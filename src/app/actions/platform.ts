@@ -9,6 +9,7 @@ import { periodFor } from "@/lib/rent";
 import { CURRENCIES } from "@/lib/currencies";
 import { isDay, isUuid, round2 } from "@/lib/format";
 import { removeObjects, storedPathsOf } from "@/lib/storage";
+import { notify, notifyRoles } from "@/lib/alerts";
 
 /* Actions of the platform owner. Each one starts with requireOwner(). */
 const done = () => revalidatePath("/platform", "layout");
@@ -16,15 +17,17 @@ const num = (raw: string, what: string) => { if (!/^\d{1,9}(\.\d{1,2})?$/.test(r
 async function getSchool(db: DB, id: string) { const [x] = isUuid(id) ? await db.select().from(s.schools).where(eq(s.schools.id, id)).for("update") : []; if (!x) throw new UserError("This school no longer exists."); return x; }
 
 export const decidePayment = action(async (f) => {
-  const { db, user } = await requireOwner(); const id = str(f, "id", 40); const yes = str(f, "decision", 10) === "approve"; const note = str(f, "note", 300) || null;
+  const { db, user, platform } = await requireOwner(); const id = str(f, "id", 40); const yes = str(f, "decision", 10) === "approve"; const note = str(f, "note", 300) || null;
   if (!yes && !note) throw new UserError("Write why, so the school knows what to fix.");
-  await db.transaction(async (tx) => {
+  const p = await db.transaction(async (tx) => {
     const t = tx as unknown as DB; const [p] = isUuid(id) ? await t.select().from(s.rentPayments).where(eq(s.rentPayments.id, id)).for("update") : [];
     if (!p || p.status !== "pending") throw new UserError("This payment was already decided."); const school = await getSchool(t, p.schoolId); const period = yes ? await periodFor(t, school, p.planId, p.cycle as Cycle) : null;
     await t.update(s.rentPayments).set({ status: yes ? "approved" : "rejected", note: [note, period?.note].filter(Boolean).join(". ") || null, decidedAt: new Date(), periodStart: period?.start, periodEnd: period?.end }).where(eq(s.rentPayments.id, id));
     if (period) await t.update(s.schools).set({ planId: p.planId ?? school.planId, paidUntil: period.end }).where(eq(s.schools.id, school.id));
     await audit({ db: t, sid: school.id, user }, yes ? "Confirmed the subscription payment" : "Rejected the subscription payment", `${p.planName}, ${p.currency} ${p.amount}`);
+    return p;
   });
+  await notifyRoles(db, { schoolId: p.schoolId, kind: yes ? "payYes" : "payNo", title: [`${p.planName}, ${p.currency} ${p.amount}`, note].filter(Boolean).join(": "), from: platform.name }, ["admin"], "/app/subscription");
   done(); return { ok: yes ? "Payment confirmed. The school's time was extended." : "Payment rejected. The school can see your note." };
 });
 /** For money received outside the system, such as cash. */
@@ -81,6 +84,8 @@ export const saveNotice = action(async (f) => {
 });
 export const removeNotice = action(async (f) => { const { db } = await requireOwner(); const id = str(f, "id", 40); if (isUuid(id)) await db.delete(s.platformNotices).where(eq(s.platformNotices.id, id)); done(); return null; });
 export const answerTicket = action(async (f) => {
-  const { db, user } = await requireOwner(); const id = str(f, "id", 40); const body = str(f, "body", 8000); const close = str(f, "close") === "1"; if (!isUuid(id) || (!body && !close)) throw new UserError("Write a message.");
-  if (body) await db.insert(s.ticketReplies).values({ ticketId: id, fromPlatform: true, authorName: user.name, body }); await db.update(s.tickets).set({ status: close ? "closed" : "answered", updatedAt: new Date() }).where(eq(s.tickets.id, id)); done(); return { ok: close ? "Closed." : "Sent." };
+  const { db, user, platform } = await requireOwner(); const id = str(f, "id", 40); const body = str(f, "body", 8000); const close = str(f, "close") === "1"; if (!isUuid(id) || (!body && !close)) throw new UserError("Write a message.");
+  if (body) await db.insert(s.ticketReplies).values({ ticketId: id, fromPlatform: true, authorName: user.name, body }); await db.update(s.tickets).set({ status: close ? "closed" : "answered", updatedAt: new Date() }).where(eq(s.tickets.id, id));
+  if (body) { const [k] = await db.select().from(s.tickets).where(eq(s.tickets.id, id)); if (k) await notify(db, { schoolId: k.schoolId, kind: "support", title: k.subject, from: platform.name }, [{ userId: k.userId, href: `/app/support?open=${id}` }]).catch((e) => console.error("notify", e)); }
+  done(); return { ok: close ? "Closed." : "Sent." };
 });

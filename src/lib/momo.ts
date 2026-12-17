@@ -7,6 +7,7 @@ import { UserError, nextNumber } from "@/lib/core";
 import type { Cycle } from "@/lib/access";
 import { periodFor } from "@/lib/rent";
 import { today } from "@/lib/format";
+import { notify, notifyOwners, notifyRoles } from "@/lib/alerts";
 
 /* Mobile money: a payment request goes to the payer's phone, they enter their PIN, and the money is recorded by itself.
    Schools use it for school fees (their own account) and the platform owner for rent (the account with no school). */
@@ -365,8 +366,20 @@ export const newToken = () => randomBytes(24).toString("base64url");
 /** Records the outcome once. A paid fee becomes a receipt; paid rent extends the school's time. */
 export async function settle(db: DB, id: string, outcome: { paid: boolean; receipt?: string | null; message?: string | null; by?: { id: string; name: string }; how?: string; fee?: number }) {
   const r = await settleOnce(db, id, outcome);
+  if (r && fresh.has(r)) await tell(db, r, outcome).catch((e) => console.error("notify", e));
   if (r?.kind === "fee" && r.status === "paid" && r.paymentId) { const { smsReceipt } = await import("./sms"); await smsReceipt(db, r.paymentId).catch((e) => console.error("receipt sms", e)); }
   return r;
+}
+/** Rows settled just now, so each payment is announced once even if two checks finish together. */
+const fresh = new WeakSet<object>();
+/** Announces a settled payment: money in rings the school's accountants or the owner, an answer rings the parent who reported it. */
+async function tell(db: DB, m: typeof s.momoPayments.$inferSelect, outcome: { paid: boolean; message?: string | null; by?: { id: string; name: string } }) {
+  const money = `${m.currency} ${m.amount}`; const invoice = `/app/invoices/${m.invoiceId}`;
+  if (m.kind === "fee" && m.provider === "manual") return notify(db, { schoolId: m.schoolId, kind: outcome.paid ? "payYes" : "payNo", title: [money, outcome.paid ? null : outcome.message].filter(Boolean).join(": "), from: outcome.by?.name ?? "" }, [{ userId: m.userId, href: invoice }]);
+  if (!outcome.paid) return;
+  if (m.kind === "fee") return notifyRoles(db, { schoolId: m.schoolId, kind: "paid", title: money, from: m.userName ?? "" }, ["admin", "accountant"], invoice);
+  const [school] = await db.select({ name: s.schools.name }).from(s.schools).where(eq(s.schools.id, m.schoolId));
+  return notifyOwners(db, { schoolId: m.schoolId, kind: "paid", title: money, from: school?.name ?? "" }, "/platform/payments");
 }
 async function settleOnce(db: DB, id: string, outcome: { paid: boolean; receipt?: string | null; message?: string | null; by?: { id: string; name: string }; how?: string; fee?: number }) {
   return db.transaction(async (tx) => {
@@ -376,7 +389,7 @@ async function settleOnce(db: DB, id: string, outcome: { paid: boolean; receipt?
     const done = { doneAt: new Date(), receipt: outcome.receipt ?? m.receipt, ...(outcome.fee !== undefined && { fee: outcome.fee }) };
     const log = (action: string, detail: string) => t.insert(s.auditLog).values({ schoolId: m.schoolId, userId: outcome.by?.id ?? m.userId, userName: outcome.by?.name ?? "Mobile money", action, detail: detail.slice(0, 500) });
     if (!outcome.paid) {
-      const [r] = await t.update(s.momoPayments).set({ ...done, status: "failed", message: outcome.message?.slice(0, 300) ?? null }).where(eq(s.momoPayments.id, id)).returning(); return r;
+      const [r] = await t.update(s.momoPayments).set({ ...done, status: "failed", message: outcome.message?.slice(0, 300) ?? null }).where(eq(s.momoPayments.id, id)).returning(); fresh.add(r); return r;
     }
     const [school] = await t.select().from(s.schools).where(eq(s.schools.id, m.schoolId)).for("update");
     const reference = done.receipt ?? m.outsideId; const how = outcome.how ?? (m.provider === "stripe" ? "card" : "mobile"); const card = how === "card"; const via = m.provider === "flutterwave" ? "Flutterwave" : card ? "Card" : "Mobile money";
@@ -385,14 +398,14 @@ async function settleOnce(db: DB, id: string, outcome: { paid: boolean; receipt?
       const [p] = await t.insert(s.payments).values({ schoolId: m.schoolId, invoiceId: inv.id, studentId: inv.studentId, number: await nextNumber(t, m.schoolId, "receipt", "RCT-"), amount: m.amount, method: how, reference, paidOn: today(school.timezone), receivedBy: outcome.by?.name ?? via }).returning();
       await t.update(s.invoices).set({ paid: sql`${s.invoices.paid} + ${m.amount}` }).where(eq(s.invoices.id, inv.id));
       await log("Received a payment", `${p.number}, ${m.currency} ${m.amount} by ${card ? "card" : "mobile money"}${m.provider === "flutterwave" ? ` through Flutterwave (the payer also paid ${m.currency} ${m.fee} fee)` : ""}`);
-      const [r] = await t.update(s.momoPayments).set({ ...done, status: "paid", paymentId: p.id }).where(eq(s.momoPayments.id, id)).returning(); return r;
+      const [r] = await t.update(s.momoPayments).set({ ...done, status: "paid", paymentId: p.id }).where(eq(s.momoPayments.id, id)).returning(); fresh.add(r); return r;
     }
     const [plan] = m.planId ? await t.select().from(s.plans).where(eq(s.plans.id, m.planId)) : [];
     const period = await periodFor(t, school, m.planId, m.cycle as Cycle);
     const [rp] = await t.insert(s.rentPayments).values({ schoolId: m.schoolId, planId: m.planId, planName: plan?.name ?? "Plan", cycle: m.cycle!, amount: m.amount, currency: m.currency, method: how, reference, status: "approved", decidedAt: new Date(), periodStart: period.start, periodEnd: period.end, note: [card ? "Paid by card" : "Paid by mobile money", period.note].filter(Boolean).join(". ") }).returning();
     await t.update(s.schools).set({ planId: m.planId ?? school.planId, paidUntil: period.end }).where(eq(s.schools.id, school.id));
     await log(card ? "Paid the subscription by card" : "Paid the subscription by mobile money", `${rp.planName}, ${m.currency} ${m.amount}`);
-    const [r] = await t.update(s.momoPayments).set({ ...done, status: "paid", rentPaymentId: rp.id }).where(eq(s.momoPayments.id, id)).returning(); return r;
+    const [r] = await t.update(s.momoPayments).set({ ...done, status: "paid", rentPaymentId: rp.id }).where(eq(s.momoPayments.id, id)).returning(); fresh.add(r); return r;
   });
 }
 

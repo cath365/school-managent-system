@@ -6,6 +6,7 @@ import { and, eq, or, sql } from "drizzle-orm";
 import { getDb, s } from "@/db";
 import { UserError, action, audit, clientIp, createSession, endOtherSessions, endSession, getPlatform, getSession, hashPassword, str, underLimit, verifyPassword } from "@/lib/core";
 import { createSchool } from "@/lib/setup";
+import { notifyOwners } from "@/lib/alerts";
 import { NO_PASSWORD, SOCIAL, connect, forgetPerson, isSocial, pendingPerson } from "@/lib/social";
 import { safeTz, today } from "@/lib/format";
 
@@ -59,6 +60,7 @@ export const signup = action(async (f) => {
   const tz = safeTz(str(f, "tz", 60));
   const { user } = await createSchool(db, { ...v, timezone: tz, lang: (await cookies()).get("lang")?.value ?? "en", passwordHash: person ? NO_PASSWORD : await hashPassword(v.password), trialDays: platform.trialDays, today: today(tz) });
   if (person) { if (!(await connect(db, user.id, person))) { await db.delete(s.schools).where(eq(s.schools.id, user.schoolId!)); throw new UserError("That account is already connected to another login."); } await forgetPerson(); }
+  await notifyOwners(db, { schoolId: user.schoolId!, kind: "school", title: v.name, from: v.adminName }, `/platform/schools/${user.schoolId}`);
   await endSession(); await createSession(user.id);
   redirect("/app");
 });

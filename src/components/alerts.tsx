@@ -18,13 +18,28 @@ const ask = async (body: object) => { const r = await fetch("/app/alerts/check",
 let audio: AudioContext | null = null;
 /** Browsers allow sound only after the person has touched the page once. */
 const wake = () => { try { audio ??= new AudioContext(); if (audio.state === "suspended") void audio.resume(); } catch { /* no sound here */ } };
-/** A bell: two rising notes, twice. Made here, so there is no sound file to load. */
-export function ring() {
-  wake(); if (!audio || audio.state !== "running") return;
-  for (const [at, note] of [[0, 880], [0.18, 1174.7], [0.7, 880], [0.88, 1174.7]]) for (const [times, loud] of [[1, 0.5], [2.01, 0.18]]) {
+/* Ringtones, made here so there is no sound file to load: [start, note, length, wave, loudness]. */
+type Note = [number, number, number, OscillatorType, number];
+const twice = (n: Note[], gap: number): Note[] => [...n, ...n.map(([a, ...x]) => [a + gap, ...x] as Note)];
+export const TONES: Record<string, Note[]> = {
+  bell: twice([[0, 880, 0.55, "sine", 0.5], [0, 1760, 0.55, "sine", 0.18], [0.18, 1174.7, 0.55, "sine", 0.5], [0.18, 2349, 0.55, "sine", 0.18]], 0.7),
+  chime: [[0, 1318.5, 0.9, "sine", 0.4], [0.22, 1046.5, 0.9, "sine", 0.4], [0.44, 784, 1.2, "sine", 0.45]],
+  marimba: twice([[0, 523.3, 0.25, "triangle", 0.55], [0.12, 659.3, 0.25, "triangle", 0.55], [0.24, 784, 0.25, "triangle", 0.55], [0.36, 1046.5, 0.4, "triangle", 0.55]], 0.75),
+  digital: [0, 0.16, 0.32, 0.7, 0.86, 1.02].map((a) => [a, 1000, 0.1, "square", 0.12] as Note),
+  soft: [[0, 659.3, 0.7, "sine", 0.3], [0.25, 987.8, 0.9, "sine", 0.25]],
+  alarm: [0, 0.25, 0.5, 0.75, 1, 1.25].map((a, i) => [a, i % 2 ? 760 : 960, 0.22, "sawtooth", 0.16] as Note),
+};
+export const toneOf = () => { const t = get("tone") ?? "bell"; return t === "own" ? (get("own") ? "own" : "bell") : t in TONES ? t : "bell"; };
+let own: HTMLAudioElement | null = null;
+/** Plays the ringtone chosen on this device, or the one given to try it. */
+export function ring(tone = toneOf()) {
+  wake();
+  if (tone === "own") { const src = get("own"); if (src) { own?.pause(); own = new Audio(src); const a = own; void a.play().catch(() => {}); setTimeout(() => a.pause(), 3800); return; } tone = "bell"; }
+  if (!audio || audio.state !== "running") return;
+  for (const [at, note, long, wave, loud] of TONES[tone] ?? TONES.bell) {
     const o = audio.createOscillator(); const g = audio.createGain(); const t = audio.currentTime + at;
-    o.frequency.value = note * times; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(loud, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
-    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + 0.6);
+    o.type = wave; o.frequency.value = note; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(loud, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + long);
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + long + 0.05);
   }
 }
 const me = Math.random().toString(36).slice(2);
@@ -58,7 +73,7 @@ async function pushOff() {
 
 const EVERY = 4000, RING_FOR = 15, AGAIN = 75; // rings every 4 seconds for a minute, and again every 5 minutes until answered
 /** The bell in the top bar, and the card that pops up and rings until the person opens it or taps Later. */
-export function Alerts({ start, words: w }: { start: number; words: AlertWords }) {
+export function Alerts({ start, words: w, list = "/app/alerts" }: { start: number; words: AlertWords; list?: string }) {
   const router = useRouter(); const path = usePathname(); const query = useSearchParams().toString(); const here = query ? `${path}?${query}` : path;
   const [s, set] = useState<State>({ n: start, items: [] }); const [later, setLater] = useState<Record<string, number>>({}); const [now, setNow] = useState(0); const [offer, setOffer] = useState(false); const [note, setNote] = useState("");
   const at = useRef(here); useEffect(() => { at.current = here; }, [here]);
@@ -89,10 +104,10 @@ export function Alerts({ start, words: w }: { start: number; words: AlertWords }
   const also = async () => { setOffer(false); setNote(w.setup); const r = await pushOn(); setNote(r === "on" ? "" : r === "blocked" ? w.blocked : w.failed); };
 
   return <>
-    <Link className="icon-btn" href="/app/alerts" aria-label={`${w.notifications} (${s.n})`} title={w.notifications}>{shown.length ? <BellRing size={20} className="shake" /> : <Bell size={20} />}{s.n > 0 && <span className="dot">{s.n > 99 ? "99+" : s.n}</span>}</Link>
+    <Link className="icon-btn" href={list} aria-label={`${w.notifications} (${s.n})`} title={w.notifications}>{shown.length ? <BellRing size={20} className="shake" /> : <Bell size={20} />}{s.n > 0 && <span className="dot">{s.n > 99 ? "99+" : s.n}</span>}</Link>
     {shown.length > 0 && <div className="popup no-print" role="alertdialog" aria-label={w.notifications}>
       {shown.map((i) => <div key={i.id} className="popup-item"><BellRing size={22} className="shake" aria-hidden /><div><p className="small"><b>{i.kind}</b>{i.from && <span className="muted"> · {i.from}</span>}</p><p className="popup-title">{i.title}</p></div><button type="button" className="btn primary slim" onClick={() => open(i)}>{w.open}</button></div>)}
-      {s.n > s.items.length && <p className="small"><Link href="/app/alerts">{s.n - s.items.length} {w.more}</Link></p>}
+      {s.n > s.items.length && <p className="small"><Link href={list}>{s.n - s.items.length} {w.more}</Link></p>}
       {note && <p className="small muted">{note}</p>}
       <div className="row between">{offer ? <button type="button" className="btn slim" onClick={also}>{w.also}</button> : <span />}<button type="button" className="btn slim" onClick={wait}>{w.later}</button></div>
     </div>}
@@ -101,17 +116,35 @@ export function Alerts({ start, words: w }: { start: number; words: AlertWords }
 
 /* ------------------------------------------------------------------ the settings card */
 
-export function AlertSettings({ words: w }: { words: Record<"sound" | "test" | "push" | "pushHint" | "blocked" | "failed" | "setup" | "iphone" | "none", string> }) {
-  const [ready, setReady] = useState(false); const [sound, setSound] = useState(true); const [on, setOn] = useState(false); const [busy, setBusy] = useState(false); const [note, setNote] = useState("");
+export type ToneWords = Record<"tone" | "bell" | "chime" | "marimba" | "digital" | "soft" | "alarm" | "own" | "pick" | "ownHint" | "tooBig" | "cantPlay" | "phone", string>;
+export function AlertSettings({ words: w, tones: tw }: { words: Record<"sound" | "test" | "push" | "pushHint" | "blocked" | "failed" | "setup" | "iphone" | "none", string>; tones: ToneWords }) {
+  const [ready, setReady] = useState(false); const [sound, setSound] = useState(true); const [tone, setTone] = useState("bell"); const [hasOwn, setHasOwn] = useState(false); const [toneNote, setToneNote] = useState("");
+  useEffect(() => { setTone(toneOf()); setHasOwn(!!get("own")); }, []);
+  const choose = (v: string) => { setToneNote(""); setTone(v); put("tone", v); ring(v); };
+  const upload = (file: File | undefined) => {
+    setToneNote(""); if (!file) return; if (!file.type.startsWith("audio/")) return setToneNote(tw.cantPlay); if (file.size > 1_000_000) return setToneNote(tw.tooBig);
+    const r = new FileReader(); r.onload = () => {
+      const src = String(r.result); const test = new Audio(src);
+      test.oncanplaythrough = () => { try { localStorage.setItem("alerts-own", src); } catch { return setToneNote(tw.tooBig); } setHasOwn(true); choose("own"); };
+      test.onerror = () => setToneNote(tw.cantPlay); test.load();
+    }; r.readAsDataURL(file);
+  }; const [on, setOn] = useState(false); const [busy, setBusy] = useState(false); const [note, setNote] = useState("");
   useEffect(() => { setSound(get("mute") !== "1"); setOn(canPush() && get("push") === "on" && Notification.permission === "granted"); setReady(true); }, []);
   const push = async (want: boolean) => { setBusy(true); setNote(""); if (want) { const r = await pushOn(); setOn(r === "on"); if (r !== "on") setNote(r === "blocked" ? w.blocked : w.failed); } else { await pushOff(); setOn(false); } setBusy(false); };
   const iphone = ready && /iPhone|iPad/.test(navigator.userAgent);
   return <div className="stack-s">
     <label className="check"><input type="checkbox" name="sound" checked={sound} onChange={(e) => { setSound(e.target.checked); put("mute", e.target.checked ? "0" : "1"); }} /> {w.sound}</label>
+    <fieldset className="tones" disabled={!sound}><legend className="small"><b>{tw.tone}</b></legend>
+      <div className="row">{(["bell", "chime", "marimba", "digital", "soft", "alarm"] as const).map((k) => <label key={k} className={`tone${tone === k ? " on" : ""}`}><input type="radio" name="tone" value={k} checked={tone === k} onChange={() => choose(k)} /> {tw[k]}</label>)}
+        {hasOwn && <label className={`tone${tone === "own" ? " on" : ""}`}><input type="radio" name="tone" value="own" checked={tone === "own"} onChange={() => choose("own")} /> {tw.own}</label>}</div>
+      <label className="btn slim file-pick">{tw.pick}<input type="file" name="own_tone" accept="audio/*" onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ""; }} /></label> <span className="hint">{tw.ownHint}</span>
+      {toneNote && <p className="note bad" role="status">{toneNote}</p>}
+    </fieldset>
     {ready && (canPush() ? <label className="check"><input type="checkbox" name="push" checked={on} disabled={busy} onChange={(e) => void push(e.target.checked)} /> {w.push} <span className="muted small">{w.pushHint}</span></label> : <p className="note">{iphone ? w.iphone : w.none}</p>)}
     {busy && <p className="small muted" role="status"><span className="spinner" aria-hidden /> {w.setup}</p>}
     {note && <p className="note bad" role="status">{note}</p>}
-    <div><button type="button" className="btn slim" onClick={() => { wake(); setTimeout(ring, 80); }}>{w.test}</button></div>
+    <div><button type="button" className="btn slim" onClick={() => { wake(); setTimeout(() => ring(), 80); }}>{w.test}</button></div>
+    <p className="hint">{tw.phone}</p>
   </div>;
 }
 export function MarkAllSeen({ children }: { children: string }) {

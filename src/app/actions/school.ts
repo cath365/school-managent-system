@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { and, count, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { s, type DB } from "@/db";
 import { UserError, action, audit, requireSchool, saveFile, str, teacherClassIds, underLimit } from "@/lib/core";
-import { notify } from "@/lib/alerts";
+import { notify, notifyOwners } from "@/lib/alerts";
 import { checkStudentLimit, freeNumber } from "@/lib/engine";
 import { ALL_STAFF_ROLES, CYCLES, type Cycle } from "@/lib/access";
 import { CURRENCIES } from "@/lib/currencies";
@@ -119,15 +119,19 @@ export const payRent = action(async (f) => {
     await tx.execute(sql`select 1 from schools where id = ${ctx.sid} for update`); const [open] = await tx.select({ id: s.rentPayments.id }).from(s.rentPayments).where(and(eq(s.rentPayments.schoolId, ctx.sid), eq(s.rentPayments.status, "pending"))); if (open) throw new UserError("We are already checking a payment from you. You can send the next one after that.");
     await tx.insert(s.rentPayments).values({ schoolId: ctx.sid, planId, planName: plan.name, cycle, amount: round2({ monthly: plan.monthlyPrice, term: plan.termPrice, yearly: plan.yearlyPrice }[cycle]), currency: ctx.platform.currency, method, reference, proofId }); await audit({ ...ctx, db: tx as unknown as DB }, "Sent a subscription payment", `${plan.name}, ${cycle}`);
   });
+  await notifyOwners(ctx.db, { schoolId: ctx.sid, kind: "pay", title: `${plan.name}, ${ctx.platform.currency} ${round2({ monthly: plan.monthlyPrice, term: plan.termPrice, yearly: plan.yearlyPrice }[cycle])}`, from: ctx.school.name }, "/platform/payments");
   revalidatePath("/app/subscription"); return { ok: "Thank you. We will check the payment and confirm it here." };
 });
 export const openTicket = action(async (f) => {
   const ctx = await requireSchool({ roles: ["admin"], evenIfClosed: true }); const subject = str(f, "subject", 150); const body = str(f, "body", 8000); if (!subject || !body) throw new UserError("Write a subject and a message.");
   const id = await ctx.db.transaction(async (tx) => { const [k] = await tx.insert(s.tickets).values({ schoolId: ctx.sid, userId: ctx.user.id, subject }).returning(); await tx.insert(s.ticketReplies).values({ ticketId: k.id, authorName: ctx.user.name, body }); return k.id; });
+  await notifyOwners(ctx.db, { schoolId: ctx.sid, kind: "support", title: subject, from: ctx.school.name }, `/platform/support?open=${id}`);
   redirect(`/app/support?open=${id}`);
 });
 export const replyTicket = action(async (f) => {
   const ctx = await requireSchool({ roles: ["admin"], evenIfClosed: true }); const id = str(f, "id", 40); const body = str(f, "body", 8000); if (!body) throw new UserError("Write a message.");
   const [k] = isUuid(id) ? await ctx.db.update(s.tickets).set({ status: "open", updatedAt: new Date() }).where(and(eq(s.tickets.id, id), eq(s.tickets.schoolId, ctx.sid))).returning() : []; if (!k) throw new UserError("This conversation no longer exists.");
-  await ctx.db.insert(s.ticketReplies).values({ ticketId: id, authorName: ctx.user.name, body }); revalidatePath("/app/support"); return { ok: "Sent." };
+  await ctx.db.insert(s.ticketReplies).values({ ticketId: id, authorName: ctx.user.name, body });
+  await notifyOwners(ctx.db, { schoolId: ctx.sid, kind: "support", title: k.subject, from: ctx.school.name }, `/platform/support?open=${id}`);
+  revalidatePath("/app/support"); return { ok: "Sent." };
 });

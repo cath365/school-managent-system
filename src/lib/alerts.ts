@@ -12,6 +12,8 @@ import { translator } from "@/lib/i18n";
 export const ALERT_KINDS = {
   message: "New message", homework: "New homework", exam: "New online exam", class: "You were given a class",
   leave: "Leave request to answer", leaveYes: "Your leave was approved", leaveNo: "Your leave was turned down",
+  pay: "Payment to check", paid: "Payment received", payYes: "Your payment was confirmed", payNo: "Your payment was turned down",
+  support: "Support message", school: "New school signed up",
 } as const;
 export type AlertKind = keyof typeof ALERT_KINDS;
 export const kindLabel = (k: string) => ALERT_KINDS[k as AlertKind] ?? "Notifications";
@@ -26,6 +28,21 @@ export async function notify(db: DB, v: { schoolId: string; kind: AlertKind; tit
   // Runs after the answer is sent, so after the save is final. Outside a page (scripts, tests) there is nothing to run it.
   if (ids.length) try { after(() => push(ids).catch((e) => console.error("push", e))); } catch { /* not in a page */ }
   return ids;
+}
+
+/** Tells the owners of the platform, for example that a school sent a payment to check. */
+export async function notifyOwners(db: DB, v: { schoolId: string; kind: AlertKind; title: string; from: string }, href: string) {
+  try {
+    const owners = await db.select({ id: s.users.id }).from(s.users).where(and(isNull(s.users.schoolId), eq(s.users.active, true)));
+    return await notify(db, v, owners.map((o) => ({ userId: o.id, href })));
+  } catch (e) { console.error("notify owners", e); return []; }
+}
+/** Tells the people of a school who hold these roles, for example the administrators and the accountant. */
+export async function notifyRoles(db: DB, v: { schoolId: string; kind: AlertKind; title: string; from: string; skip?: string }, roles: string[], href: string) {
+  try {
+    const people = await db.select({ id: s.users.id }).from(s.users).where(and(eq(s.users.schoolId, v.schoolId), inArray(s.users.role, roles), eq(s.users.active, true)));
+    return await notify(db, v, people.map((p) => ({ userId: p.id, href })));
+  } catch (e) { console.error("notify roles", e); return []; }
 }
 
 /** The logins of a class: its students and their parents. */

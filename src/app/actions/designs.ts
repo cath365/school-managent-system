@@ -9,6 +9,7 @@ import { CERT_PICTURES, PREMIUM, certOptions, designName, designPrices, isPremiu
 import { openResource, saveRecord } from "@/lib/engine";
 import { ownedDesigns } from "@/lib/report";
 import { deleteFiles } from "@/lib/storage";
+import { notifyOwners, notifyRoles } from "@/lib/alerts";
 import { SMS_PACKS, smsPrices } from "@/lib/sms-count";
 
 const ADMIN = { roles: ["admin"] } as const;
@@ -47,15 +48,18 @@ export const buyDesign = action(async (f) => {
   const price = designPrices(ctx.platform.designPrices, ctx.platform.currency); const amount = item === "all" ? price.pack : item === "stamp" ? price.stamp : sms ? smsPrices(ctx.platform.designPrices.sms, ctx.platform.currency)[Number(item.slice(4))] : price.prices[item];
   const proofId = await saveFile(ctx, f.get("proof"), { access: "platform" });
   await ctx.db.insert(s.designPurchases).values({ schoolId: ctx.sid, item, amount: round2(amount), currency: ctx.platform.currency, method: str(f, "method", 10) || "mobile", reference, proofId, userName: ctx.user.name, status: amount > 0 ? "pending" : "approved", decidedAt: amount > 0 ? null : new Date() });
-  await audit(ctx, "Sent a payment for a certificate design", designName(item)); done(); return { ok: sms ? "Thank you. We will check the payment, and the SMS are added as soon as it is confirmed." : item === "stamp" ? "Thank you. We will check the payment, and the stamp gets three more months as soon as it is confirmed." : amount > 0 ? "Thank you. We will check the payment, and the design opens here as soon as it is confirmed." : "This design is free. It is yours." };
+  await audit(ctx, "Sent a payment for a certificate design", designName(item));
+  if (amount > 0) await notifyOwners(ctx.db, { schoolId: ctx.sid, kind: "pay", title: `${designName(item)}, ${ctx.platform.currency} ${round2(amount)}`, from: ctx.school.name }, "/platform/payments"); done(); return { ok: sms ? "Thank you. We will check the payment, and the SMS are added as soon as it is confirmed." : item === "stamp" ? "Thank you. We will check the payment, and the stamp gets three more months as soon as it is confirmed." : amount > 0 ? "Thank you. We will check the payment, and the design opens here as soon as it is confirmed." : "This design is free. It is yours." };
 });
 
 /* ------------------------------------------------------------------- the owner */
 export const decideDesign = action(async (f) => {
-  const { db, user } = await requireOwner(); const id = str(f, "id", 40); const yes = str(f, "decision", 10) === "approve"; const note = str(f, "note", 300) || null; if (!yes && !note) throw new UserError("Write why, so the school knows what to fix.");
+  const { db, user, platform } = await requireOwner(); const id = str(f, "id", 40); const yes = str(f, "decision", 10) === "approve"; const note = str(f, "note", 300) || null; if (!yes && !note) throw new UserError("Write why, so the school knows what to fix.");
   const [p] = isUuid(id) ? await db.select().from(s.designPurchases).where(eq(s.designPurchases.id, id)) : []; if (!p || p.status !== "pending") throw new UserError("This payment was already decided.");
   await db.update(s.designPurchases).set({ status: yes ? "approved" : "rejected", note, decidedAt: new Date() }).where(and(eq(s.designPurchases.id, id), eq(s.designPurchases.status, "pending")));
-  await audit({ db, sid: p.schoolId, user }, yes ? "Confirmed a certificate design payment" : "Rejected a certificate design payment", `${designName(p.item)}, ${p.currency} ${p.amount}`); done(); return { ok: yes ? "Confirmed. The school can use the design now." : "Rejected. The school can see your note." };
+  await audit({ db, sid: p.schoolId, user }, yes ? "Confirmed a certificate design payment" : "Rejected a certificate design payment", `${designName(p.item)}, ${p.currency} ${p.amount}`);
+  await notifyRoles(db, { schoolId: p.schoolId, kind: yes ? "payYes" : "payNo", title: [`${designName(p.item)}, ${p.currency} ${p.amount}`, note].filter(Boolean).join(": "), from: platform.name }, ["admin"], p.item.startsWith("sms-") ? "/app/sms" : p.item === "stamp" ? "/app/date-stamp" : "/app/certificates");
+  done(); return { ok: yes ? "Confirmed. The school can use the design now." : "Rejected. The school can see your note." };
 });
 /** For a payment received another way, or a gift. */
 export const giveDesign = action(async (f) => {

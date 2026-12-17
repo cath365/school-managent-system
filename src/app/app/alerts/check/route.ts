@@ -6,9 +6,9 @@ import { isUuid } from "@/lib/format";
 const none = { n: 0, items: [] };
 const word = (v: unknown, max: number) => (typeof v === "string" && v.length <= max ? v : "");
 
-/** Asked by every open page for new notifications. It can also mark some as seen, or add or remove this device. */
+/** Asked by every open page, of a school or of the owner, for new notifications. It can also mark some as seen, or add or remove this device. */
 export async function POST(req: Request) {
-  const me = await getSession(); if (!me?.user.schoolId) return Response.json(none, { status: 401 });
+  const me = await getSession(); if (!me?.user) return Response.json(none, { status: 401 });
   if (me.supportBy) return Response.json(none); // a support visit must not answer for the administrator
   let b: Record<string, unknown> = {}; try { b = JSON.parse((await req.text()).slice(0, 5000)) ?? {}; } catch { /* just a check */ }
   const db = await getDb(); const lang = await getLang();
@@ -22,6 +22,6 @@ export async function POST(req: Request) {
   if (b.unpush) { await removePush(db, me.user.id, word(b.unpush, 1000)); return Response.json({ ok: true }); }
   const ids = Array.isArray(b.seen) ? b.seen.filter(isUuid).slice(0, 50) : [];
   if (b.all === true) await markSeen(db, me.user.id, { all: true }); else if (ids.length) await markSeen(db, me.user.id, { ids });
-  const at = word(b.at, 300); if (at.startsWith("/app/")) await markSeen(db, me.user.id, { href: at }); // the page is already open
+  const at = word(b.at, 300); if (at.startsWith(me.user.schoolId ? "/app/" : "/platform/")) await markSeen(db, me.user.id, { href: at }); // the page is already open
   return Response.json(await unseen(db, me.user.id, lang));
 }
