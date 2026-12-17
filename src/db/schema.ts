@@ -635,4 +635,11 @@ export const pushSubscriptions = pgTable("push_subscriptions", {
   lang: text("lang").notNull().default("en"), createdAt: createdAt(),
 }, (t) => [index("push_user_idx").on(t.userId)]);
 /** The site's own signing keys for push. Made by itself the first time. */
+/** Visits to the public pages (the front page, sign-up, school websites), counted without keeping anyone's address.
+    visitor is a code that changes every day, so a person can be counted once a day but never followed. */
+export const visits = pgTable("visits", {
+  id: id(), createdAt: createdAt(), day: date("day").notNull(),
+  path: text("path").notNull(), schoolId: uuid("school_id").references(() => schools.id, { onDelete: "cascade" }),
+  visitor: text("visitor").notNull(), country: text("country"), device: text("device").notNull(), source: text("source").notNull(),
+}, (t) => [index("visits_day_idx").on(t.day), index("visits_school_idx").on(t.schoolId, t.day)]);
 export const pushKeys = pgTable("push_keys", { id: integer("id").primaryKey().default(1), publicKey: text("public_key").notNull(), privateKey: text("private_key").notNull() });

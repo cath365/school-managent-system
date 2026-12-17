@@ -92,6 +92,13 @@
       "when": 1797512091894,
       "tag": "0012_flutterwave",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797525739529,
+      "tag": "0013_visits",
+      "breakpoints": true
     }
   ]
 }

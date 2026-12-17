@@ -127,6 +127,8 @@ footer.foot .row { gap: 1rem; }
 .popup-item { display: grid; grid-template-columns: auto 1fr auto; gap: .75rem; align-items: center; } .popup-item > svg { color: #0b6b43; } .popup-title { font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .shake { animation: shake 1.2s ease-in-out infinite; transform-origin: 50% 10%; }
 @keyframes popup { from { transform: translateY(18px); opacity: 0; } } @keyframes shake { 0%, 60%, 100% { transform: rotate(0); } 10%, 30%, 50% { transform: rotate(14deg); } 20%, 40% { transform: rotate(-14deg); } }
+/* a ranked list with a thin bar under each name */
+.rank { display: grid; gap: .3rem; min-width: 10rem; } .rank i { display: block; height: 6px; border-radius: 0 4px 4px 0; background: #0e8a55; }
 /* ringtone choice */
 .tones { border: 0; padding: 0; margin: .25rem 0; display: grid; gap: .5rem; } .tones:disabled { opacity: .5; }
 .tone { display: inline-flex; align-items: center; gap: .35rem; padding: .35rem .7rem; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; font-size: .92rem; } .tone.on { border-color: #37b27c; background: rgb(55 178 124 / .1); font-weight: 600; }
