@@ -30,5 +30,16 @@ ok("phone or computer", /Phone/.test(text) && /Computer/.test(text));
 ok("the school's website is listed", /School websites[\s\S]*Greenhill Academy/.test(text));
 ok("pages of the system are not counted", !/\/app\/students/.test(text));
 for (const p of ["week", "month", "year"]) { await owner.goto(base + `/platform/visitors?p=${p}`, { waitUntil: "networkidle" }); ok(`${p} view works`, (await tile("Visitors")) === 2, await tile("Visitors")); }
+// The school sees only its own website
+const admin = await (await b.newContext({ viewport: { width: 1280, height: 1000 } })).newPage(); await admin.goto(base + "/login"); await admin.fill("[name=login]", "admin@demo.local"); await admin.fill("[name=password]", "demo1234"); await admin.click("button.primary"); await admin.waitForURL(/app/);
+ok("the school has Website visitors in its menu", await admin.locator("a[href='/app/website-visitors']").count() >= 1);
+await admin.goto(base + "/app/website", { waitUntil: "networkidle" }); await admin.locator("main a", { hasText: "Website visitors" }).click(); await admin.waitForURL(/website-visitors/); await admin.waitForLoadState("networkidle");
+const st = await admin.innerText("main"); const stile = async (name) => Number((await admin.locator(".tile", { hasText: name }).locator("b").innerText()).replace(/\D/g, ""));
+ok("the school counts only its own visitor", (await stile("Visitors")) === 1 && (await stile("Pages seen")) === 1, st);
+ok("it shows the page, where from and the device", /Home page/.test(st) && /Facebook/.test(st) && /Phone/.test(st), st);
+ok("visits to SchoolDesk itself are not shown to schools", !/Google/.test(st) && !/Front page|Sign-up page/.test(st) && !/Schools signed up/.test(st));
+const teacher = await (await b.newContext()).newPage(); await teacher.goto(base + "/login"); await teacher.fill("[name=login]", "teacher@demo.local"); await teacher.fill("[name=password]", "demo1234"); await teacher.click("button.primary"); await teacher.waitForURL(/app/);
+const tr = await teacher.goto(base + "/app/website-visitors", { waitUntil: "networkidle" }); ok("a teacher can't see it", !/Website visitors/.test(await teacher.locator("h1").first().innerText().catch(() => "")), teacher.url());
+if (pics) { await admin.screenshot({ path: `${pics}/school-visitors.png`, fullPage: true }); }
 if (pics) { await owner.goto(base + "/platform/visitors?p=week", { waitUntil: "networkidle" }); await owner.screenshot({ path: `${pics}/visitors.png`, fullPage: true }); }
 await b.close(); console.log(bad ? `${bad} problems` : "Everything worked"); process.exit(bad ? 1 : 0);

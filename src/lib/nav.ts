@@ -39,6 +39,7 @@ export const PAGES: Record<string, Page> = {
   users: { label: "Logins", roles: ["admin"] },
   activity: { label: "Activity log", roles: ["admin"] },
   website: { label: "School website", roles: ["admin"] },
+  "website-visitors": { label: "Website visitors", roles: ["admin"] },
   "date-stamp": { label: "Date stamp", roles: ["admin"] },
   settings: { label: "School settings", roles: ["admin"] },
   subscription: { label: "Subscription", roles: ["admin"] },
@@ -61,7 +62,7 @@ const GROUPS: [string, string, string[]][] = [
   ["Front office", "frontoffice", ["applications", "enquiries", "enquiry-categories", "visitors", "complaints"]],
   ["Student welfare", "welfare", ["behaviour", "health"]],
   ["Communication", "communication", ["notices", "messages", "sms", "calendar", "events", "media"]],
-  ["School website", "website", ["website"]],
+  ["School website", "website", ["website", "website-visitors"]],
   ["Reports", "reports", ["reports"]],
   ["Settings", "settings", ["settings", "date-stamp", "users", "subscription", "support", "activity"]],
 ];

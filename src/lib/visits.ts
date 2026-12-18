@@ -45,20 +45,21 @@ export type Period = keyof typeof PERIODS;
 const people = sql<number>`count(distinct (${s.visits.day}, ${s.visits.visitor}))::int`;
 const views = sql<number>`count(*)::int`;
 
-export async function visitStats(db: DB, period: Period) {
-  const end = today(TZ); const from = addDays(end, -(PERIODS[period] - 1)); const v = s.visits; const since = gte(v.day, from);
+/** The figures for the owner, or with schoolId for one school's own website. */
+export async function visitStats(db: DB, period: Period, schoolId?: string) {
+  const end = today(TZ); const from = addDays(end, -(PERIODS[period] - 1)); const v = s.visits; const mine = schoolId ? eq(v.schoolId, schoolId) : undefined; const since = and(gte(v.day, from), mine);
   const byMonth = period === "year"; const byHour = period === "today";
   const bucket = byHour ? sql<string>`to_char(${v.createdAt} at time zone ${TZ}, 'HH24')` : byMonth ? sql<string>`to_char(${v.day}, 'YYYY-MM')` : sql<string>`to_char(${v.day}, 'YYYY-MM-DD')`;
   const [[total], [now], [joined], series, pages, sources, countries, devices, schools] = await Promise.all([
     db.select({ people, views }).from(v).where(since),
-    db.select({ n: sql<number>`count(distinct ${v.visitor})::int` }).from(v).where(gt(v.createdAt, new Date(Date.now() - 5 * 60_000))),
-    db.select({ n: sql<number>`count(*)::int` }).from(s.schools).where(sql`(${s.schools.createdAt} at time zone ${TZ})::date >= ${from}`),
+    db.select({ n: sql<number>`count(distinct ${v.visitor})::int` }).from(v).where(and(gt(v.createdAt, new Date(Date.now() - 5 * 60_000)), mine)),
+    schoolId ? [{ n: 0 }] : db.select({ n: sql<number>`count(*)::int` }).from(s.schools).where(sql`(${s.schools.createdAt} at time zone ${TZ})::date >= ${from}`),
     db.select({ at: bucket, people }).from(v).where(since).groupBy(sql`1`),
     db.select({ path: v.path, school: s.schools.name, people, views }).from(v).leftJoin(s.schools, eq(s.schools.id, v.schoolId)).where(since).groupBy(v.path, s.schools.name).orderBy(sql`3 desc`).limit(12),
     db.select({ name: v.source, people }).from(v).where(and(since, sql`${v.source} <> ${INSIDE}`)).groupBy(v.source).orderBy(sql`2 desc`).limit(10),
     db.select({ name: v.country, people }).from(v).where(since).groupBy(v.country).orderBy(sql`2 desc`).limit(10),
     db.select({ name: v.device, people }).from(v).where(since).groupBy(v.device).orderBy(sql`2 desc`),
-    db.select({ id: v.schoolId, name: s.schools.name, people, views }).from(v).innerJoin(s.schools, eq(s.schools.id, v.schoolId)).where(and(since, isNotNull(v.schoolId))).groupBy(v.schoolId, s.schools.name).orderBy(sql`3 desc`).limit(15),
+    schoolId ? [] : db.select({ id: v.schoolId, name: s.schools.name, people, views }).from(v).innerJoin(s.schools, eq(s.schools.id, v.schoolId)).where(and(since, isNotNull(v.schoolId))).groupBy(v.schoolId, s.schools.name).orderBy(sql`3 desc`).limit(15),
   ]);
   // Every day or month of the period, with nothing where nobody came
   const keys = byHour ? Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0")) : byMonth ? Array.from({ length: 12 }, (_, i) => { const d = new Date(`${end.slice(0, 7)}-01T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() - 11 + i); return d.toISOString().slice(0, 7); }) : Array.from({ length: PERIODS[period] }, (_, i) => addDays(from, i));
