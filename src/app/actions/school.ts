@@ -5,6 +5,8 @@ import { and, count, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { s, type DB } from "@/db";
 import { UserError, action, audit, requireSchool, saveFile, str, teacherClassIds, underLimit } from "@/lib/core";
 import { notify, notifyOwners } from "@/lib/alerts";
+import { dueText, tellFamily } from "@/lib/family";
+import { queueMail } from "@/lib/mail";
 import { checkStudentLimit, freeNumber } from "@/lib/engine";
 import { ALL_STAFF_ROLES, CYCLES, type Cycle } from "@/lib/access";
 import { CURRENCIES } from "@/lib/currencies";
@@ -31,6 +33,7 @@ export const lendBook = action(async (f) => {
     if (out.some((l) => l.studentId === whoId || l.staffId === whoId)) throw new UserError("This person already has a copy of this book.");
     if (out.length >= book.copies) throw new UserError("Every copy of this book is out on loan.");
     await db.insert(s.bookLoans).values({ schoolId: ctx.sid, bookId, studentId, staffId, issuedOn: ctx.today, dueOn }); await audit({ ...ctx, db }, "Lent a book", book.title);
+    if (studentId) await tellFamily(db, { schoolId: ctx.sid, kind: "book", from: ctx.user.name, skip: ctx.user.id, student: true }, [{ studentId, title: `${book.title}. ${dueText(dueOn, ctx.school.lang)}`, href: "/app/book-loans" }]);
   });
   revalidatePath("/app", "layout"); return { ok: "Book lent." };
 });
@@ -68,6 +71,8 @@ export const sendMessage = action(async (f) => {
   }
   const sent = await ctx.db.insert(s.messages).values(ids.map((recipientId) => ({ schoolId: ctx.sid, senderId: ctx.user.id, recipientId, subject, body }))).returning({ id: s.messages.id, to: s.messages.recipientId });
   await notify(ctx.db, { schoolId: ctx.sid, kind: "message", title: subject, from: ctx.user.name, skip: ctx.user.id }, sent.map((m) => ({ userId: m.to, href: `/app/messages?open=${m.id}` })));
+  const parents = new Map((await ctx.db.select({ id: s.parents.id, userId: s.parents.userId }).from(s.parents).where(and(eq(s.parents.schoolId, ctx.sid), inArray(s.parents.userId, ids)))).map((p) => [p.userId, p.id]));
+  await queueMail(ctx.db, { schoolId: ctx.sid, kind: "message", from: ctx.user.name }, sent.flatMap((m) => { const parentId = parents.get(m.to); return parentId ? [{ parentId, child: "", title: subject, href: `/app/messages?open=${m.id}` }] : []; }));
   revalidatePath("/app/messages"); return { ok: ids.length === 1 ? "Message sent." : `Message sent to ${ids.length} people.` };
 });
 
@@ -105,7 +110,7 @@ export const saveSettings = action(async (f) => {
   const ctx = await requireSchool(guard("settings")); const name = str(f, "name", 120); const email = str(f, "email", 200).toLowerCase(); const currency = str(f, "currency", 3); const lang = str(f, "lang", 2); const website = str(f, "website", 200);
   if (name.length < 3) throw new UserError("Enter the school's name."); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new UserError("Enter a full email address."); if (!(currency in CURRENCIES) || !(lang in LANGS)) throw new UserError("Choose a currency and a language."); if (website && !/^https?:\/\/\S+$/i.test(website)) throw new UserError("The website must start with https://");
   const logo = await saveFile(ctx, f.get("logo"), { access: "public", image: true }); const or0 = (k: string, n = 300) => str(f, k, n) || null;
-  await ctx.db.update(s.schools).set({ name, email, currency, lang, website: website || null, phone: or0("phone", 40), address: or0("address"), city: or0("city"), country: or0("country"), motto: or0("motto"), about: or0("about", 5000), timezone: safeTz(str(f, "timezone", 60)), admissionsOpen: f.get("admissionsOpen") === "on", ...(logo ? { logoId: logo } : {}) }).where(eq(s.schools.id, ctx.sid));
+  await ctx.db.update(s.schools).set({ name, email, currency, lang, website: website || null, phone: or0("phone", 40), address: or0("address"), city: or0("city"), country: or0("country"), motto: or0("motto"), about: or0("about", 5000), timezone: safeTz(str(f, "timezone", 60)), admissionsOpen: f.get("admissionsOpen") === "on", emailParents: f.get("emailParents") === "on", ...(logo ? { logoId: logo } : {}) }).where(eq(s.schools.id, ctx.sid));
   if (logo && ctx.school.logoId) await deleteFiles(ctx.db, ctx.sid, [ctx.school.logoId]);
   await audit(ctx, "Changed school settings"); revalidatePath("/", "layout"); return { ok: "Settings saved." };
 });

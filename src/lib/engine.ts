@@ -1,11 +1,12 @@
 import "server-only";
-import { classPeople, notify, type AlertKind } from "./alerts";
+import { notify, type AlertKind } from "./alerts";
+import { dueText, tellClass, tellFamily } from "./family";
 import { and, asc, count, desc, eq, ilike, inArray, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import { s, type DB } from "@/db";
 import { UserError, audit, nextNumber, requireSchool, saveFile, teacherClassIds, type Ctx } from "./core";
 import { freeTrial } from "./access";
 import { REFS, RESOURCES, type Field, type RefName, type Resource } from "./resources";
-import { isDay, isUuid, round2 } from "./format";
+import { fmtDay, isDay, isUuid, round2 } from "./format";
 import { deleteFiles } from "./storage";
 
 /* The shared list, form, save and delete used by every simple record type in resources.ts.
@@ -322,12 +323,22 @@ async function afterSave(ctx: Ctx, db: DB, res: Resource, row: any, old: any | n
   const tell = (kind: AlertKind, title: string, to: (string | null | undefined)[], href: string) => notify(db, { schoolId: ctx.sid, kind, title, from: ctx.user.name, skip: ctx.user.id }, to.map((userId) => ({ userId, href })));
   const nameOf = async (t: typeof s.classes | typeof s.subjects, id: string | null) => (id ? (await db.select({ n: t.name }).from(t).where(and(eq(t.id, id), eq(t.schoolId, ctx.sid))))[0]?.n : null) ?? "";
   const loginOf = async (staffId: string) => (await db.select({ u: s.staff.userId }).from(s.staff).where(and(eq(s.staff.id, staffId), eq(s.staff.schoolId, ctx.sid))))[0]?.u;
+  const day = (d: string) => fmtDay(d, ctx.school.lang); const about = (kind: AlertKind, student = false) => ({ schoolId: ctx.sid, kind, from: ctx.user.name, skip: ctx.user.id, student }); const page = `/app/${res.key}/${row.id}`;
+  const oneChild = (kind: AlertKind, title: string, student = false) => tellFamily(db, about(kind, student), [{ studentId: row.studentId, title, href: page }]);
   switch (res.table as unknown) {
+    case s.materials: case s.liveClasses: if (!old || old.classId !== row.classId) { const subject = await nameOf(s.subjects, row.subjectId); const live = res.table === (s.liveClasses as any); await tellClass(db, about(live ? "live" : "material", true), row.classId, [subject, row.title].filter(Boolean).join(": ") + (live ? `, ${day(row.day)} ${row.startsAt.slice(0, 5)}` : ""), page); } break;
+    case s.behaviour: if (!old) await oneChild("behaviour", row.title); break;
+    case s.healthVisits: if (!old) await oneChild("health", day(row.day)); break; // what it was about is read after signing in, not in an email
+    case s.hostelAllocations: if (!old) { const [r] = await db.select({ r: s.hostelRooms.name, h: s.hostels.name }).from(s.hostelRooms).innerJoin(s.hostels, eq(s.hostels.id, s.hostelRooms.hostelId)).where(and(eq(s.hostelRooms.id, row.roomId), eq(s.hostelRooms.schoolId, ctx.sid))); await oneChild("place", `${r?.h ?? ""}, ${r?.r ?? ""}`, true); } break;
+    case s.transportAllocations: if (!old) { const [r] = await db.select({ n: s.routes.name }).from(s.routes).where(and(eq(s.routes.id, row.routeId), eq(s.routes.schoolId, ctx.sid))); await oneChild("place", [r?.n, row.stop].filter(Boolean).join(", "), true); } break;
+    case s.exams: if (row.published && !old?.published) { // results are visible from now on
+      const got = await db.selectDistinct({ id: s.marks.studentId }).from(s.marks).where(and(eq(s.marks.schoolId, ctx.sid), eq(s.marks.examId, row.id))); await tellFamily(db, about("results", true), got.map((g) => ({ studentId: g.id, title: row.name, href: "/app/report-cards" })));
+    } break;
     case s.assignments: case s.quizzes: { // rings the class and its parents: homework when it is given, an exam when it becomes visible
       const exam = res.table === (s.quizzes as any); if (exam && !row.published) break;
       if (old && old.classId === row.classId && (!exam || old.published)) break;
       const subject = await nameOf(s.subjects, row.subjectId);
-      await tell(exam ? "exam" : "homework", subject ? `${subject}: ${row.title}` : row.title, await classPeople(db, ctx.sid, row.classId), `/app/${res.key}/${row.id}`); break;
+      await tellClass(db, about(exam ? "exam" : "homework", true), row.classId, `${subject ? `${subject}: ` : ""}${row.title}. ${exam ? `${day(row.opensOn)} – ${day(row.closesOn)}` : dueText(row.dueOn, ctx.school.lang)}`, page); break;
     }
     case s.classSubjects: if (row.staffId && row.staffId !== old?.staffId) await tell("class", [await nameOf(s.classes, row.classId), await nameOf(s.subjects, row.subjectId)].filter(Boolean).join(": "), [await loginOf(row.staffId)], `/app/class-subjects/${row.id}`); break;
     case s.classes: if (row.teacherId && row.teacherId !== old?.teacherId) await tell("class", row.name, [await loginOf(row.teacherId)], `/app/classes/${row.id}`); break;
@@ -352,6 +363,7 @@ async function afterSave(ctx: Ctx, db: DB, res: Resource, row: any, old: any | n
       break;
     }
     case s.staff: case s.students: case s.parents: {
+      if (res.table === (s.parents as any) && old && old.email !== row.email && row.emailOff) await db.update(s.parents).set({ emailOff: false }).where(eq(s.parents.id, row.id)); // a new address starts with emails on
       if (!row.userId || !old) break; // keep the login in step with the record
       const set: Record<string, any> = { name: row.name ?? `${row.firstName} ${row.lastName}` };
       if (row.status) set.active = row.status === "active";

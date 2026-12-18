@@ -105,6 +105,14 @@ When someone gets a message, homework, an online exam, a class to teach, or a le
 - Nothing needs setting up: the site makes its own keys. Signing out stops notifications on that device.
 - Browsers allow sound only after the person has touched the page once. Until then the card only pops up.
 
+## Emails to parents
+
+When something happens with a child, the parent on the child's record gets an email in the school's name: homework given and marked, online exams, live classes, study material, absence and lateness, exam results, invoices, payments, behaviour, health visits, library books, hostel and transport places, and messages from the school. Parents need an email address on their record, but not a login.
+
+- **Set it up once** in the owner panel under **Settings → Emails to parents**. A normal Gmail account with an app password is enough to start (about 500 people a day). Resend or any other mail service works too. The page sends a test email before it saves anything.
+- **Who can switch it off:** you for everyone, each school in its settings, and each parent from the link in any email.
+- Several pieces of news at once become one email. Emails that can't be sent are tried again for a day. Health details are never put in an email.
+
 ## Card payments
 
 Cards go through **Stripe**. The payer types the card on Stripe's own page, so card numbers never reach this system, and the payment is recorded when they come back.
@@ -130,7 +138,7 @@ Without `DATABASE_URL` the data stays in the `.data` folder, which is right for 
 These need an account with an outside company:
 
 - Mobile money services other than M-Pesa, MTN and Airtel. For those, parents send the transaction code and the school confirms it.
-- Sending email or SMS. Messages and notices are read inside the system, and an administrator gives out new passwords.
+- Sending SMS. Passwords are still given out by an administrator, not by email.
 
 ## For a developer
 
@@ -144,6 +152,7 @@ Next.js, React, TypeScript, Drizzle ORM and PostgreSQL (PGlite when running loca
 | `npm run db:generate` | Makes a migration after a change in `src/db/schema.ts` |
 | `node tests/flows.mjs http://localhost:3000` | Plays through a school's first term in Chrome. Needs fresh demo data |
 | `node tests/forms.mjs http://localhost:3000` | Saves, edits and removes every kind of record. Needs fresh demo data |
+| `node tests/emails.mjs http://localhost:3000` | Checks the emails to parents with a stand-in mail server (run `node tests/mail-stub.mjs 2525` first). Needs fresh demo data |
 | `node tests/alerts.mjs http://localhost:3000` | Checks that messages and homework pop up and ring for the right people. Needs fresh demo data |
 | `node tests/push.mjs http://localhost:3000` | Checks a real notification with the site closed. Opens a Chrome window |
 | `STRIPE_TEST_KEY=sk_test_... node tests/cards.mjs http://localhost:3000` | Pays fees and rent by card on Stripe's test system. The app must run with the same key in `STRIPE_SECRET_KEY`. Needs fresh demo data |

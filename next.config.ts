@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const config: NextConfig = {
-  serverExternalPackages: ["@electric-sql/pglite", "pg"],
+  serverExternalPackages: ["@electric-sql/pglite", "pg", "nodemailer"],
   outputFileTracingIncludes: { "/**": ["./drizzle/**/*"] },
   experimental: { serverActions: { bodySizeLimit: "5mb" } },
   async headers() {

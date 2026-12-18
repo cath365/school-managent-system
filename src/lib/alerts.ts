@@ -11,18 +11,19 @@ import { translator } from "@/lib/i18n";
 /** The heading of each kind, shown in the reader's language. */
 export const ALERT_KINDS = {
   message: "New message", homework: "New homework", exam: "New online exam", class: "You were given a class",
+  marked: "Homework marked", absent: "Absent from school", late: "Late to school", results: "Exam results are out", live: "New live class", material: "New study material",
+  invoice: "New school fees invoice", paid: "Payment received", behaviour: "Behaviour note", health: "Health visit", book: "Book borrowed", place: "Hostel or transport place",
   leave: "Leave request to answer", leaveYes: "Your leave was approved", leaveNo: "Your leave was turned down",
-  pay: "Payment to check", paid: "Payment received", payYes: "Your payment was confirmed", payNo: "Your payment was turned down",
+  pay: "Payment to check", payYes: "Your payment was confirmed", payNo: "Your payment was turned down",
   support: "Support message", school: "New school signed up",
 } as const;
 export type AlertKind = keyof typeof ALERT_KINDS;
 export const kindLabel = (k: string) => ALERT_KINDS[k as AlertKind] ?? "Notifications";
-type New = { userId: string | null | undefined; href: string };
+type New = { userId: string | null | undefined; href: string; title?: string };
 
 /** Records notifications and sends them to phones once the page has answered. Never stops the work that caused them. */
-export async function notify(db: DB, v: { schoolId: string; kind: AlertKind; title: string; from: string; skip?: string }, to: New[]) {
-  const rows = [...new Map(to.filter((x) => x.userId && x.userId !== v.skip).map((x) => [x.userId!, x.href])).entries()]
-    .map(([userId, href]) => ({ schoolId: v.schoolId, userId, kind: v.kind, title: v.title.slice(0, 200), fromName: v.from, href }));
+export async function notify(db: DB, v: { schoolId: string; kind: AlertKind; title?: string; from: string; skip?: string }, to: New[]) {
+  const rows = [...new Map(to.filter((x) => x.userId && x.userId !== v.skip).map((x) => ({ schoolId: v.schoolId, userId: x.userId!, kind: v.kind, title: (x.title ?? v.title ?? "").slice(0, 200), fromName: v.from, href: x.href })).map((x) => [`${x.userId}|${x.title}|${x.href}`, x])).values()];
   const ids: string[] = [];
   for (let i = 0; i < rows.length; i += 500) ids.push(...(await db.insert(s.alerts).values(rows.slice(i, i + 500)).returning({ id: s.alerts.id })).map((r) => r.id));
   // Runs after the answer is sent, so after the save is final. Outside a page (scripts, tests) there is nothing to run it.

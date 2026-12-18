@@ -8,6 +8,7 @@ import { UserError, action, audit, nextNumber, requireSchool, str, type Ctx } fr
 import { guard } from "@/lib/nav";
 import { payslipFor } from "@/lib/money";
 import { METHODS } from "@/lib/resources";
+import { dueText, tellFamily } from "@/lib/family";
 import { fmtMoney, isDay, isUuid, round2 } from "@/lib/format";
 
 const amount = (raw: string, what: string) => {
@@ -30,6 +31,8 @@ async function makeInvoice(ctx: Ctx, db: DB, v: { studentId: string; title: stri
   return inv;
 }
 
+const billed = (ctx: Ctx, db: DB, list: (typeof s.invoices.$inferSelect)[]) => tellFamily(db, { schoolId: ctx.sid, kind: "invoice", from: ctx.school.name, skip: ctx.user.id }, list.map((i) => ({ studentId: i.studentId, title: `${i.title}: ${fmtMoney(i.total, ctx.school.currency)}. ${dueText(i.dueOn, ctx.school.lang)}`, href: `/app/invoices/${i.id}` })));
+
 /** Bills every active student in a class from the fee structure. Students already billed are skipped, so running it twice is safe. */
 export const billClass = action(async (f) => {
   const ctx = await requireSchool(guard("invoices/new"));
@@ -45,7 +48,7 @@ export const billClass = action(async (f) => {
     const done = new Set((await db.select({ id: s.invoices.studentId }).from(s.invoices)
       .where(and(eq(s.invoices.schoolId, ctx.sid), eq(s.invoices.termId, termId), eq(s.invoices.title, title), eq(s.invoices.cancelled, false)))).map((r) => r.id));
     const todo = students.filter((x) => !done.has(x.id));
-    for (const x of todo) await makeInvoice(ctx, db, { studentId: x.id, title, termId, dueOn, discount: 0, items: fees });
+    const made: (typeof s.invoices.$inferSelect)[] = []; for (const x of todo) made.push(await makeInvoice(ctx, db, { studentId: x.id, title, termId, dueOn, discount: 0, items: fees })); await billed(ctx, db, made);
     if (todo.length) await audit({ ...ctx, db }, "Created invoices", `${title}: ${todo.length}`);
     return [todo.length, students.length - todo.length];
   });
@@ -70,7 +73,7 @@ export const billStudent = action(async (f) => {
   const [term] = await ctx.db.select().from(s.terms).where(and(eq(s.terms.schoolId, ctx.sid), eq(s.terms.isCurrent, true)));
   const inv = await ctx.db.transaction(async (tx) => {
     const db = tx as unknown as DB; const i = await makeInvoice(ctx, db, { studentId, title, termId: term?.id ?? null, dueOn, discount, items });
-    await audit({ ...ctx, db }, "Created an invoice", i.number); return i;
+    await billed(ctx, db, [i]); await audit({ ...ctx, db }, "Created an invoice", i.number); return i;
   });
   finish(); redirect(`/app/invoices/${inv.id}`);
 });
@@ -92,6 +95,7 @@ export const receivePayment = action(async (f) => {
       reference: str(f, "reference", 100) || null, paidOn, receivedBy: ctx.user.name,
     }).returning();
     await db.update(s.invoices).set({ paid: round2(inv.paid + sum) }).where(eq(s.invoices.id, id));
+    await tellFamily(db, { schoolId: ctx.sid, kind: "paid", from: ctx.school.name, skip: ctx.user.id }, [{ studentId: inv.studentId, title: `${fmtMoney(sum, ctx.school.currency)}, ${p.number}`, href: `/app/receipts/${p.id}` }]);
     await audit({ ...ctx, db }, "Received a payment", `${p.number}, ${fmtMoney(sum, ctx.school.currency)}`);
     return p;
   });

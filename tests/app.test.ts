@@ -277,7 +277,7 @@ test("homework, exams, classes and leave notify the right people, and only them"
   const leave = await saveRecord(asTess, R.leave, null, form({ kind: Object.keys(R.leave.fields.find((x) => x.name === "kind")!.options as any)[0], fromDay: "2026-07-03", toDay: "2026-07-04" })); assert.equal(await got(a.user), "leave");
   assert.equal(await got(tess), "class", "the person asking isn't rung"); assert.ok(leave.id); assert.equal(await got(stranger), "");
 
-  const seen = await A.unseen(db, kid.id, "fr"); assert.equal(seen.n, 2); assert.ok(seen.items.some((i) => i.kind === "Nouveau devoir" && i.title === "Maths: Page 4" && i.href === `/app/homework/${hw.id}`));
+  const seen = await A.unseen(db, kid.id, "fr"); assert.equal(seen.n, 2); assert.ok(seen.items.some((i) => i.kind === "Nouveau devoir" && i.title.startsWith("Maths: Page 4. Due date: ") && i.href === `/app/homework/${hw.id}`));
   await A.markSeen(db, mum.id, { ids: seen.items.map((i) => i.id) }); assert.equal((await A.unseen(db, kid.id, "en")).n, 2, "nobody can clear someone else's");
   await A.markSeen(db, kid.id, { href: `/app/homework/${hw.id}` }); assert.equal((await A.unseen(db, kid.id, "en")).n, 1); await A.markSeen(db, kid.id, {}); assert.equal((await A.unseen(db, kid.id, "en")).n, 1); await A.markSeen(db, kid.id, { all: true }); assert.equal((await A.unseen(db, kid.id, "en")).n, 0);
 });
@@ -333,4 +333,35 @@ test("SMS are counted as the networks count them, and numbers are written the in
   assert.equal(smsParts("é✓".repeat(35)), 1); assert.equal(smsParts("✓".repeat(71)), 2);
   assert.equal(smsNumber("0971 234 567"), "+260971234567"); assert.equal(smsNumber("+254 712 345678", "Zambia"), "+254712345678"); assert.equal(smsNumber("0712345678", "Kenya"), "+254712345678"); assert.equal(smsNumber("12345"), null); assert.equal(smsNumber(null), null);
   assert.equal(fillSms("Hi {parent}, {child} {nope}", { parent: "Mary", child: "Chanda" }), "Hi Mary, Chanda {nope}"); assert.equal(smsPrices(undefined, "ZMW")[1000], 300);
+});
+
+/* ------------------------------------------------------------- emails to parents */
+test("parents are emailed about their own children, once, and can stop it", async (t) => {
+  const { db, s, eq, a, b } = await world("rho", "sigma"); const { saveRecord } = await import("../src/lib/engine"); const { RESOURCES: R } = await import("../src/lib/resources"); const M = await import("../src/lib/mail");
+  const { mailServer, readMail } = await import("./mail-stub.mjs" as string); const got: any[] = []; const server = mailServer(got); await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); t.after(() => server.close()); const port = String(server.address().port);
+  const set = (o: Record<string, string>) => M.saveMailSettings(db, form({ service: "other", fromEmail: "school@mail.test", host: "127.0.0.1", port, password: "right", ...o }), "https://school.test");
+  const [cls, far] = await db.insert(s.classes).values([{ schoolId: a.sid, name: "One", level: 1 }, { schoolId: a.sid, name: "Far", level: 2 }]).returning(); const [maths] = await db.insert(s.subjects).values({ schoolId: a.sid, name: "Maths" }).returning();
+  const [mumUser] = await db.insert(s.users).values({ schoolId: a.sid, login: "mum@rho.test", name: "Mum", role: "parent", passwordHash: "x" }).returning();
+  const [mum, dad, none, gone] = await db.insert(s.parents).values([{ schoolId: a.sid, name: "Mum <b>", email: "mum@rho.test", userId: mumUser.id }, { schoolId: a.sid, name: "Dad", email: "dad@rho.test" }, { schoolId: a.sid, name: "No Email", phone: "1" }, { schoolId: a.sid, name: "Gone", email: "gone@rho.test" }]).returning();
+  const kid = (n: number, name: string, classId: string, parentId: string) => ({ schoolId: a.sid, admissionNo: `${n}`, firstName: name, lastName: "X", classId, parentId, admittedOn: "2026-01-01" });
+  const [ann] = await db.insert(s.students).values([kid(1, "Ann", cls.id, mum.id), kid(2, "Ben", cls.id, mum.id), kid(3, "Cat", cls.id, dad.id), kid(4, "Dan", far.id, none.id), kid(5, "Eve", far.id, gone.id)] as any).returning();
+  const homework = (title: string, classId = cls.id) => saveRecord(a, R.homework, null, form({ classId, subjectId: maths.id, title, dueOn: "2026-07-01", maxMarks: "20" })); const waiting = async () => (await db.select().from(s.emails).where(eq(s.emails.status, "queued"))).length;
+
+  await homework("Before set-up"); assert.equal(await waiting(), 0, "nothing is kept while email is off");
+  await assert.rejects(set({ password: "wrong" }), /did not accept the user name and password/); assert.equal(await M.mailSettings(db), null, "a wrong password isn't saved"); await set({}); assert.equal(got.length, 1, "the test email arrived"); got.length = 0;
+  await assert.rejects(set({ password: "", host: "localhost" }), /Enter the password/, "the saved password isn't given to another server");
+
+  const hw = await homework("Page 4"); assert.equal(await waiting(), 2); await M.sendQueue(db); const mails: any[] = got.map(readMail); assert.deepEqual(mails.map((m) => m.to[0]).sort(), ["dad@rho.test", "mum@rho.test"]);
+  const toMum = mails.find((m) => m.to[0] === "mum@rho.test")!; const toDad = mails.find((m) => m.to[0] === "dad@rho.test")!;
+  assert.equal(toMum.subject, "New homework: Ann, Ben", "two children in one class are one email"); assert.match(toMum.text, /Maths: Page 4/); assert.ok(toMum.text.includes(`https://school.test/app/homework/${hw.id}`)); assert.match(toMum.from, /rho/); assert.ok(!toMum.html.includes("<b>"), "names can't add web code");
+  assert.ok(!toDad.text.includes("/app/homework"), "no link without a login"); assert.match(toDad.text, /Ask the school for a login/); await M.sendQueue(db); assert.equal(got.length, 2, "nothing is sent twice"); got.length = 0;
+
+  // Health stays private, several things become one email, and a fixed record stays quiet
+  const ill = await saveRecord(a, R.health, null, form({ studentId: ann.id, day: "2026-06-01", complaint: "Secret illness" })); await saveRecord(a, R.behaviour, null, form({ studentId: ann.id, kind: "praise", title: "Helped a friend", day: "2026-06-01" })); await saveRecord(a, R.health, ill.id, form({ studentId: ann.id, day: "2026-06-01", complaint: "Other" }));
+  await M.sendQueue(db); assert.equal(got.length, 1); const two = readMail(got[0]); assert.equal(two.subject, "News about Ann (2)"); assert.match(two.text, /Helped a friend/); assert.ok(!/Secret illness/.test(got[0].raw + two.text + two.html)); got.length = 0;
+
+  await homework("For Far", far.id); assert.equal(await waiting(), 1, "a parent without an address is skipped"); await M.sendQueue(db); const [lost] = await db.select().from(s.emails).where(eq(s.emails.parentId, gone.id)); assert.equal(lost.status, "failed", "a dead address isn't tried for ever"); assert.equal(got.length, 0);
+  await db.update(s.parents).set({ emailOff: true }).where(eq(s.parents.id, mum.id)); await homework("After stopping"); await M.sendQueue(db); assert.deepEqual(got.map((m) => m.to[0]), ["dad@rho.test"]); got.length = 0;
+  await saveRecord(a, R.parents, mum.id, form({ name: "Mum", relation: "mother", email: "new@rho.test" })); assert.equal((await db.select().from(s.parents).where(eq(s.parents.id, mum.id)))[0].emailOff, false, "a new address starts with emails on");
+  await db.update(s.schools).set({ emailParents: false }).where(eq(s.schools.id, a.sid)); await homework("School switched off"); assert.equal(await waiting(), 0); assert.equal((await db.select().from(s.emails).where(eq(s.emails.schoolId, b.sid))).length, 0);
 });

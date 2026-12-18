@@ -6,8 +6,9 @@ import { s, type DB } from "@/db";
 import { UserError, nextNumber } from "@/lib/core";
 import type { Cycle } from "@/lib/access";
 import { periodFor } from "@/lib/rent";
-import { today } from "@/lib/format";
+import { fmtMoney, today } from "@/lib/format";
 import { notify, notifyOwners, notifyRoles } from "@/lib/alerts";
+import { tellFamily } from "@/lib/family";
 
 /* Mobile money: a payment request goes to the payer's phone, they enter their PIN, and the money is recorded by itself.
    Schools use it for school fees (their own account) and the platform owner for rent (the account with no school). */
@@ -397,6 +398,7 @@ async function settleOnce(db: DB, id: string, outcome: { paid: boolean; receipt?
       const [inv] = await t.select().from(s.invoices).where(and(eq(s.invoices.id, m.invoiceId!), eq(s.invoices.schoolId, m.schoolId))).for("update");
       const [p] = await t.insert(s.payments).values({ schoolId: m.schoolId, invoiceId: inv.id, studentId: inv.studentId, number: await nextNumber(t, m.schoolId, "receipt", "RCT-"), amount: m.amount, method: how, reference, paidOn: today(school.timezone), receivedBy: outcome.by?.name ?? via }).returning();
       await t.update(s.invoices).set({ paid: sql`${s.invoices.paid} + ${m.amount}` }).where(eq(s.invoices.id, inv.id));
+      await tellFamily(t, { schoolId: m.schoolId, kind: "paid", from: school.name, skip: m.userId ?? undefined }, [{ studentId: inv.studentId, title: `${fmtMoney(m.amount, m.currency)}, ${p.number}`, href: `/app/receipts/${p.id}` }]);
       await log("Received a payment", `${p.number}, ${m.currency} ${m.amount} by ${card ? "card" : "mobile money"}${m.provider === "flutterwave" ? ` through Flutterwave (the payer also paid ${m.currency} ${m.fee} fee)` : ""}`);
       const [r] = await t.update(s.momoPayments).set({ ...done, status: "paid", paymentId: p.id }).where(eq(s.momoPayments.id, id)).returning(); fresh.add(r); return r;
     }

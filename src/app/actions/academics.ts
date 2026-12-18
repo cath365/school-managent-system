@@ -6,8 +6,9 @@ import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { s, type DB } from "@/db";
 import { UserError, action, audit, requireSchool, saveFile, str, teacherClassIds, type Ctx, leadClassIds } from "@/lib/core";
 import { guard } from "@/lib/nav";
-import { isDay, isUuid } from "@/lib/format";
+import { addDays, fmtDay, isDay, isUuid } from "@/lib/format";
 import { deleteFiles } from "@/lib/storage";
+import { tellFamily } from "@/lib/family";
 
 async function checkClass(ctx: Ctx, id: string) {
   if (!isUuid(id)) throw new UserError("Choose a class.");
@@ -26,7 +27,10 @@ export const saveAttendance = action(async (f) => {
   const students = await ctx.db.select({ id: s.students.id }).from(s.students).where(and(eq(s.students.schoolId, ctx.sid), eq(s.students.classId, cls.id), eq(s.students.status, "active")));
   const rows = students.flatMap(({ id }) => { const status = str(f, `s_${id}`, 10); return STATUSES.includes(status) ? [{ schoolId: ctx.sid, studentId: id, classId: cls.id, day, status, note: str(f, `n_${id}`, 200) || null }] : []; });
   if (!rows.length) throw new UserError("Mark at least one student.");
+  const before = new Map((await ctx.db.select({ id: s.attendance.studentId, status: s.attendance.status }).from(s.attendance).where(and(eq(s.attendance.schoolId, ctx.sid), eq(s.attendance.day, day), inArray(s.attendance.studentId, rows.map((r) => r.studentId))))).map((r) => [r.id, r.status]));
   await ctx.db.insert(s.attendance).values(rows).onConflictDoUpdate({ target: [s.attendance.studentId, s.attendance.day], set: { status: sql`excluded.status`, note: sql`excluded.note`, classId: sql`excluded.class_id` } });
+  // Parents hear about a missing or late child once, and not about registers filled in long after the day
+  if (day >= addDays(ctx.today, -3)) for (const kind of ["absent", "late"] as const) await tellFamily(ctx.db, { schoolId: ctx.sid, kind, from: ctx.user.name, skip: ctx.user.id }, rows.filter((r) => r.status === kind && before.get(r.studentId) !== kind).map((r) => ({ studentId: r.studentId, title: [fmtDay(day, ctx.school.lang), r.note].filter(Boolean).join(": "), href: "/app/attendance" })));
   await audit(ctx, "Took attendance", `${cls.name}, ${day}`); revalidatePath("/app", "layout");
   if (day === ctx.today) await smsAbsence(ctx.db, ctx.sid, rows.filter((r) => r.status === "absent").map((r) => r.studentId), day).catch((e) => console.error("absence sms", e));
   return { ok: `Attendance saved for ${rows.length} students.` };
@@ -134,6 +138,7 @@ export const gradeHomework = action(async (f) => {
   const raw = str(f, "marks", 8); const marks = raw ? Number(raw) : null;
   if (marks !== null && !(marks >= 0 && marks <= r.a.maxMarks)) throw new UserError(`Enter a mark from 0 to ${r.a.maxMarks}.`);
   await ctx.db.update(s.submissions).set({ marks, feedback: str(f, "feedback", 2000) || null }).where(eq(s.submissions.id, id));
+  if (marks !== null && marks !== r.sub.marks) await tellFamily(ctx.db, { schoolId: ctx.sid, kind: "marked", from: ctx.user.name, skip: ctx.user.id, student: true }, [{ studentId: r.sub.studentId, title: `${r.a.title}: ${marks} / ${r.a.maxMarks}`, href: `/app/homework/${r.a.id}/submissions` }]);
   revalidatePath("/app/homework", "layout"); return { ok: "Saved." };
 });
 

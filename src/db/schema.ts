@@ -59,6 +59,7 @@ export const schools = pgTable("schools", {
   sms: jsonb("sms").$type<Record<string, unknown>>().notNull().default({}), // messages that go out by themselves: lib/sms.ts smsAuto
   stamp: jsonb("stamp").$type<Record<string, unknown>>().notNull().default({}), // the date stamp: lib/stamp.ts
   site: jsonb("site").$type<Record<string, unknown>>().notNull().default({}), // the school's own website: lib/site.ts
+  emailParents: boolean("email_parents").notNull().default(true), // news about their children
   trialEndsAt: timestamp("trial_ends_at", { withTimezone: true }).notNull(),
   paidUntil: timestamp("paid_until", { withTimezone: true }),
   planId: uuid("plan_id").references(() => plans.id, { onDelete: "set null" }),
@@ -253,6 +254,7 @@ export const parents = pgTable("parents", {
   userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
   name: text("name").notNull(), relation: text("relation").notNull().default("parent"),
   phone: text("phone"), email: text("email"), occupation: text("occupation"), address: text("address"),
+  emailOff: boolean("email_off").notNull().default(false), emailToken: uuid("email_token").notNull().defaultRandom(), // the token is the secret part of the "stop these emails" link
 }, bySchool("parents"));
 
 export const studentCategories = pgTable("student_categories", {
@@ -643,3 +645,21 @@ export const visits = pgTable("visits", {
   visitor: text("visitor").notNull(), country: text("country"), device: text("device").notNull(), source: text("source").notNull(),
 }, (t) => [index("visits_day_idx").on(t.day), index("visits_school_idx").on(t.schoolId, t.day)]);
 export const pushKeys = pgTable("push_keys", { id: integer("id").primaryKey().default(1), publicKey: text("public_key").notNull(), privateKey: text("private_key").notNull() });
+
+/* ---------------------------------------------------------------- emails to parents */
+
+/** The one mail account the whole system sends from. Set up by the platform owner. */
+export const mailSettings = pgTable("mail_settings", {
+  id: integer("id").primaryKey().default(1), enabled: boolean("enabled").notNull().default(false),
+  service: text("service").notNull(), fromEmail: text("from_email").notNull(), host: text("host").notNull(), port: integer("port").notNull(),
+  username: text("username").notNull(), password: text("password").notNull(), site: text("site").notNull(), // this site's address, for links
+  error: text("error"), updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+/** News waiting to be emailed, and what was sent in the last 90 days. */
+export const emails = pgTable("emails", {
+  ...base(), parentId: uuid("parent_id").notNull().references(() => parents.id, { onDelete: "cascade" }), toEmail: text("to_email").notNull(),
+  kind: text("kind").notNull(), child: text("child").notNull(), title: text("title").notNull(), fromName: text("from_name"), href: text("href").notNull(),
+  status: text("status").notNull().default("queued"), // queued | sending | sent | failed
+  tries: integer("tries").notNull().default(0), error: text("error"),
+  claimedAt: timestamp("claimed_at", { withTimezone: true }), sentAt: timestamp("sent_at", { withTimezone: true }),
+}, (t) => [index("emails_status_idx").on(t.status, t.createdAt), index("emails_school_idx").on(t.schoolId, t.createdAt), index("emails_parent_idx").on(t.parentId)]);

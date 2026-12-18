@@ -46,7 +46,7 @@ const me = Math.random().toString(36).slice(2);
 /** With several tabs open only one of them rings. */
 function ringOnce() {
   if (get("mute") === "1") return; const [who, at] = (get("ring") ?? "").split("|"); if (who !== me && Date.now() - Number(at) < 6000) return;
-  put("ring", `${me}|${Date.now()}`); ring(); try { navigator.vibrate?.([300, 150, 300]); } catch { /* not a phone */ }
+  put("ring", `${me}|${Date.now()}`); ring(); try { if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.([300, 150, 300]); } catch { /* not a phone */ }
 }
 
 /* --------------------------------------------------------------- phones, site closed */
