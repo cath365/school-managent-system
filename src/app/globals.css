@@ -170,3 +170,6 @@ footer.foot .row { gap: 1rem; }
 @media (max-width: 900px) { .place-grid { grid-template-columns: minmax(0, 1fr); } .place-paper { padding: .5rem; } }
 .stamp-big { position: relative; overflow: hidden; } .stamp-sample { position: absolute; inset: 0; display: grid; place-items: center; font-size: 3.4rem; font-weight: 900; letter-spacing: .2em; color: #7a849666; transform: rotate(-24deg); pointer-events: none; } .stamp-big.ended .dstamp { filter: grayscale(1); opacity: .45; } @media print { .stamp-big.ended { display: none; } }
 .sms-preview { background: #eef6f0; border-radius: 14px 14px 14px 4px; padding: .7rem .9rem; display: grid; gap: .25rem; max-width: 32rem; } .sms-preview p { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* the owner's setup guide on the dashboard */
+.guide > details > summary { display: flex; align-items: center; gap: .8rem; cursor: pointer; list-style: none; } .guide > details > summary::-webkit-details-marker { display: none; } .guide > details > summary h2 { margin: 0; }
+.guide-step { border-top: 1px solid var(--line); padding-top: .7rem; } .guide-step > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; } .guide-step > div { padding: .6rem 0 .2rem 1.4rem; } .guide-step code { font-size: .85em; background: var(--soft); padding: 0 .3rem; border-radius: 4px; }
