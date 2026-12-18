@@ -1,6 +1,8 @@
 "use client";
 import { memo, useDeferredValue, useState, type ReactNode } from "react";
 import { ActionForm, Submit } from "./client";
+import { PayNow, type PayNowWords } from "./pay-now";
+import type { PayNowData } from "@/lib/purchases";
 import { Certificate, type CertWords, type PaperSchool } from "./certificate";
 import { ReportCard, type ReportData, type ReportWords } from "./report-card";
 import type { FormState } from "@/lib/core";
@@ -15,7 +17,7 @@ function Colors({ value, set, names, label }: { value: string; set: (x: string) 
 const Small = memo(Certificate); const SmallReport = memo(ReportCard);
 
 export type CertRow = { id?: string; name: string; heading: string; body: string; signatory: string; signatory2: string; template: string; color: string; options: CertOptions };
-export type Shop = { prices: Record<string, number>; pack: number; owned: string[]; waiting: string[]; pay: { label: string; numbers: string; name: string }[]; howToPay: string };
+export type Shop = { prices: Record<string, number>; pack: number; owned: string[]; waiting: string[]; pay: { label: string; numbers: string; name: string }[]; howToPay: string; now?: { data: PayNowData; phone: Action; card: Action; w: PayNowWords; back: string } };
 type CertStudioProps = { action: Action; buy: Action; upload: (f: FormData) => Promise<{ id?: string; error?: string }>; row: CertRow; school: PaperSchool; vars: Record<string, string>; words: CertWords; templates: Named; about: Named; premium: { key: string; label: string; about: string; color: string }[]; colors: Named; metals: Named; letters: Named; wording: { key: string; name: string; heading: string; body: string; template: string }[]; t: Named; cancel: string; shop: Shop; money: Named; marks: { looks: Named; sizes: Named } };
 
 /** Phone photos are large: a copy is made small enough to send. Signatures and stamps keep their see-through background. */
@@ -40,6 +42,7 @@ export function CertStudio({ action, buy, upload, row, school, vars, words, temp
   const left = Object.keys(shop.prices).length - shop.owned.length;
   return <div className="stack">
     {prem && !mine && <section className="card stack buy" id="buy"><div className="row between"><div><span className="badge warn">{t.premium}</span><h2 style={{ marginTop: ".4rem" }}>{prem.label}: {money[prem.key]}</h2><p className="muted small">{t.buyOnce}</p></div>{left > 1 && <p className="pack"><b>{t.all}: {money.all}</b><br /><span className="small muted">{t.allSave}</span></p>}</div>
+      {shop.now && !shop.waiting.includes(prem.key) && !shop.waiting.includes("all") && (shop.now.data.networks.length > 0 || shop.now.data.card) && <><PayNow key={prem.key} data={shop.now.data} phone={shop.now.phone} card={shop.now.card} item={prem.key} choices={[{ id: prem.key, label: `${prem.label}, ${money[prem.key]}` }, ...(left > 1 ? [{ id: "all", label: `${t.all}, ${money.all}` }] : [])]} back={shop.now.back.endsWith("/new") ? `${shop.now.back}?design=${prem.key}` : shop.now.back} w={shop.now.w} /><h3>{shop.now.w.other}</h3></>}
       {shop.waiting.includes(prem.key) || shop.waiting.includes("all") ? <p className="note">{t.checking}</p> : <ActionForm action={buy} resetOnOk><p>{t.payHow}</p>{shop.pay.length > 0 && <dl className="facts">{shop.pay.map((p) => <div key={p.label}><dt>{p.label}</dt><dd>{p.numbers}{p.name && <><br /><span className="muted small">{p.name}</span></>}</dd></div>)}</dl>}{shop.howToPay && <p className="pre small">{shop.howToPay}</p>}
         <div className="fields"><div><label htmlFor="b-item">{t.buyWhat}</label><select id="b-item" name="item" defaultValue={prem.key}><option value={prem.key}>{prem.label}, {money[prem.key]}</option>{left > 1 && <option value="all">{t.all}, {money.all}</option>}</select></div><div><label htmlFor="b-ref">{t.reference}<span className="req" aria-hidden> *</span></label><input id="b-ref" name="reference" required maxLength={100} /><p className="hint">{t.referenceHint}</p></div><div><label htmlFor="b-proof">{t.proof}</label><input id="b-proof" type="file" name="proof" accept="image/*,application/pdf" /></div></div><div><Submit>{t.send}</Submit></div></ActionForm>}</section>}
     <ActionForm action={action} className="studio"><input type="hidden" name="_res" value="certificates" /><input type="hidden" name="_id" value={row.id ?? ""} /><input type="hidden" name="options" value={JSON.stringify(prem ? o : markOnly(o))} />

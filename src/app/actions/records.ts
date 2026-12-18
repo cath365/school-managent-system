@@ -8,6 +8,10 @@ import { notify } from "@/lib/alerts";
 import { checkStudentLimit, deleteRecord, freeNumber, openResource, saveRecord } from "@/lib/engine";
 import { isUuid, today } from "@/lib/format";
 import { addDepartments } from "@/lib/setup";
+import { translator } from "@/lib/i18n";
+import { sendSms } from "@/lib/sms";
+import { fillSms, smsNumber } from "@/lib/sms-count";
+import { siteUrl } from "@/lib/social";
 
 async function open(f: FormData) {
   const o = await openResource(str(f, "_res", 40), "add");
@@ -42,21 +46,22 @@ async function loginFor(ctx: Ctx, kind: string, id: string) {
     if (r.status !== "active") throw new UserError("This person has left. Set them to Active first.");
     const login = r.email ?? r.phone; if (!login && !r.userId) throw new UserError("Add an email or phone number first. It becomes their login.");
     const out = await issueLogin(ctx, { userId: r.userId, login: login ?? "", name: `${r.firstName} ${r.lastName}`, role: r.role });
-    await db.update(s.staff).set({ userId: out.userId }).where(eq(s.staff.id, id)); return out;
+    await db.update(s.staff).set({ userId: out.userId }).where(eq(s.staff.id, id)); return { ...out, name: `${r.firstName} ${r.lastName}`, phone: r.phone };
   }
   if (kind === "parents") {
     const [r] = await db.select().from(s.parents).where(and(eq(s.parents.id, id), eq(s.parents.schoolId, sid)));
     if (!r) throw new UserError("This record no longer exists.");
     const login = r.email ?? r.phone; if (!login && !r.userId) throw new UserError("Add an email or phone number first. It becomes their login.");
     const out = await issueLogin(ctx, { userId: r.userId, login: login ?? "", name: r.name, role: "parent" });
-    await db.update(s.parents).set({ userId: out.userId }).where(eq(s.parents.id, id)); return out;
+    await db.update(s.parents).set({ userId: out.userId }).where(eq(s.parents.id, id)); return { ...out, name: r.name, phone: r.phone };
   }
   if (kind === "students") {
     const [r] = await db.select().from(s.students).where(and(eq(s.students.id, id), eq(s.students.schoolId, sid)));
     if (!r) throw new UserError("This record no longer exists.");
     if (r.status !== "active") throw new UserError("Only active students can have a login.");
     const out = await issueLogin(ctx, { userId: r.userId, login: `${r.admissionNo}@${ctx.school.slug}`.replace(/\s+/g, ""), name: `${r.firstName} ${r.lastName}`, role: "student" });
-    await db.update(s.students).set({ userId: out.userId }).where(eq(s.students.id, id)); return out;
+    await db.update(s.students).set({ userId: out.userId }).where(eq(s.students.id, id)); const [p] = !r.phone && r.parentId ? await db.select({ phone: s.parents.phone }).from(s.parents).where(and(eq(s.parents.id, r.parentId), eq(s.parents.schoolId, sid))) : [];
+    return { ...out, name: `${r.firstName} ${r.lastName}`, phone: r.phone || p?.phone || null }; // a child without a phone: to the parent
   }
   throw new UserError("That page doesn't exist.");
 }
@@ -68,9 +73,21 @@ export const giveLogin = action(async (f) => {
   }
   const out = await loginFor(ctx, str(f, "kind", 20), str(f, "id", 40));
   await audit(ctx, "Created or reset a login", out.login);
+  const sms = f.get("sms") === "on" ? await loginBySms(ctx, out) : null;
   revalidatePath("/app", "layout");
-  return { secret: { login: out.login, password: out.password } };
+  return { secret: { login: out.login, password: out.password }, ...sms };
 });
+/** Sends the new login to the person's phone. The list of sent messages keeps it without the password.
+    If it can't go, the login is still made and shown, with the reason. */
+async function loginBySms(ctx: Ctx, out: { login: string; password: string; name: string; phone: string | null }) {
+  if (!out.phone) return { error: "There is no phone number, so it was not sent by SMS." };
+  if (!smsNumber(out.phone, ctx.school.country)) return { error: "This phone number can't receive SMS, so it was not sent by SMS." };
+  const t = translator(ctx.school.lang); const v = { school: ctx.school.name, name: out.name, login: out.login, site: `${(await siteUrl()).replace(/^https?:\/\//, "")}/login` };
+  const text = t("{school}: a login for {name}. Login: {login} Password: {password} Sign in at {site} and choose your own password.");
+  try { await sendSms(ctx.db, ctx.school, [{ to: out.phone, kind: "login", body: fillSms(text, { ...v, password: out.password }), shown: fillSms(text, { ...v, password: "******" }) }], ctx.user.name); }
+  catch (e) { if (e instanceof UserError) return { error: `${ctx.t("It was not sent by SMS")}: ${ctx.t(e.message)}` }; throw e; }
+  return { ok: "It was also sent by SMS." };
+}
 export const toggleLogin = action(async (f) => {
   const ctx = await requireSchool({ roles: ["admin"] }); const id = str(f, "id", 40);
   if (!isUuid(id) || id === ctx.user.id) throw new UserError("You can't switch off your own login.");

@@ -365,3 +365,32 @@ test("parents are emailed about their own children, once, and can stop it", asyn
   await saveRecord(a, R.parents, mum.id, form({ name: "Mum", relation: "mother", email: "new@rho.test" })); assert.equal((await db.select().from(s.parents).where(eq(s.parents.id, mum.id)))[0].emailOff, false, "a new address starts with emails on");
   await db.update(s.schools).set({ emailParents: false }).where(eq(s.schools.id, a.sid)); await homework("School switched off"); assert.equal(await waiting(), 0); assert.equal((await db.select().from(s.emails).where(eq(s.emails.schoolId, b.sid))).length, 0);
 });
+
+test("a design, the date stamp or SMS paid by phone or card open by themselves, once", async () => {
+  const { db, s, eq, a } = await world("omicron", "pi"); const M = await import("../src/lib/momo"); const { smsLeft } = await import("../src/lib/sms");
+  const buy = async (item: string, provider = "practice") => (await db.insert(s.momoPayments).values({ schoolId: a.sid, kind: "purchase", item, provider, phone: "260971234567", amount: 300, currency: "ZMW", token: M.newToken() }).returning())[0];
+  assert.equal(await smsLeft(db, a.sid), 0); const m = await buy("sms-1000");
+  await M.settle(db, m.id, { paid: true, receipt: "MP1" }); await M.settle(db, m.id, { paid: true, receipt: "MP1" }); // a second report of the same payment
+  const rows = await db.select().from(s.designPurchases).where(eq(s.designPurchases.schoolId, a.sid));
+  assert.equal(rows.length, 1); assert.equal(rows[0].status, "approved", "nobody has to confirm it"); assert.equal(rows[0].item, "sms-1000"); assert.ok(rows[0].decidedAt);
+  assert.equal(await smsLeft(db, a.sid), 1000); assert.equal((await db.select().from(s.momoPayments).where(eq(s.momoPayments.id, m.id)))[0].purchaseId, rows[0].id);
+  const no = await buy("stamp"); await M.settle(db, no.id, { paid: false, message: "Declined" });
+  assert.equal((await db.select().from(s.designPurchases).where(eq(s.designPurchases.schoolId, a.sid))).length, 1, "a refused payment opens nothing");
+  const card = await buy("prestige", "stripe"); await M.settle(db, card.id, { paid: true }); const [r] = await db.select().from(s.designPurchases).where(eq(s.designPurchases.item, "prestige"));
+  assert.equal(r.method, "card"); assert.equal(M.purchasePage("sms-200"), "/app/sms"); assert.equal(M.purchasePage("stamp"), "/app/date-stamp"); assert.equal(M.purchasePage("prestige"), "/app/certificates");
+  assert.equal(M.toOwner("purchase"), true); assert.equal(M.toOwner("rent"), true); assert.equal(M.toOwner("fee"), false);
+});
+
+test("a login sent by SMS reaches the phone, and the list of sent messages hides the password", async (t) => {
+  const http = await import("node:http"); const got: any[] = [];
+  const server = http.createServer((req, res) => { let raw = ""; req.on("data", (c) => (raw += c)); req.on("end", () => { got.push({ auth: req.headers.authorization, ...JSON.parse(raw) }); res.writeHead(201, { "Content-Type": "application/json" }); res.end(JSON.stringify({ id: `msg_${got.length}`, status: "queued", channel: "sms" })); }); });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); t.after(() => { server.close(); delete process.env.ZAMBOX_API_KEY; delete process.env.SMS_TEST_URL; delete process.env.ZAMBOX_SENDER; });
+  process.env.SMS_TEST_URL = `http://127.0.0.1:${(server.address() as any).port}`; process.env.ZAMBOX_API_KEY = "omk_test_abc"; process.env.ZAMBOX_SENDER = "SCHOOLDESK";
+  const { db, s, eq, a } = await world("tau", "upsilon"); const { sendSms } = await import("../src/lib/sms");
+  await db.insert(s.designPurchases).values({ schoolId: a.sid, item: "sms-200", amount: 70, currency: "ZMW", method: "mobile", reference: "x", status: "approved", decidedAt: new Date() });
+  const n = await sendSms(db, { id: a.sid, country: "Zambia" }, [{ to: "0971 234 567", kind: "login", body: "Login: kid@a Password: Secret-123", shown: "Login: kid@a Password: ******" }], "Admin");
+  assert.equal(n, 1); assert.equal(got.length, 1); assert.equal(got[0].body, "Login: kid@a Password: Secret-123", "the phone gets the real password");
+  assert.equal(got[0].to, "+260971234567"); assert.equal(got[0].senderId, "SCHOOLDESK"); assert.equal(got[0].auth, "Bearer omk_test_abc");
+  const [row] = await db.select().from(s.smsMessages).where(eq(s.smsMessages.schoolId, a.sid));
+  assert.equal(row.body, "Login: kid@a Password: ******"); assert.ok(!JSON.stringify(row).includes("Secret-123"), "the password is kept nowhere"); assert.equal(row.status, "sent"); assert.equal(row.outsideId, "msg_1");
+});

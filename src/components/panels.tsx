@@ -7,13 +7,22 @@ import { Badge, Table } from "./ui";
 import type { Ctx } from "@/lib/core";
 import { fmtDay, fmtMoney, fmtMoment } from "@/lib/format";
 import { invoiceState } from "@/lib/money";
+import { smsLeft, smsMode } from "@/lib/sms";
+import { smsNumber } from "@/lib/sms-count";
 
 export async function LoginPanel({ ctx, kind, row }: { ctx: Ctx; kind: "staff" | "students" | "parents"; row: any }) {
   const { t } = ctx; if (ctx.role !== "admin" && !(ctx.role === "teacher" && kind === "students")) return null;
   const [u] = row.userId ? await ctx.db.select().from(s.users).where(and(eq(s.users.id, row.userId), eq(s.users.schoolId, ctx.sid))) : [];
+  // The login can also go to the phone by SMS: the person's own, or for a child without one, the parent's.
+  const texts = smsMode() !== "off";
+  const [p] = texts && kind === "students" && !row.phone && row.parentId ? await ctx.db.select({ phone: s.parents.phone }).from(s.parents).where(and(eq(s.parents.id, row.parentId), eq(s.parents.schoolId, ctx.sid))) : [];
+  const phone = texts ? smsNumber(row.phone || p?.phone, ctx.school.country) : null; const left = phone ? await smsLeft(ctx.db, ctx.sid) : 0;
   return <section className="card stack"><h2>{t("Login")}</h2>
     {u ? <p>{t("Signs in as")} <b>{u.login}</b>. {u.lastLoginAt ? `${t("Last sign-in")}: ${fmtMoment(u.lastLoginAt, ctx.tz, ctx.lang)}` : t("Hasn't signed in yet.")}</p> : <p className="muted">{t("This person can't sign in yet.")}</p>}
-    <ActionForm action={giveLogin} confirm={u ? t("Give this person a new password? The old one stops working.") : undefined}><input type="hidden" name="kind" value={kind} /><input type="hidden" name="id" value={row.id} /><div><Submit className="btn">{t(u ? "Give a new password" : "Create login")}</Submit></div></ActionForm>
+    <ActionForm action={giveLogin} confirm={u ? t("Give this person a new password? The old one stops working.") : undefined}><input type="hidden" name="kind" value={kind} /><input type="hidden" name="id" value={row.id} />
+      {phone && (left > 0 ? <label className="check"><input type="checkbox" name="sms" defaultChecked /> {t("Also send it by SMS to")} {phone.replace(/^\+?/, "+")}{p && ` (${t("the parent")})`} <span className="muted small">{left} {t("SMS left")}</span></label>
+        : <p className="muted small">{t("To send logins by SMS too, the school needs SMS.")} {ctx.role === "admin" && <Link href="/app/sms#buy">{t("Buy SMS")}</Link>}</p>)}
+      <div><Submit className="btn">{t(u ? "Give a new password" : "Create login")}</Submit></div></ActionForm>
   </section>;
 }
 

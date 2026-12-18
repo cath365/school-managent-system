@@ -9,6 +9,10 @@ import { periodFor } from "@/lib/rent";
 import { fmtMoney, today } from "@/lib/format";
 import { notify, notifyOwners, notifyRoles } from "@/lib/alerts";
 import { tellFamily } from "@/lib/family";
+import { designName } from "@/lib/papers";
+
+/** The page where a school buys this item, and sees it once it is paid. */
+export const purchasePage = (item: string) => (item.startsWith("sms-") ? "/app/sms" : item === "stamp" ? "/app/date-stamp" : "/app/certificates");
 
 /* Mobile money: a payment request goes to the payer's phone, they enter their PIN, and the money is recorded by itself.
    Schools use it for school fees (their own account) and the platform owner for rent (the account with no school). */
@@ -89,10 +93,12 @@ export async function saveAccount(db: DB, schoolId: string | null, f: FormData) 
 
 /* The platform owner can use several services side by side: one account for each, all without a school.
    An account may hold only the number schools send money to, or also the keys for automatic requests. */
-export const OWNER_SERVICES = ["mtn", "airtel", "mpesa"] as const;
+export const OWNER_SERVICES = ["lenco", "mtn", "airtel", "mpesa"] as const;
 export type OwnerService = (typeof OWNER_SERVICES)[number];
 /** Filled in for the owner to start with. These alone don't count as keys. */
-export const STARTING: Record<OwnerService, Record<string, string>> = { mtn: { environment: "mtnzambia", currency: "ZMW", countryCode: "260" }, airtel: { country: "ZM", currency: "ZMW", countryCode: "260" }, mpesa: {} };
+export const STARTING: Record<OwnerService, Record<string, string>> = { lenco: {}, mtn: { environment: "mtnzambia", currency: "ZMW", countryCode: "260" }, airtel: { country: "ZM", currency: "ZMW", countryCode: "260" }, mpesa: {} };
+/** What the owner pays for: rent and purchases go to the owner's accounts, school fees to the school's own. */
+export const toOwner = (kind: string) => kind !== "fee";
 /** Pretend payments are only for trying the system out on your own computer. Online they would give schools free time. */
 export const pretendAllowed = () => !process.env.DATABASE_URL;
 export const hasKeys = (a: Account | null): a is Account & { provider: Provider } => ready(a) && PROVIDERS[a.provider].settings.every((x) => x.optional || !!a.settings[x.key]);
@@ -272,7 +278,7 @@ export const ownerCardKey = () => process.env.STRIPE_SECRET_KEY || null;
 export const isTestKey = (key: string | null | undefined) => !!key && /^(sk|rk)_test_/.test(key);
 /** The key schools can pay rent with now, or null. A test key doesn't count online: its test cards would give free time. */
 export const rentCardKey = () => { const k = ownerCardKey(); return k && (!isTestKey(k) || pretendAllowed()) ? k : null; };
-export async function cardKeyFor(db: DB, kind: string, schoolId: string) { return kind === "rent" ? ownerCardKey() : (await momoAccount(db, schoolId))?.cardKey ?? null; }
+export async function cardKeyFor(db: DB, kind: string, schoolId: string) { return toOwner(kind) ? ownerCardKey() : (await momoAccount(db, schoolId))?.cardKey ?? null; }
 function stripeFor(key: string) {
   const fake = process.env.MOMO_TEST_URL ? new URL(process.env.MOMO_TEST_URL) : null; // automatic tests only
   return new Stripe(key, { maxNetworkRetries: 1, timeout: 25_000, ...(fake && { host: fake.hostname, port: fake.port, protocol: "http" as const }) });
@@ -380,7 +386,9 @@ async function tell(db: DB, m: typeof s.momoPayments.$inferSelect, outcome: { pa
   if (!outcome.paid) return;
   if (m.kind === "fee") return notifyRoles(db, { schoolId: m.schoolId, kind: "paid", title: money, from: m.userName ?? "" }, ["admin", "accountant"], invoice);
   const [school] = await db.select({ name: s.schools.name }).from(s.schools).where(eq(s.schools.id, m.schoolId));
-  return notifyOwners(db, { schoolId: m.schoolId, kind: "paid", title: money, from: school?.name ?? "" }, "/platform/payments");
+  const title = m.kind === "purchase" && m.item ? `${designName(m.item)}, ${money}` : money;
+  if (m.kind === "purchase" && m.item) await notifyRoles(db, { schoolId: m.schoolId, kind: "payYes", title, from: "" }, ["admin"], purchasePage(m.item));
+  return notifyOwners(db, { schoolId: m.schoolId, kind: "paid", title, from: school?.name ?? "" }, "/platform/payments");
 }
 async function settleOnce(db: DB, id: string, outcome: { paid: boolean; receipt?: string | null; message?: string | null; by?: { id: string; name: string }; how?: string; fee?: number }) {
   return db.transaction(async (tx) => {
@@ -401,6 +409,11 @@ async function settleOnce(db: DB, id: string, outcome: { paid: boolean; receipt?
       await tellFamily(t, { schoolId: m.schoolId, kind: "paid", from: school.name, skip: m.userId ?? undefined }, [{ studentId: inv.studentId, title: `${fmtMoney(m.amount, m.currency)}, ${p.number}`, href: `/app/receipts/${p.id}` }]);
       await log("Received a payment", `${p.number}, ${m.currency} ${m.amount} by ${card ? "card" : "mobile money"}${m.provider === "flutterwave" ? ` through Flutterwave (the payer also paid ${m.currency} ${m.fee} fee)` : ""}`);
       const [r] = await t.update(s.momoPayments).set({ ...done, status: "paid", paymentId: p.id }).where(eq(s.momoPayments.id, id)).returning(); fresh.add(r); return r;
+    }
+    if (m.kind === "purchase") { // the design, the stamp's three months or the SMS are the school's from now on
+      const [bp] = await t.insert(s.designPurchases).values({ schoolId: m.schoolId, item: m.item!, amount: m.amount, currency: m.currency, method: how, reference, status: "approved", decidedAt: new Date(), userName: m.userName, note: card ? "Paid by card" : "Paid by mobile money" }).returning();
+      await log(card ? "Paid by card" : "Paid by mobile money", `${designName(m.item!)}, ${m.currency} ${m.amount}`);
+      const [r] = await t.update(s.momoPayments).set({ ...done, status: "paid", purchaseId: bp.id }).where(eq(s.momoPayments.id, id)).returning(); fresh.add(r); return r;
     }
     const [plan] = m.planId ? await t.select().from(s.plans).where(eq(s.plans.id, m.planId)) : [];
     const period = await periodFor(t, school, m.planId, m.cycle as Cycle);
@@ -432,7 +445,7 @@ export async function refresh(db: DB, m: MomoRow, now = false): Promise<MomoRow>
     if (r.status === "waiting") return old ? settle(db, m.id, { paid: false, message: "The payment was not finished." }) : m;
     return settle(db, m.id, { paid: r.status === "paid", receipt: r.receipt, message: r.message, how: r.how });
   }
-  const a = m.kind === "rent" ? (await ownerAccounts(db)).find((x) => x.provider === m.provider && hasKeys(x)) ?? null : await momoAccount(db, m.schoolId);
+  const a = toOwner(m.kind) ? (await ownerAccounts(db)).find((x) => x.provider === m.provider && hasKeys(x)) ?? null : await momoAccount(db, m.schoolId);
   if (!a || a.provider !== m.provider || !m.outsideId) return settle(db, m.id, { paid: false, message: "The mobile money settings were changed before this payment finished, so it can't be checked. Look at your mobile money statement." });
   let r: Result; try { r = await checkRequest(a, m.outsideId, m); } catch { return m; } // try again later
   if (r.status === "paid") return settle(db, m.id, { paid: true, receipt: r.receipt, fee: r.fee });

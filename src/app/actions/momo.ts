@@ -8,7 +8,8 @@ import { UserError, action, audit, requireOwner, requireSchool, str, underLimit,
 import { CYCLES, type Cycle } from "@/lib/access";
 import { notifyRoles } from "@/lib/alerts";
 import { fmtMoney, isUuid, round2 } from "@/lib/format";
-import { accountCurrency, checkFlw, closeCard, flwFee, isFlwTestKey, looksLikeFlwKey, saveFlwKey, startFlw, testFlwKey, hasKeys, momoAccount, newToken, ownerAccounts, ownerCardKey, payerPhone, pretendAllowed, ready, refresh, rentAccounts, rentCardKey, saveAccount, saveCardKey, saveOwnerAccount, savePractice, settle, startCard, startRequest, testAccount, testCardKey, wholeOnly, type Account, type MomoRow } from "@/lib/momo";
+import { accountCurrency, checkFlw, closeCard, flwFee, isFlwTestKey, looksLikeFlwKey, saveFlwKey, startFlw, testFlwKey, hasKeys, momoAccount, newToken, ownerAccounts, ownerCardKey, payerPhone, pretendAllowed, purchasePage, ready, refresh, rentAccounts, rentCardKey, saveAccount, saveCardKey, saveOwnerAccount, savePractice, settle, startCard, startRequest, testAccount, testCardKey, toOwner, wholeOnly, type Account, type MomoRow } from "@/lib/momo";
+import { quote } from "@/lib/purchases";
 
 const FINANCE = ["admin", "accountant"];
 const done = () => { revalidatePath("/app", "layout"); revalidatePath("/platform", "layout"); };
@@ -30,11 +31,11 @@ function checkCurrency(a: Account, currency: string) {
 }
 
 /** Sends the request to the phone and keeps a record of it. If the service refuses, the record shows why. */
-async function send(ctx: Pick<Ctx, "db" | "sid" | "user">, a: Account, v: { kind: "fee" | "rent"; phone: string; amount: number; currency: string; invoiceId?: string; planId?: string; cycle?: string; reference: string; about: string }) {
+async function send(ctx: Pick<Ctx, "db" | "sid" | "user">, a: Account, v: { kind: "fee" | "rent" | "purchase"; phone: string; amount: number; currency: string; invoiceId?: string; planId?: string; cycle?: string; item?: string; reference: string; about: string }) {
   if (!(await underLimit(`momo:${ctx.user.id}`, 6, 10))) throw new UserError("Too many payment requests in a short time. Please wait a few minutes.");
   if (a.provider === "mpesa" && !Number.isInteger(v.amount)) throw new UserError("M-Pesa takes whole amounts only. Leave out the cents.");
   const phone = payerPhone(a, v.phone); const token = newToken();
-  const [m] = await ctx.db.insert(s.momoPayments).values({ schoolId: ctx.sid, kind: v.kind, provider: a.provider, phone, amount: v.amount, currency: v.currency, invoiceId: v.invoiceId, planId: v.planId, cycle: v.cycle, token, userId: ctx.user.id, userName: ctx.user.name }).returning();
+  const [m] = await ctx.db.insert(s.momoPayments).values({ schoolId: ctx.sid, kind: v.kind, provider: a.provider, phone, amount: v.amount, currency: v.currency, invoiceId: v.invoiceId, planId: v.planId, cycle: v.cycle, item: v.item, token, userId: ctx.user.id, userName: ctx.user.name }).returning();
   try {
     const outsideId = await startRequest(a, { phone, amount: v.amount, currency: v.currency, reference: v.reference, about: v.about, callback: await callbackUrl(token) });
     await ctx.db.update(s.momoPayments).set({ outsideId }).where(eq(s.momoPayments.id, m.id));
@@ -79,13 +80,13 @@ export const saveSchoolCard = action(async (f) => {
 });
 
 /** Opens Stripe's card page. The payer comes back to `back`, where the result is checked with Stripe. */
-async function sendToCard(ctx: Pick<Ctx, "db" | "sid" | "user">, key: string, v: { kind: "fee" | "rent"; amount: number; currency: string; invoiceId?: string; planId?: string; cycle?: string; name: string; back: string }) {
+async function sendToCard(ctx: Pick<Ctx, "db" | "sid" | "user">, key: string, v: { kind: "fee" | "rent" | "purchase"; amount: number; currency: string; invoiceId?: string; planId?: string; cycle?: string; item?: string; name: string; back: string }) {
   if (!(await underLimit(`momo:${ctx.user.id}`, 6, 10))) throw new UserError("Too many payment requests in a short time. Please wait a few minutes.");
   if (wholeOnly(v.currency) && !Number.isInteger(v.amount)) throw new UserError(`Card payments in ${v.currency} take whole amounts only.`);
   // An earlier card page for the same thing is closed first. If it turns out to be paid, or is being paid, a second one isn't opened.
-  const open = await ctx.db.select().from(s.momoPayments).where(and(eq(s.momoPayments.schoolId, ctx.sid), eq(s.momoPayments.provider, "stripe"), eq(s.momoPayments.status, "waiting"), v.invoiceId ? eq(s.momoPayments.invoiceId, v.invoiceId) : eq(s.momoPayments.kind, "rent")));
+  const open = await ctx.db.select().from(s.momoPayments).where(and(eq(s.momoPayments.schoolId, ctx.sid), eq(s.momoPayments.provider, "stripe"), eq(s.momoPayments.status, "waiting"), v.invoiceId ? eq(s.momoPayments.invoiceId, v.invoiceId) : v.item ? and(eq(s.momoPayments.kind, "purchase"), eq(s.momoPayments.item, v.item)) : eq(s.momoPayments.kind, "rent")));
   for (const x of open) { const st = (await closeCard(ctx.db, x)).status; if (st !== "failed") { done(); throw new UserError(st === "paid" ? "Your earlier card payment has just gone through. Check the balance before paying again." : "An earlier card payment is still being processed. Wait a minute and try again."); } }
-  const [m] = await ctx.db.insert(s.momoPayments).values({ schoolId: ctx.sid, kind: v.kind, provider: "stripe", phone: "", amount: v.amount, currency: v.currency, invoiceId: v.invoiceId, planId: v.planId, cycle: v.cycle, token: newToken(), userId: ctx.user.id, userName: ctx.user.name }).returning();
+  const [m] = await ctx.db.insert(s.momoPayments).values({ schoolId: ctx.sid, kind: v.kind, provider: "stripe", phone: "", amount: v.amount, currency: v.currency, invoiceId: v.invoiceId, planId: v.planId, cycle: v.cycle, item: v.item, token: newToken(), userId: ctx.user.id, userName: ctx.user.name }).returning();
   let page: { id: string; url: string };
   try { page = await startCard(key, { amount: v.amount, currency: v.currency, name: v.name, ref: m.id, back: `${await siteUrl()}${v.back}` }); }
   catch (e) { await settle(ctx.db, m.id, { paid: false, message: e instanceof UserError ? e.message : "The card payment could not be started." }); throw e; }
@@ -211,6 +212,32 @@ export const payRentByCard = action(async (f) => {
   await sendToCard(ctx, key, { kind: "rent", amount, currency: ctx.platform.currency, planId: plan.id, cycle, name: `${ctx.platform.name}: ${plan.name}, ${CYCLES[cycle].label} (${ctx.school.name})`, back: "/app/subscription" });
 });
 
+/* -------------------------------------------------- designs, the date stamp and SMS */
+
+/** A purchase paid by phone or card is the school's as soon as the money arrives, with nobody to confirm it. */
+async function forPurchase(f: FormData) {
+  const ctx = await requireSchool({ roles: ["admin"] });
+  if (ctx.supportBy) throw new UserError("Payments can't be sent during a support visit. Record it from the platform instead.");
+  const item = str(f, "item", 20); const { amount, name } = await quote(ctx, item); if (amount <= 0) throw new UserError("This is free. You don't need to pay for it.");
+  const [wait] = await ctx.db.select({ id: s.momoPayments.id }).from(s.momoPayments).where(and(eq(s.momoPayments.schoolId, ctx.sid), eq(s.momoPayments.kind, "purchase"), eq(s.momoPayments.item, item), eq(s.momoPayments.status, "waiting"), gt(s.momoPayments.createdAt, new Date(Date.now() - 2 * 60_000)))).limit(1);
+  if (wait) throw new UserError("A payment request is already waiting. Answer it on the phone, or wait two minutes and try again.");
+  const back = str(f, "back", 100); // the page to come back to from the card page
+  return { ctx, item, amount, name, back: /^\/app\/[\w/-]{0,80}(\?design=[\w-]{1,30})?$/.test(back) ? back : purchasePage(item) };
+}
+export const payPurchaseByPhone = action(async (f) => {
+  const { ctx, item, amount, name } = await forPurchase(f);
+  const offered = rentAccounts(await ownerAccounts(ctx.db), ctx.platform.currency); if (!offered.length) throw new UserError("Paying by phone is not available yet. Use the payment details instead.");
+  const network = str(f, "network", 20); const a = offered.find((x) => x.provider === network) ?? (offered.length === 1 && !network ? offered[0] : null); if (!a) throw new UserError("Choose a mobile money service.");
+  checkCurrency(a, ctx.platform.currency);
+  await send(ctx, a, { kind: "purchase", item, phone: str(f, "phone", 30), amount, currency: ctx.platform.currency, reference: ctx.school.slug.slice(0, 12), about: name });
+  return { ok: a.provider === "practice" ? "Practice request made. Answer it below as if you were the phone." : "Request sent. Check the phone and enter your PIN. It is yours as soon as the payment goes through." };
+});
+export const payPurchaseByCard = action(async (f) => {
+  const { ctx, item, amount, name, back } = await forPurchase(f);
+  const key = rentCardKey(); if (!key) throw new UserError("Paying by card is not available yet. Use the payment details instead.");
+  await sendToCard(ctx, key, { kind: "purchase", item, amount, currency: ctx.platform.currency, name: `${ctx.platform.name}: ${name} (${ctx.school.name})`, back });
+});
+
 /* -------------------------------------------------------------- following a request */
 
 async function mine(id: string) {
@@ -229,7 +256,7 @@ export async function momoStatus(id: string): Promise<string> {
 /** Practice mode only: answers the request as the phone would. */
 export const answerPractice = action(async (f) => {
   const { ctx, m } = await mine(str(f, "id", 40)); if (!m || m.provider !== "practice" || m.status !== "waiting") throw new UserError("This request was already answered.");
-  if (m.kind === "rent" && !pretendAllowed()) throw new UserError("Practice mode works only on your own computer.");
+  if (toOwner(m.kind) && !pretendAllowed()) throw new UserError("Practice mode works only on your own computer.");
   const yes = str(f, "answer", 10) === "pay";
   await settle(ctx.db, m.id, { paid: yes, receipt: yes ? m.outsideId : null, message: yes ? null : "The payer turned the request down." });
   done(); return { ok: yes ? "Paid." : "Turned down." };

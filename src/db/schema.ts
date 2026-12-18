@@ -568,7 +568,7 @@ export const certificates = pgTable("certificates", {
 }, bySchool("certificates"));
 /** Every SMS a school sent. Parts are what it costs; a failed message costs nothing. */
 export const smsMessages = pgTable("sms_messages", {
-  ...base(), to: text("to").notNull(), body: text("body").notNull(), parts: integer("parts").notNull(), kind: text("kind").notNull(), // manual | absence | receipt | reminder
+  ...base(), to: text("to").notNull(), body: text("body").notNull(), parts: integer("parts").notNull(), kind: text("kind").notNull(), // manual | absence | receipt | reminder | login (kept without the password)
   ref: text("ref"), // so an automatic message goes once, for example absence:<student>:<day>
   status: text("status").notNull(), // queued | sent | failed | practice
   outsideId: text("outside_id"), error: text("error"), userName: text("user_name"),
@@ -598,8 +598,8 @@ export const momoAccounts = pgTable("momo_accounts", {
 /** A request sent to a payer's phone, or a payment a parent reported with its transaction code. */
 export const momoPayments = pgTable("momo_payments", {
   ...base(),
-  kind: text("kind").notNull(), // fee | rent
-  provider: text("provider").notNull(), // practice | mpesa | mtn | airtel | manual | stripe (card) | flutterwave
+  kind: text("kind").notNull(), // fee | rent | purchase (a design, the date stamp or SMS, bought from the owner)
+  provider: text("provider").notNull(), // practice | lenco | mpesa | mtn | airtel | manual | stripe (card) | flutterwave
   status: text("status").notNull().default("waiting"), // waiting | paid | failed
   phone: text("phone").notNull(),
   amount: money("amount").notNull(),
@@ -609,12 +609,13 @@ export const momoPayments = pgTable("momo_payments", {
   invoiceId: uuid("invoice_id").references(() => invoices.id, { onDelete: "no action" }),
   planId: uuid("plan_id").references(() => plans.id, { onDelete: "set null" }),
   cycle: text("cycle"),
+  item: text("item"), // what a purchase is for, as in design_purchases.item
   outsideId: text("outside_id"), // the provider's id for the request
   receipt: text("receipt"), // the provider's transaction number
   message: text("message"),
   token: text("token").notNull(), // secret part of the address the provider reports back to
   userId: uuid("user_id"), userName: text("user_name"),
-  paymentId: uuid("payment_id"), rentPaymentId: uuid("rent_payment_id"),
+  paymentId: uuid("payment_id"), rentPaymentId: uuid("rent_payment_id"), purchaseId: uuid("purchase_id"),
   doneAt: timestamp("done_at", { withTimezone: true }),
 }, (t) => [index("momo_payments_school_idx").on(t.schoolId, t.createdAt), uniqueIndex("momo_payments_token_uq").on(t.token), index("momo_payments_invoice_idx").on(t.invoiceId)]);
 

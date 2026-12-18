@@ -76,7 +76,13 @@ A school can choose **Lenco** in its mobile money settings and paste its Lenco P
 
 ## SMS
 
-Schools text parents through Zambox (zambox.zambrite.com), which reaches MTN, Airtel and Zamtel. You keep one Zambox account: set `ZAMBOX_API_KEY`, and `ZAMBOX_SENDER` once your sender name is approved there. Schools buy SMS bundles from you (prices in Settings), you confirm the payment under Payments, and each message part they send is counted against what they bought. A message Zambox refuses costs nothing. Schools can also switch on absence alerts and fee receipts by SMS. Without a key the system records messages without sending them on your own computer, and refuses to send online.
+Schools text parents through Zambox (zambox.zambrite.com), which reaches MTN, Airtel and Zamtel. You keep one Zambox account: set `ZAMBOX_API_KEY`, and `ZAMBOX_SENDER` once your sender name is approved there (ours is `SCHOOLDESK`). Schools buy SMS bundles from you (prices in Settings), and each message part they send is counted against what they bought. A message Zambox refuses costs nothing. Schools can also switch on absence alerts and fee receipts by SMS. Without a key the system records messages without sending them on your own computer, and refuses to send online.
+
+When a school creates a login or gives a new password, the login and password can also go to the person's phone by SMS (for a child without a phone, to the parent). It is ticked by itself when the school has SMS left. The list of sent messages keeps the message with `******` in place of the password.
+
+## Extras that open by themselves
+
+Premium certificate designs, the date stamp's months and SMS bundles can be paid by phone or card straight from the page where they are bought. A request comes to the phone (or Stripe's card page opens), and as soon as the payment goes through the extra is the school's, with nobody to confirm it. This uses your own payment services from **Settings → Mobile money** (Lenco, MTN, Airtel or M-Pesa with **Real payments** ticked) and your Stripe key, the same ones schools pay their subscription with. Lenco is the easiest in Zambia: paste your Lenco Pay API token, and Lenco's fee is added on top for the school, so you receive the whole amount. A school can still send the money by hand and type in the transaction number; those you confirm under **Payments**. Tests: `node tests/lenco-stub.mjs 54700` and `node tests/sms-stub.mjs 54500`, start the app with `MOMO_TEST_URL=http://127.0.0.1:54700 ZAMBOX_API_KEY=testkey SMS_TEST_URL=http://127.0.0.1:54500`, then `node tests/purchases.mjs <url> http://127.0.0.1:54500`.
 
 ## Mobile money
 

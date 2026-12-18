@@ -1,4 +1,5 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
 import { after } from "next/server";
 import { and, eq, inArray, like, sql } from "drizzle-orm";
 import { s, type DB } from "@/db";
@@ -22,11 +23,13 @@ export async function smsLeft(db: DB, sid: string) {
   return b.n - u.n;
 }
 
-type Out = { to: string | null | undefined; body: string; kind: string; ref?: string };
+/** shown: what the list of sent messages keeps instead of the body, so a password goes to the phone and nowhere else. */
+type Out = { to: string | null | undefined; body: string; kind: string; ref?: string; shown?: string };
 /** Records the messages and sends them once the page has answered. With quiet, a shortage or a missing set-up skips them instead of stopping the work that caused them. */
 export async function sendSms(db: DB, school: { id: string; country: string | null }, list: Out[], by: string, quiet = false) {
   const mode = smsMode(); if (mode === "off") { if (quiet) return 0; throw new UserError("Sending SMS isn't switched on yet. Please contact us."); }
-  const seen = new Set<string>(); const rows = list.flatMap((m) => { const to = smsNumber(m.to, school.country); const body = m.body.trim().slice(0, 918); if (!to || !body || seen.has(to + body)) return []; seen.add(to + body); return [{ schoolId: school.id, to, body, parts: smsParts(body), kind: m.kind, ref: m.ref ?? null, userName: by, status: mode === "live" ? "queued" : "practice" }]; });
+  const real = new Map<string, string>(); // id -> the body that is sent, when the list keeps another
+  const seen = new Set<string>(); const rows = list.flatMap((m) => { const to = smsNumber(m.to, school.country); const body = m.body.trim().slice(0, 918); if (!to || !body || seen.has(to + body)) return []; seen.add(to + body); const id = randomUUID(); if (m.shown) real.set(id, body); return [{ id, schoolId: school.id, to, body: m.shown ?? body, parts: smsParts(body), kind: m.kind, ref: m.ref ?? null, userName: by, status: mode === "live" ? "queued" : "practice" }]; });
   if (!rows.length) { if (quiet) return 0; throw new UserError("None of them has a phone number that can receive SMS."); }
   const saved = await db.transaction(async (tx) => {
     const t = tx as unknown as DB; await t.execute(sql`select 1 from schools where id = ${school.id} for update`); // one at a time, so the same credit isn't spent twice
@@ -36,7 +39,7 @@ export async function sendSms(db: DB, school: { id: string; country: string | nu
     if (need > left) { if (quiet) return []; throw new UserError(`Not enough SMS: this needs ${need} and your school has ${Math.max(0, left)}. Buy more under SMS.`); }
     return t.insert(s.smsMessages).values(todo).returning({ id: s.smsMessages.id, to: s.smsMessages.to, body: s.smsMessages.body, status: s.smsMessages.status });
   });
-  const go = saved.filter((r) => r.status === "queued"); if (go.length) { try { after(() => deliver(db, go)); } catch { await deliver(db, go); } }
+  const go = saved.filter((r) => r.status === "queued").map((r) => ({ ...r, body: real.get(r.id) ?? r.body })); if (go.length) { try { after(() => deliver(db, go)); } catch { await deliver(db, go); } }
   return saved.length;
 }
 /** Hands the messages to Zambox, a few at a time. A refused message gives its credit back. */
