@@ -394,3 +394,12 @@ test("a login sent by SMS reaches the phone, and the list of sent messages hides
   const [row] = await db.select().from(s.smsMessages).where(eq(s.smsMessages.schoolId, a.sid));
   assert.equal(row.body, "Login: kid@a Password: ******"); assert.ok(!JSON.stringify(row).includes("Secret-123"), "the password is kept nowhere"); assert.equal(row.status, "sent"); assert.equal(row.outsideId, "msg_1");
 });
+
+test("a Zambox key pasted with Bearer, quotes or spaces still works, and the owner sees only its shape", async () => {
+  const { cleanSetting, zamboxKeyShape } = await import("../src/lib/sms");
+  for (const x of ["omk_abc123", " omk_abc123\n", '"omk_abc123"', "'omk_abc123'", "Bearer omk_abc123", "bearer  omk_abc123", "Authorization: Bearer omk_abc123", '"Bearer omk_abc123"']) assert.equal(cleanSetting(x), "omk_abc123", JSON.stringify(x));
+  assert.equal(cleanSetting(undefined), ""); assert.equal(cleanSetting(' "SCHOOLDESK" '), "SCHOOLDESK");
+  const shape = (k: string) => { process.env.ZAMBOX_API_KEY = k; try { return zamboxKeyShape(); } finally { delete process.env.ZAMBOX_API_KEY; } };
+  assert.deepEqual(shape("Bearer omk_live_123"), { length: 12, kind: "live", shortened: false, spaces: false });
+  assert.equal(shape("omk_test_9").kind, "test"); assert.equal(shape("sk_live_1").kind, "other"); assert.equal(shape("omk_599e258f…").shortened, true); assert.equal(shape("omk_1 2").spaces, true);
+});

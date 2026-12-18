@@ -10,7 +10,14 @@ import { smsNumber, smsParts } from "./sms-count";
    The owner has one Zambox account (ZAMBOX_API_KEY, and ZAMBOX_SENDER once a sender name is approved). Schools buy
    SMS from the owner; every message part they send is counted against what they bought. */
 
-const key = () => process.env.ZAMBOX_API_KEY?.trim() || null;
+/** A setting as it was pasted: quotation marks and spaces around it, and a "Bearer " or "Authorization:" in front, are left out. */
+export const cleanSetting = (x?: string | null) => (x ?? "").trim().replace(/^["'`]+|["'`]+$/g, "").trim().replace(/^(authorization:\s*)?bearer\s+/i, "").trim();
+const key = () => cleanSetting(process.env.ZAMBOX_API_KEY) || null;
+const sender = () => cleanSetting(process.env.ZAMBOX_SENDER) || null;
+/** What the owner may see about the saved key when Zambox refuses it: its length and how it starts, never the key. */
+export function zamboxKeyShape() {
+  const k = key() ?? ""; return { length: k.length, kind: k.startsWith("omk_test_") ? "test" : k.startsWith("omk_") ? "live" : "other", shortened: /…|\.\.\./.test(k), spaces: /\s/.test(k) } as const;
+}
 // SMS_TEST_URL is only for the automatic tests, which answer in place of Zambox. It is ignored online.
 const endpoint = () => `${(!process.env.DATABASE_URL && process.env.SMS_TEST_URL) || "https://zambox.zambrite.com"}/api/messaging/v1/sms/send`;
 /** "live": real messages. "practice": recorded but not sent (only on a computer, never online). "off": not set up. */
@@ -46,7 +53,7 @@ export async function sendSms(db: DB, school: { id: string; country: string | nu
 async function deliver(db: DB, list: { id: string; to: string; body: string }[]) {
   const k = key(); if (!k) return; let i = 0;
   const one = async () => { for (let m = list[i++]; m; m = list[i++]) {
-    try { const r = await fetch(endpoint(), { method: "POST", headers: { Authorization: `Bearer ${k}`, "Content-Type": "application/json" }, body: JSON.stringify({ to: m.to, body: m.body, senderId: process.env.ZAMBOX_SENDER?.trim() || null }), signal: AbortSignal.timeout(20_000) }); const j: any = await r.json().catch(() => null);
+    try { const r = await fetch(endpoint(), { method: "POST", headers: { Authorization: `Bearer ${k}`, "Content-Type": "application/json" }, body: JSON.stringify({ to: m.to, body: m.body, senderId: sender() }), signal: AbortSignal.timeout(20_000) }); const j: any = await r.json().catch(() => null);
       if (!r.ok || !j?.id) throw new Error(String(j?.message ?? j?.error ?? `answered ${r.status}`).slice(0, 200)); await db.update(s.smsMessages).set({ status: "sent", outsideId: String(j.id) }).where(eq(s.smsMessages.id, m.id)); }
     catch (e) { await db.update(s.smsMessages).set({ status: "failed", error: (e instanceof Error ? e.message : "not sent").slice(0, 200) }).where(eq(s.smsMessages.id, m.id)); }
   } };
