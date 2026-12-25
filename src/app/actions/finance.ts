@@ -9,6 +9,7 @@ import { guard } from "@/lib/nav";
 import { payslipFor } from "@/lib/money";
 import { METHODS } from "@/lib/resources";
 import { dueText, tellFamily } from "@/lib/family";
+import { cancelInvoiceRecord, recordReceipt, voidReceipt } from "@/lib/fees";
 import { fmtMoney, isDay, isUuid, round2 } from "@/lib/format";
 
 const amount = (raw: string, what: string) => {
@@ -84,21 +85,7 @@ export const receivePayment = action(async (f) => {
   const sum = amount(str(f, "amount", 16), "Amount"); if (sum <= 0) throw new UserError("Enter an amount above zero.");
   const how = method(str(f, "method", 10)); const paidOn = day(str(f, "paidOn", 10), "Date");
   if (paidOn > ctx.today) throw new UserError("The payment date can't be in the future.");
-  const pay = await ctx.db.transaction(async (tx) => {
-    const db = tx as unknown as DB;
-    const [inv] = await db.select().from(s.invoices).where(and(eq(s.invoices.id, id), eq(s.invoices.schoolId, ctx.sid))).for("update");
-    if (!inv || inv.cancelled) throw new UserError("This invoice was cancelled or no longer exists.");
-    const left = round2(inv.total - inv.paid);
-    if (sum > left) throw new UserError(`Only ${fmtMoney(left, ctx.school.currency)} is left to pay on this invoice.`);
-    const [p] = await db.insert(s.payments).values({
-      schoolId: ctx.sid, invoiceId: id, studentId: inv.studentId, number: await nextNumber(db, ctx.sid, "receipt", "RCT-"), amount: sum, method: how,
-      reference: str(f, "reference", 100) || null, paidOn, receivedBy: ctx.user.name,
-    }).returning();
-    await db.update(s.invoices).set({ paid: round2(inv.paid + sum) }).where(eq(s.invoices.id, id));
-    await tellFamily(db, { schoolId: ctx.sid, kind: "paid", from: ctx.school.name, skip: ctx.user.id }, [{ studentId: inv.studentId, title: `${fmtMoney(sum, ctx.school.currency)}, ${p.number}`, href: `/app/receipts/${p.id}` }]);
-    await audit({ ...ctx, db }, "Received a payment", `${p.number}, ${fmtMoney(sum, ctx.school.currency)}`);
-    return p;
-  });
+  const pay = await recordReceipt(ctx, { invoiceId: id, amount: sum, method: how, reference: str(f, "reference", 100) || null, paidOn });
   await smsReceipt(ctx.db, pay.id).catch((e) => console.error("receipt sms", e)); finish(); redirect(`/app/receipts/${pay.id}`);
 });
 
@@ -106,21 +93,14 @@ export const voidPayment = action(async (f) => {
   const ctx = await requireSchool({ roles: ["admin"], module: "finance" }); const id = str(f, "id", 40); const why = str(f, "reason", 200);
   if (!why) throw new UserError("Write why this payment is being cancelled.");
   if (!isUuid(id)) throw new UserError("This payment no longer exists.");
-  await ctx.db.transaction(async (tx) => {
-    const db = tx as unknown as DB;
-    const [p] = await db.update(s.payments).set({ voided: true, voidReason: why }).where(and(eq(s.payments.id, id), eq(s.payments.schoolId, ctx.sid), eq(s.payments.voided, false))).returning();
-    if (!p) throw new UserError("This payment was already cancelled.");
-    await db.update(s.invoices).set({ paid: sql`${s.invoices.paid} - ${p.amount}` }).where(eq(s.invoices.id, p.invoiceId));
-    await audit({ ...ctx, db }, "Cancelled a payment", `${p.number}: ${why}`);
-  });
+  await voidReceipt(ctx, id, why);
   finish(); return { ok: "Payment cancelled. The invoice balance was put back." };
 });
 
 export const cancelInvoice = action(async (f) => {
   const ctx = await requireSchool(guard("payments")); const id = str(f, "id", 40);
-  const [i] = isUuid(id) ? await ctx.db.update(s.invoices).set({ cancelled: true }).where(and(eq(s.invoices.id, id), eq(s.invoices.schoolId, ctx.sid), eq(s.invoices.paid, 0), eq(s.invoices.cancelled, false))).returning() : [];
-  if (!i) throw new UserError("An invoice with payments on it can't be cancelled. Cancel the payments first.");
-  await audit(ctx, "Cancelled an invoice", i.number); finish(); return { ok: "Invoice cancelled." };
+  if (!isUuid(id)) throw new UserError("An invoice with payments on it can't be cancelled. Cancel the payments first.");
+  await cancelInvoiceRecord(ctx, id); finish(); return { ok: "Invoice cancelled." };
 });
 
 /* --------------------------------------------------------------------- payroll */

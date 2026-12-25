@@ -510,6 +510,8 @@ export const fr: Record<string, string> = {
   "Parents": "Parents",
   "Parents of": "Parents de",
   "Part paid": "Payé en partie",
+  "Paid more than owed": "Payé plus que dû",
+  "More was paid than this invoice owed, usually because two payments went through for the same balance. Refund the extra to the payer, or keep it as credit for their next invoice.": "Plus que le montant dû a été payé sur cette facture, en général parce que deux paiements ont été acceptés pour le même solde. Remboursez le surplus au payeur, ou gardez-le en avoir pour sa prochaine facture.",
   "Password": "Mot de passe",
   "Password changed. Other devices have been signed out.": "Mot de passe changé. Les autres appareils ont été déconnectés.",
   "Past the due date": "Échéance dépassée",

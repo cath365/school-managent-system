@@ -1,7 +1,7 @@
 import "server-only";
 import { randomBytes, randomUUID } from "node:crypto";
 import Stripe from "stripe";
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import { s, type DB } from "@/db";
 import { UserError, nextNumber } from "@/lib/core";
 import type { Cycle } from "@/lib/access";
@@ -10,6 +10,7 @@ import { fmtMoney, today } from "@/lib/format";
 import { notify, notifyOwners, notifyRoles } from "@/lib/alerts";
 import { tellFamily } from "@/lib/family";
 import { designName } from "@/lib/papers";
+import { fromCents, toCents } from "@/lib/cents";
 
 /** The page where a school buys this item, and sees it once it is paid. */
 export const purchasePage = (item: string) => (item.startsWith("sms-") ? "/app/sms" : item === "stamp" ? "/app/date-stamp" : "/app/certificates");
@@ -384,7 +385,7 @@ async function tell(db: DB, m: typeof s.momoPayments.$inferSelect, outcome: { pa
   const money = `${m.currency} ${m.amount}`; const invoice = `/app/invoices/${m.invoiceId}`;
   if (m.kind === "fee" && m.provider === "manual") return notify(db, { schoolId: m.schoolId, kind: outcome.paid ? "payYes" : "payNo", title: [money, outcome.paid ? null : outcome.message].filter(Boolean).join(": "), from: outcome.by?.name ?? "" }, [{ userId: m.userId, href: invoice }]);
   if (!outcome.paid) return;
-  if (m.kind === "fee") return notifyRoles(db, { schoolId: m.schoolId, kind: "paid", title: money, from: m.userName ?? "" }, ["admin", "accountant"], invoice);
+  if (m.kind === "fee") return notifyRoles(db, { schoolId: m.schoolId, kind: "paid", title: m.message ? `${money}: ${m.message}` : money, from: m.userName ?? "" }, ["admin", "accountant"], invoice); // the message says when more was paid than owed
   const [school] = await db.select({ name: s.schools.name }).from(s.schools).where(eq(s.schools.id, m.schoolId));
   const title = m.kind === "purchase" && m.item ? `${designName(m.item)}, ${money}` : money;
   if (m.kind === "purchase" && m.item) await notifyRoles(db, { schoolId: m.schoolId, kind: "payYes", title, from: "" }, ["admin"], purchasePage(m.item));
@@ -404,11 +405,15 @@ async function settleOnce(db: DB, id: string, outcome: { paid: boolean; receipt?
     const reference = done.receipt ?? m.outsideId; const how = outcome.how ?? (m.provider === "stripe" ? "card" : "mobile"); const card = how === "card"; const via = m.provider === "flutterwave" ? "Flutterwave" : card ? "Card" : "Mobile money";
     if (m.kind === "fee") {
       const [inv] = await t.select().from(s.invoices).where(and(eq(s.invoices.id, m.invoiceId!), eq(s.invoices.schoolId, m.schoolId))).for("update");
-      const [p] = await t.insert(s.payments).values({ schoolId: m.schoolId, invoiceId: inv.id, studentId: inv.studentId, number: await nextNumber(t, m.schoolId, "receipt", "RCT-"), amount: m.amount, method: how, reference, paidOn: today(school.timezone), receivedBy: outcome.by?.name ?? via }).returning();
+      // The money really reached the school, so it is always recorded. What was more than the invoice still owed is marked, so the school can refund it or keep it as credit.
+      const owed = inv.cancelled ? 0 : Math.max(0, toCents(inv.total) - toCents(inv.paid)); const excess = fromCents(Math.max(0, toCents(m.amount) - owed));
+      const [p] = await t.insert(s.payments).values({ schoolId: m.schoolId, invoiceId: inv.id, studentId: inv.studentId, number: await nextNumber(t, m.schoolId, "receipt", "RCT-"), amount: m.amount, method: how, reference, paidOn: today(school.timezone), receivedBy: outcome.by?.name ?? via, excess }).returning();
       await t.update(s.invoices).set({ paid: sql`${s.invoices.paid} + ${m.amount}` }).where(eq(s.invoices.id, inv.id));
       await tellFamily(t, { schoolId: m.schoolId, kind: "paid", from: school.name, skip: m.userId ?? undefined }, [{ studentId: inv.studentId, title: `${fmtMoney(m.amount, m.currency)}, ${p.number}`, href: `/app/receipts/${p.id}` }]);
       await log("Received a payment", `${p.number}, ${m.currency} ${m.amount} by ${card ? "card" : "mobile money"}${m.provider === "flutterwave" ? ` through Flutterwave (the payer also paid ${m.currency} ${m.fee} fee)` : ""}`);
-      const [r] = await t.update(s.momoPayments).set({ ...done, status: "paid", paymentId: p.id }).where(eq(s.momoPayments.id, id)).returning(); fresh.add(r); return r;
+      const extra = excess > 0 ? `${fmtMoney(excess, m.currency)} more than ${inv.number} still owed${inv.cancelled ? " (the invoice was cancelled)" : ""}. Refund it or keep it as credit.` : null;
+      if (extra) await log("Received more than was owed", `${p.number}: ${extra}`);
+      const [r] = await t.update(s.momoPayments).set({ ...done, status: "paid", paymentId: p.id, ...(extra && { message: extra.slice(0, 300) }) }).where(eq(s.momoPayments.id, id)).returning(); fresh.add(r); return r;
     }
     if (m.kind === "purchase") { // the design, the stamp's three months or the SMS are the school's from now on
       const [bp] = await t.insert(s.designPurchases).values({ schoolId: m.schoolId, item: m.item!, amount: m.amount, currency: m.currency, method: how, reference, status: "approved", decidedAt: new Date(), userName: m.userName, note: card ? "Paid by card" : "Paid by mobile money" }).returning();
@@ -451,4 +456,39 @@ export async function refresh(db: DB, m: MomoRow, now = false): Promise<MomoRow>
   if (r.status === "paid") return settle(db, m.id, { paid: true, receipt: r.receipt, fee: r.fee });
   if (r.status === "failed") return settle(db, m.id, { paid: false, message: r.message ?? "The payment did not go through." });
   return old ? settle(db, m.id, { paid: false, message: "Nobody answered on the phone." }) : m;
+}
+
+/* ------------------------------------------------- one invoice, one payment at a time */
+
+const FLW_PAGE = 31 * 60_000; // Flutterwave's page closes after 30 minutes
+const waitingOn = (invoiceId: string) => and(eq(s.momoPayments.invoiceId, invoiceId), eq(s.momoPayments.status, "waiting"), ne(s.momoPayments.provider, "manual"));
+/** Online payments for this invoice that are still waiting, after asking each service again. An open card page is closed first,
+    and a Flutterwave page that has closed by itself is let go. Codes a parent reported (manual) aren't counted: the accountant checks those against the balance. */
+export async function waitingFees(db: DB, invoiceId: string) {
+  const still: MomoRow[] = [];
+  for (const row of await db.select().from(s.momoPayments).where(waitingOn(invoiceId))) {
+    let x = await refresh(db, row, true).catch(() => row);
+    if (x.status === "waiting" && x.provider === "stripe") x = await closeCard(db, x).catch(() => x);
+    if (x.status === "waiting" && x.provider === "flutterwave" && Date.now() - x.createdAt.getTime() > FLW_PAGE) x = await settle(db, x.id, { paid: false, message: "The payment was not finished." }) ?? x;
+    if (x.status === "waiting") still.push(x);
+  }
+  return still;
+}
+/** What is still owed on an invoice once the online payments waiting for it are counted, in cents. Run it inside a transaction that holds the invoice. */
+export async function freeToPay(db: DB, inv: { id: string; total: number; paid: number }) {
+  const [{ held }] = await db.select({ held: sql<number>`coalesce(sum(${s.momoPayments.amount}), 0)::float8` }).from(s.momoPayments).where(waitingOn(inv.id));
+  const owed = Math.max(0, toCents(inv.total) - toCents(inv.paid)); return { owed, held: toCents(held), free: Math.max(0, owed - toCents(held)) };
+}
+/** Keeps a new online payment for an invoice, but only if it fits in what is still owed after the payments already waiting.
+    The invoice row is locked while this is checked, so two payments started at the same moment can't both take the same balance. */
+export async function reserveFee(db: DB, v: typeof s.momoPayments.$inferInsert & { invoiceId: string }) {
+  return db.transaction(async (tx) => {
+    const t = tx as unknown as DB;
+    const [inv] = await t.select().from(s.invoices).where(and(eq(s.invoices.id, v.invoiceId), eq(s.invoices.schoolId, v.schoolId))).for("update");
+    if (!inv || inv.cancelled) throw new UserError("This invoice was cancelled or no longer exists.");
+    const { owed, held, free } = await freeToPay(t, inv); const money = (c: number) => fmtMoney(fromCents(c), v.currency);
+    if (toCents(v.amount) > free) throw new UserError(!owed ? "This invoice is already paid." : !held ? `Only ${money(owed)} is left to pay on this invoice.`
+      : free ? `A payment of ${money(held)} for this invoice is still waiting for an answer, so at most ${money(free)} can be paid now.` : "A payment for the rest of this invoice is still waiting for an answer. Answer it on the phone, or wait a few minutes and try again.");
+    const [m] = await t.insert(s.momoPayments).values(v).returning(); return m;
+  });
 }

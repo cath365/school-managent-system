@@ -403,3 +403,66 @@ test("a Zambox key pasted with Bearer, quotes or spaces still works, and the own
   assert.deepEqual(shape("Bearer omk_live_123"), { length: 12, kind: "live", shortened: false, spaces: false });
   assert.equal(shape("omk_test_9").kind, "test"); assert.equal(shape("sk_live_1").kind, "other"); assert.equal(shape("omk_599e258f…").shortened, true); assert.equal(shape("omk_1 2").spaces, true);
 });
+
+/* ---------------------------------------------------------- payment safety (phase A) */
+test("money is worked out in whole cents", async () => {
+  const C = await import("../src/lib/cents");
+  assert.equal(C.toCents(0.1 + 0.2), 30); assert.equal(C.toCents(1234.56), 123456); assert.equal(C.fromCents(123456), 1234.56);
+  assert.equal(C.percentOf(1235, 1), 12, "1% of 12.35 is 0.12"); assert.equal(C.percentOf(1250, 1), 13, "half a cent goes up"); assert.equal(C.percentOf(1249, 1), 12);
+  assert.equal(C.percentOf(1234567, 1.5), 18519, "1.5% of 12 345.67 is 185.19"); assert.equal(C.percentOf(100000, 2.25), 2250); assert.equal(C.percentOf(0, 5), 0);
+  assert.deepEqual(C.shareOut(100, [1, 1, 1]), [34, 33, 33]); assert.deepEqual(C.shareOut(1001, [700, 300]), [701, 300]); assert.deepEqual(C.shareOut(5, [0, 0]), [5, 0]);
+  for (const [c, w] of [[99999, [3, 7, 11]], [1, [1, 1]], [12345, [0.5, 0.25, 0.25]]] as const) assert.equal(C.shareOut(c, [...w]).reduce((a, b) => a + b, 0), c, "the parts add up exactly");
+  assert.equal(invoiceState({ total: 100, paid: 150, dueOn: "2026-02-01", cancelled: false }, "2026-01-01").key, "overpaid");
+});
+
+test("one invoice can't be paid twice: waiting payments hold the balance, and money that still arrives is kept and flagged", async () => {
+  const { db, s, eq, a } = await world("lambda", "mu"); const M = await import("../src/lib/momo"); const F = await import("../src/lib/fees"); const { and } = await import("drizzle-orm");
+  const [cls] = await db.insert(s.classes).values({ schoolId: a.sid, name: "C", level: 1 }).returning();
+  const [st] = await db.insert(s.students).values({ schoolId: a.sid, admissionNo: "L1", firstName: "Lea", lastName: "L", classId: cls.id, status: "active", admittedOn: "2026-01-01" } as any).returning();
+  let n = 0; const invoice = async (total: number) => (await db.insert(s.invoices).values({ schoolId: a.sid, studentId: st.id, number: `INV-L${++n}`, title: "Term", issuedOn: "2026-06-01", dueOn: "2026-06-30", total }).returning())[0];
+  const row = (invoiceId: string, amount: number, provider = "practice") => ({ schoolId: a.sid, kind: "fee", provider, phone: "260971234567", amount, currency: "USD", invoiceId, token: M.newToken(), outsideId: `X${Math.random()}` });
+  const inv = (id: string) => db.select().from(s.invoices).where(eq(s.invoices.id, id)).then((r) => r[0]); const pays = (id: string) => db.select().from(s.payments).where(eq(s.payments.invoiceId, id));
+  const cash = (invoiceId: string, amount: number) => F.recordReceipt(a, { invoiceId, amount, method: "cash", reference: null, paidOn: "2026-06-02" });
+
+  // A request that is still waiting holds the balance: nothing else can take it, by phone, by hand, or by cancelling.
+  const one = await invoice(1000); await M.reserveFee(db, row(one.id, 1000));
+  await assert.rejects(M.reserveFee(db, row(one.id, 1)), /rest of this invoice is still waiting/);
+  await assert.rejects(cash(one.id, 500), /still waiting for an answer. Take at most USD 0/);
+  await assert.rejects(F.cancelInvoiceRecord(a, one.id), /still waiting/);
+  const part = await invoice(1000); await M.reserveFee(db, row(part.id, 600));
+  await assert.rejects(M.reserveFee(db, row(part.id, 500)), /at most USD 400 can be paid now/); await M.reserveFee(db, row(part.id, 400));
+  await assert.rejects(M.reserveFee(db, row(part.id, 1001)), /still waiting/);
+
+  // Two payments started at the same moment can't both take the same balance.
+  const race = await invoice(1000); const tries = await Promise.allSettled([M.reserveFee(db, row(race.id, 700)), M.reserveFee(db, row(race.id, 700)), M.reserveFee(db, row(race.id, 700))]);
+  assert.equal(tries.filter((x) => x.status === "fulfilled").length, 1, "only one of three fits"); assert.equal(tries.filter((x) => x.status === "rejected").length, 2);
+
+  // Two payments for the whole balance that both go through anyway (made before this fix, or by the provider twice): both are kept, the second is marked as extra.
+  const both = await invoice(1000); const [r1] = await db.insert(s.momoPayments).values(row(both.id, 1000, "lenco")).returning(); const [r2] = await db.insert(s.momoPayments).values(row(both.id, 1000, "lenco")).returning();
+  await Promise.all([M.settle(db, r1.id, { paid: true, receipt: "A" }), M.settle(db, r2.id, { paid: true, receipt: "B" }), M.settle(db, r1.id, { paid: true, receipt: "A" })]);
+  const bp = await pays(both.id); assert.equal(bp.length, 2, "one receipt per payment, the repeated answer is ignored"); assert.equal((await inv(both.id)).paid, 2000, "all the money is counted");
+  assert.deepEqual(bp.map((p) => p.excess).sort(), [0, 1000], "the second payment is all extra"); assert.equal(invoiceState(await inv(both.id), "2026-06-02").key, "overpaid");
+  const flagged = (await db.select().from(s.momoPayments).where(eq(s.momoPayments.invoiceId, both.id))).filter((m) => m.message); assert.equal(flagged.length, 1); assert.match(flagged[0].message!, /USD 1,000 more than INV-L\d+ still owed. Refund it or keep it as credit/);
+  assert.equal((await db.select().from(s.auditLog).where(and(eq(s.auditLog.schoolId, a.sid), eq(s.auditLog.action, "Received more than was owed")))).length, 1);
+
+  // Partial payments add up, by phone and by hand, and nothing more than the balance can be taken by hand.
+  const parts = await invoice(1000); const r3 = await M.reserveFee(db, row(parts.id, 300)); await M.settle(db, r3.id, { paid: true });
+  assert.equal(invoiceState(await inv(parts.id), "2026-06-02").key, "partial"); await assert.rejects(cash(parts.id, 700.01), /Only USD 700 is left/);
+  const c = await cash(parts.id, 700); assert.equal((await inv(parts.id)).paid, 1000); assert.equal(invoiceState(await inv(parts.id), "2026-06-02").key, "paid"); await assert.rejects(cash(parts.id, 1), /Only USD 0 is left/);
+  // Cancelling a receipt puts the balance back.
+  await F.voidReceipt(a, c.id, "Counted twice"); assert.equal((await inv(parts.id)).paid, 300); await assert.rejects(F.voidReceipt(a, c.id, "again"), /already cancelled/);
+
+  // Money that arrives on a cancelled invoice is kept, and all of it is extra.
+  const gone = await invoice(500); const [r4] = await db.insert(s.momoPayments).values(row(gone.id, 500, "lenco")).returning(); await db.update(s.invoices).set({ cancelled: true }).where(eq(s.invoices.id, gone.id));
+  await M.settle(db, r4.id, { paid: true }); const [gp] = await pays(gone.id); assert.equal(gp.amount, 500); assert.equal(gp.excess, 500); await assert.rejects(M.reserveFee(db, row(gone.id, 1)), /cancelled/);
+  // An invoice with nothing waiting and nothing paid can still be cancelled.
+  const free = await invoice(200); await F.cancelInvoiceRecord(a, free.id); assert.equal((await inv(free.id)).cancelled, true);
+
+  // The owner's share leaves out cancelled receipts and money paid beyond the invoice, and is exact to the cent.
+  const share = await invoice(5000); const [r5] = await db.insert(s.momoPayments).values(row(share.id, 1000.5, "lenco")).returning(); const [r6] = await db.insert(s.momoPayments).values(row(share.id, 2000, "lenco")).returning();
+  await M.settle(db, r5.id, { paid: true }); await M.settle(db, r6.id, { paid: true }); const [p6] = await db.select().from(s.payments).where(eq(s.payments.id, (await db.select().from(s.momoPayments).where(eq(s.momoPayments.id, r6.id)))[0].paymentId!));
+  await F.voidReceipt(a, p6.id, "Refunded");
+  const { feeShare } = await import("../src/lib/commission"); const mine = (await feeShare(db)).filter((x) => x.schoolId === a.sid);
+  assert.equal(mine.length, 1); assert.equal(mine[0].n, 4, "both payments on the double-paid invoice, the cancelled-invoice payment, and 1000.50"); assert.equal(mine[0].total, 2000.5, "1000 + 0 extra + 0 extra + 1000.50; the cancelled receipt is left out");
+  assert.equal(mine[0].share, 20.01, "1% of 2000.50 is 20.005, rounded up to 20.01");
+});

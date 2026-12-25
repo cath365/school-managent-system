@@ -510,6 +510,8 @@ export const sw: Record<string, string> = {
   "Parents": "Wazazi",
   "Parents of": "Wazazi wa",
   "Part paid": "Imelipwa kiasi",
+  "Paid more than owed": "Imelipwa zaidi ya deni",
+  "More was paid than this invoice owed, usually because two payments went through for the same balance. Refund the extra to the payer, or keep it as credit for their next invoice.": "Kiasi kilicholipwa ni zaidi ya deni la ankara hii, kwa kawaida kwa sababu malipo mawili yalikubaliwa kwa salio moja. Mrudishie mlipaji ziada, au iweke kama salio la ankara yake ijayo.",
   "Password": "Nenosiri",
   "Password changed. Other devices have been signed out.": "Nenosiri limebadilishwa. Vifaa vingine vimeondolewa kwenye akaunti.",
   "Past the due date": "Imepita tarehe ya mwisho",

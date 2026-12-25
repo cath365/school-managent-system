@@ -423,6 +423,9 @@ export const payments = pgTable("payments", {
   number: text("number").notNull(), amount: money("amount").notNull(), method: text("method").notNull(),
   reference: text("reference"), paidOn: date("paid_on").notNull(), receivedBy: text("received_by"),
   voided: boolean("voided").notNull().default(false), voidReason: text("void_reason"),
+  // The part of this payment that was more than the invoice still owed when it arrived (all of it on a cancelled invoice).
+  // It happens when two online payments for one invoice both go through. The school refunds it or keeps it as credit.
+  excess: money("excess").notNull().default(0),
 }, (t) => [uniqueIndex("payment_no_uq").on(t.schoolId, t.number), index("payments_day_idx").on(t.schoolId, t.paidOn)]);
 export const counters = pgTable("counters", {
   schoolId: schoolId(), name: text("name").notNull(), value: integer("value").notNull().default(0),
