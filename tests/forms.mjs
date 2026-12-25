@@ -13,7 +13,7 @@ async function fill(fresh) {
   for (const el of await p.locator("main form [name]:visible").all()) {
     const name = await el.getAttribute("name"); if (name.startsWith("_")) continue;
     const tag = await el.evaluate((e) => e.tagName); const type = (await el.getAttribute("type")) ?? ""; const req = await el.evaluate((e) => e.required); const has = await el.inputValue().catch(() => "");
-    if (type === "file" || type === "checkbox" || (!req && !fresh)) continue;
+    if (type === "file" || type === "checkbox" || type === "radio" || (!req && !fresh)) continue;
     if (tag === "SELECT") { if (!has || fresh) { const v = await el.locator("option").evaluateAll((o) => o.map((x) => x.value).filter(Boolean)); if (v.length) await el.selectOption(v[name === "status" || name === "role" ? 0 : Math.min(1, v.length - 1)]); } continue; }
     if (has && !fresh) continue; if (has && /date|time|number/.test(type)) continue;
     const v = type === "date" ? day : type === "time" ? "09:00" : type === "number" ? String(Math.max(1, Number(await el.getAttribute("min")) || 1) + (name === "level" ? 50 : 0)) : type === "email" ? `t${stamp}${name}@x.test` : type === "tel" ? `0700${stamp.replace(/\D/g, "1")}` : type === "url" ? "https://example.com" : `Test ${name} ${stamp}`;
