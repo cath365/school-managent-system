@@ -173,3 +173,7 @@ footer.foot .row { gap: 1rem; }
 /* the owner's setup guide on the dashboard */
 .guide > details > summary { display: flex; align-items: center; gap: .8rem; cursor: pointer; list-style: none; } .guide > details > summary::-webkit-details-marker { display: none; } .guide > details > summary h2 { margin: 0; }
 .guide-step { border-top: 1px solid var(--line); padding-top: .7rem; } .guide-step > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; } .guide-step > div { padding: .6rem 0 .2rem 1.4rem; } .guide-step code { font-size: .85em; background: var(--soft); padding: 0 .3rem; border-radius: 4px; }
+/* Figures that are not the owner's own money, beside ones that are (Platform > Revenue) */
+.tile.neutral { background: var(--card); color: var(--ink); border: 1px solid var(--line); } .tile.neutral small { color: var(--muted); opacity: 1; } .tile.neutral svg { color: var(--muted); opacity: .14; } .tile.neutral:hover { filter: none; }
+details.menu { position: relative; } details.menu > summary { list-style: none; } details.menu > summary::-webkit-details-marker { display: none; }
+details.menu > div { position: absolute; right: 0; top: calc(100% + .35rem); z-index: 20; min-width: 17rem; padding: .7rem .9rem; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); box-shadow: 0 10px 30px rgb(16 24 40 / .16); }

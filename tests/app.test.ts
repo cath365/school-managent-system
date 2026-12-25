@@ -561,3 +561,109 @@ test("past payments get their commission once, under the agreement of their own 
   const rows = await mine(); assert.equal(rows.length, 2, "the two online payments; cash is not covered"); assert.ok(rows.every((x) => x.source === "backfill" && x.commission === 30 && (x.rule as any).percent === 3), "the 2025 terms, 3%");
   assert.equal(rows.find((x) => x.paymentId === ps[1].id)!.status, "reversed"); assert.equal(rows.find((x) => x.paymentId === ps[0].id)!.status, "owed");
 });
+
+/* ------------------------------------------------------------- platform revenue (Phase C) */
+
+test("the revenue page reads its filters safely", async () => {
+  const R = await import("../src/lib/revenue");
+  const f = R.readFilters({ school: "x' or 1=1", provider: "bitcoin", type: "fees", from: "2031-05-01", to: "2031-01-01", status: "owed", pay: "nope", q: "  50%_off ", group: "fortnight", page: "-3", currency: "usd" });
+  assert.deepEqual([f.school, f.provider, f.type, f.from, f.to, f.status, f.pay, f.q, f.group, f.page, f.currency], [null, null, "fees", "2031-01-01", "2031-05-01", "owed", null, "50%_off", "month", 1, null]);
+  assert.equal(R.filterQuery(f, { page: 2 }), "?type=fees&from=2031-01-01&to=2031-05-01&status=owed&q=50%25_off&page=2");
+  assert.equal(R.periodStart("week", "2031-01-10"), "2031-01-06", "weeks start on Monday"); assert.equal(R.periodStart("term", "2031-06-30"), "2031-05-01"); assert.equal(R.periodStart("term", "2031-12-31"), "2031-09-01");
+  assert.equal(R.periodLabel("term", "2031-05-01"), "Term 2, 2031 (May–Aug)");
+  const p = R.periods({ ...f, from: null, to: null, group: "day" }, "2031-02-03"); assert.equal(p.list.length, 30); assert.equal(p.list.at(-1), "2031-02-03"); assert.equal(p.first, "2031-01-05");
+});
+
+test("platform revenue adds up the ledger only: test, reversed and extra money are kept apart, and filters narrow every figure", async () => {
+  const { db, s, eq, a, b } = await world("rho", "sigma"); const R = await import("../src/lib/revenue");
+  const [cls] = await db.insert(s.classes).values({ schoolId: a.sid, name: "C", level: 1 }).returning(); const [clsB] = await db.insert(s.classes).values({ schoolId: b.sid, name: "C", level: 1 }).returning();
+  const kid = async (sid: string, classId: string, first: string) => (await db.insert(s.students).values({ schoolId: sid, admissionNo: `R${Math.random()}`, firstName: first, lastName: "Banda", classId, status: "active", admittedOn: "2026-01-01" } as any).returning())[0];
+  const [ka, kb] = [await kid(a.sid, cls.id, "Chanda"), await kid(b.sid, clsB.id, "Mwila")]; let n = 0;
+  const inv = async (sid: string, st: string) => (await db.insert(s.invoices).values({ schoolId: sid, studentId: st, number: `INV-R${++n}`, title: "Term", issuedOn: "2031-01-01", dueOn: "2031-12-31", total: 5000 }).returning())[0];
+  const [ia, ib] = [await inv(a.sid, ka.id), await inv(b.sid, kb.id)];
+  type Rec = { sid: string; invoiceId: string; studentId: string; day: string; channel: string; gross: number; base?: number; excess?: number; commission: number; status?: string; test?: boolean; fee?: number; cats?: [string, number, number][] };
+  const rec = async (r: Rec) => {
+    const [p] = await db.insert(s.payments).values({ schoolId: r.sid, invoiceId: r.invoiceId, studentId: r.studentId, number: `RCT-R${++n}`, amount: r.gross, excess: r.excess ?? 0, method: r.channel === "cash" ? "cash" : "mobile", paidOn: r.day, voided: r.status === "reversed" }).returning();
+    await db.insert(s.platformCommissions).values({ schoolId: r.sid, paymentId: p.id, invoiceId: r.invoiceId, paidOn: r.day, currency: "USD", online: r.channel !== "cash", channel: r.channel, gross: r.gross, excess: r.excess ?? 0, providerFee: r.fee ?? 0, feePaidBy: r.fee ? "payer" : null,
+      base: r.base ?? r.gross, commission: r.commission, schoolNet: r.gross - r.commission, categories: (r.cats ?? [["fees", r.base ?? r.gross, r.commission]]).map(([type, amount, commission]) => ({ type, amount, base: amount, commission })), test: !!r.test, status: r.status ?? "owed" }); return p;
+  };
+  const A = { sid: a.sid, invoiceId: ia.id, studentId: ka.id }, B = { sid: b.sid, invoiceId: ib.id, studentId: kb.id };
+  await rec({ ...A, day: "2031-01-10", channel: "lenco", gross: 1000, commission: 10, fee: 15 });
+  const p2 = await rec({ ...A, day: "2031-02-03", channel: "mtn", gross: 500, base: 400, excess: 100, commission: 4, status: "settled", cats: [["fees", 300, 3], ["exam", 100, 1]] });
+  await rec({ ...A, day: "2031-02-20", channel: "lenco", gross: 200, commission: 2, status: "reversed" });
+  await rec({ ...A, day: "2031-03-05", channel: "lenco", gross: 300, commission: 3, test: true });
+  await rec({ ...B, day: "2031-05-15", channel: "flutterwave", gross: 800, commission: 8, fee: 20, cats: [["transport", 800, 8]] });
+  await rec({ ...B, day: "2031-09-01", channel: "cash", gross: 100, commission: 1 });
+  const f = (o: Partial<Awaited<ReturnType<typeof R.readFilters>>> = {}) => ({ ...R.readFilters({ from: "2031-01-01", to: "2031-12-31", currency: "USD" }), ...o });
+
+  const t = await R.summary(db, f());
+  assert.deepEqual([t.volume, t.excess, t.base, t.gross, t.reversed, t.net, t.owed, t.settled, t.payments, t.reversals, t.schools, t.average], [2400, 100, 2300, 25, 2, 23, 19, 4, 4, 1, 2, 5.75]);
+  assert.deepEqual([t.tests, t.testVolume, t.fees, t.feeUnknown], [1, 300, 35, 1], "the test payment is left out; MTN's fee is not known, not taken as zero");
+  assert.equal(t.net, t.gross - t.reversed); assert.equal(t.net, t.owed + t.settled);
+  // Every breakdown adds up to the same total.
+  const sch = await R.bySchool(db, f()); assert.equal(sch.total, 2); assert.deepEqual(sch.rows.map((x) => [x.name, x.net, x.owed, x.settled, x.reversed, x.payments, x.last, x.tests]), [["rho", 14, 10, 4, 2, 2, "2031-02-03", 1], ["sigma", 9, 9, 0, 0, 2, "2031-09-01", 0]]);
+  const prov = await R.byProvider(db, f()); assert.deepEqual(prov.map((x) => [x.channel, x.net, x.gross, x.payments]), [["lenco", 10, 12, 1], ["flutterwave", 8, 8, 1], ["mtn", 4, 4, 1], ["cash", 1, 1, 1]]);
+  const types = await R.byType(db, f()); assert.deepEqual(types.map((x) => [x.type, x.net, x.volume, x.reversed]), [["fees", 14, 1400, 2], ["transport", 8, 800, 0], ["exam", 1, 100, 0]]);
+  for (const list of [sch.rows, prov, types]) assert.equal(list.reduce((x, y) => x + Math.round(y.net * 100), 0) / 100, t.net);
+  // Periods: by month, term, week and year, every period present, empty ones at zero.
+  const months = await R.series(db, f()); assert.equal(months.length, 12); assert.deepEqual(months.map((x) => x.net), [10, 4, 0, 0, 8, 0, 0, 0, 1, 0, 0, 0]); assert.deepEqual([months[1].gross, months[1].reversed, months[2].tests], [6, 2, 1]);
+  assert.deepEqual((await R.series(db, f({ group: "term" }))).map((x) => [x.start, x.net]), [["2031-01-01", 14], ["2031-05-01", 8], ["2031-09-01", 1]]);
+  assert.deepEqual((await R.series(db, f({ group: "year" }))).map((x) => [x.key, x.net]), [["2031", 23]]);
+  assert.deepEqual((await R.series(db, f({ group: "week", from: "2031-01-06", to: "2031-01-19" }))).map((x) => [x.start, x.net]), [["2031-01-06", 10], ["2031-01-13", 0]], "the database's weeks and ours agree");
+  // Filters: school, provider, kind of charge, dates, commission status and receipt status.
+  assert.equal((await R.summary(db, f({ school: a.sid }))).net, 14); assert.equal((await R.summary(db, f({ school: b.sid }))).net, 9);
+  assert.deepEqual(await R.summary(db, f({ provider: "lenco" })).then((x) => [x.gross, x.reversed, x.net, x.tests]), [12, 2, 10, 1]);
+  assert.deepEqual(await R.summary(db, f({ from: "2031-02-01", to: "2031-02-28" })).then((x) => [x.net, x.payments, x.reversed]), [4, 1, 2]);
+  assert.deepEqual((await R.paymentPage(db, f({ type: "exam" }))).rows.map((x) => x.receipt), [p2.number]); assert.deepEqual((await R.byType(db, f({ type: "exam" }))).map((x) => [x.type, x.net]), [["exam", 1]]);
+  assert.deepEqual((await R.paymentPage(db, f({ status: "reversed" }))).rows.map((x) => [x.commission, x.voided]), [[2, true]]); assert.equal((await R.paymentPage(db, f({ status: "test" }))).total, 1);
+  assert.equal((await R.summary(db, f({ status: "test" }))).net, 0, "a test payment is never revenue, even when shown on its own");
+  assert.equal((await R.paymentPage(db, f({ pay: "cancelled" }))).total, 1); assert.equal((await R.paymentPage(db, f({ pay: "paid" }))).total, 5);
+  // The list of payments: newest first, every column the owner needs, and search.
+  const all = await R.paymentPage(db, f()); assert.equal(all.total, 6); assert.deepEqual(all.rows.map((x) => x.paidOn), ["2031-09-01", "2031-05-15", "2031-03-05", "2031-02-20", "2031-02-03", "2031-01-10"]);
+  const row = all.rows.find((x) => x.receipt === p2.number)!; assert.deepEqual([row.school, row.student, row.invoice, row.gross, row.excess, row.base, row.commission, row.status, row.voided], ["rho", "Chanda Banda", ia.number, 500, 100, 400, 4, "settled", false]);
+  assert.equal(R.feeText(row, String), "Not known yet (to be matched with the provider)");
+  assert.equal((await R.paymentPage(db, f({ q: "mwila" }))).total, 2, "by student"); assert.equal((await R.paymentPage(db, f({ q: p2.number }))).total, 1, "by receipt"); assert.equal((await R.paymentPage(db, f({ q: "%" }))).total, 0, "a % is a letter, not a wildcard");
+  assert.equal((await R.bySchool(db, f({ q: "sig" }))).rows.length, 1);
+  // Another currency is never added in.
+  const zm = await rec({ ...A, day: "2031-04-01", channel: "lenco", gross: 1000, commission: 99 }); await db.update(s.platformCommissions).set({ currency: "ZMW" }).where(eq(s.platformCommissions.paymentId, zm.id));
+  assert.deepEqual((await R.currencies(db)).filter((c) => c === "ZMW" || c === "USD").sort(), ["USD", "ZMW"]);
+  assert.equal((await R.summary(db, f())).net, 23, "a ZMW record doesn't change the USD figures"); assert.equal((await R.summary(db, f({ currency: "ZMW" }))).net, 99);
+});
+
+test("revenue follows real payments: failed, cancelled and sandbox ones never count", async () => {
+  const { db, s, a, b } = await world("tau", "upsilon"); const M = await import("../src/lib/momo"); const F = await import("../src/lib/fees"); const R = await import("../src/lib/revenue"); const { today } = await import("../src/lib/format");
+  await db.insert(s.momoAccounts).values({ schoolId: a.sid, provider: "lenco", live: true, settings: { apiToken: "t" } }); // b's account is a sandbox
+  const [cls] = await db.insert(s.classes).values({ schoolId: a.sid, name: "C", level: 1 }).returning(); const [clsB] = await db.insert(s.classes).values({ schoolId: b.sid, name: "C", level: 1 }).returning();
+  const kid = async (sid: string, classId: string) => (await db.insert(s.students).values({ schoolId: sid, admissionNo: `T${Math.random()}`, firstName: "T", lastName: "T", classId, status: "active", admittedOn: "2026-01-01" } as any).returning())[0];
+  const invoice = async (sid: string, st: string, no: string) => { const [i] = await db.insert(s.invoices).values({ schoolId: sid, studentId: st, number: no, title: "Term", issuedOn: "2026-06-01", dueOn: "2026-06-30", total: 1000 }).returning(); await db.insert(s.invoiceItems).values({ invoiceId: i.id, label: "Fees", amount: 1000 }); return i; };
+  const [ia, ib] = [await invoice(a.sid, (await kid(a.sid, cls.id)).id, "INV-T1"), await invoice(b.sid, (await kid(b.sid, clsB.id)).id, "INV-T2")];
+  const start = (sid: string, invoiceId: string, amount: number) => M.reserveFee(db, { schoolId: sid, kind: "fee", provider: "lenco", phone: "260971234567", amount, currency: "USD", invoiceId, token: M.newToken(), outsideId: `T${Math.random()}` });
+  const T = today("UTC"); const mine = { ...R.readFilters({ from: T, to: T, currency: "USD" }), school: a.sid };
+  const failed = await start(a.sid, ia.id, 400); await M.settle(db, failed.id, { paid: false, message: "Declined" });
+  assert.equal((await R.paymentPage(db, mine)).total, 0, "a failed payment has no record");
+  const ok = await start(a.sid, ia.id, 400); await M.settle(db, ok.id, { paid: true }); await M.settle(db, ok.id, { paid: true });
+  let t = await R.summary(db, mine); assert.deepEqual([t.payments, t.volume, t.net], [1, 400, 4], "one payment, once, at 1%");
+  const sandbox = await start(b.sid, ib.id, 500); await M.settle(db, sandbox.id, { paid: true });
+  const theirs = await R.summary(db, { ...mine, school: b.sid }); assert.deepEqual([theirs.payments, theirs.net, theirs.tests, theirs.schools], [0, 0, 1, 0], "a sandbox payment is not revenue");
+  const [{ paymentId }] = await db.select({ paymentId: s.momoPayments.paymentId }).from(s.momoPayments).where((await import("drizzle-orm")).eq(s.momoPayments.id, ok.id));
+  await F.voidReceipt(a, paymentId!, "Paid by mistake"); t = await R.summary(db, mine);
+  assert.deepEqual([t.payments, t.volume, t.gross, t.reversed, t.net, t.owed], [0, 0, 4, 4, 0, 0], "a cancelled receipt's commission is shown as reversed and leaves the net");
+});
+
+test("revenue stays exact and quick over a long history", async () => {
+  const { db, s, a } = await world("phi", "chi"); const R = await import("../src/lib/revenue");
+  const [cls] = await db.insert(s.classes).values({ schoolId: a.sid, name: "C", level: 1 }).returning(); const [st] = await db.insert(s.students).values({ schoolId: a.sid, admissionNo: "P1", firstName: "P", lastName: "P", classId: cls.id, status: "active", admittedOn: "2026-01-01" } as any).returning();
+  const [inv] = await db.insert(s.invoices).values({ schoolId: a.sid, studentId: st.id, number: "INV-P1", title: "Term", issuedOn: "2032-01-01", dueOn: "2032-12-31", total: 1 }).returning();
+  const N = 6000; let cents = 0, fee = 0;
+  for (let i = 0; i < N; i += 1000) {
+    const ps = await db.insert(s.payments).values(Array.from({ length: 1000 }, (_, k) => ({ schoolId: a.sid, invoiceId: inv.id, studentId: st.id, number: `RCT-P${i + k}`, amount: 10.01 + ((i + k) % 7), method: "mobile", paidOn: `2032-${String(1 + ((i + k) % 12)).padStart(2, "0")}-${String(1 + ((i + k) % 28)).padStart(2, "0")}` }))).returning();
+    await db.insert(s.platformCommissions).values(ps.map((p) => { const c = Math.round(p.amount * 1.5) / 100; cents += Math.round(c * 100); fee += Math.round(p.amount * 100); return { schoolId: a.sid, paymentId: p.id, invoiceId: inv.id, paidOn: p.paidOn, currency: "USD", online: true, channel: "airtel", gross: p.amount, base: p.amount, commission: c, schoolNet: p.amount - c, categories: [{ type: "fees", amount: p.amount, base: p.amount, commission: c }] }; }));
+  }
+  const f = R.readFilters({ from: "2032-01-01", to: "2032-12-31", currency: "USD", school: a.sid }); const t0 = Date.now();
+  const [t, months, page2] = await Promise.all([R.summary(db, f), R.series(db, f), R.paymentPage(db, { ...f, page: 2 })]);
+  assert.equal(t.payments, N); assert.equal(Math.round(t.net * 100), cents, "to the cent"); assert.equal(Math.round(t.volume * 100), fee);
+  assert.equal(months.reduce((x, m) => x + Math.round(m.net * 100), 0), cents); assert.equal(page2.total, N); assert.equal(page2.rows.length, R.PER_PAGE);
+  const seen = new Set<string>(); let rows = 0; for await (const batch of R.allPayments(db, f, 1500)) for (const r of batch) { seen.add(r.id); rows++; }
+  assert.equal(rows, N); assert.equal(seen.size, N, "an export has every payment once");
+  assert.ok(Date.now() - t0 < 20_000, `took ${Date.now() - t0} ms`);
+});

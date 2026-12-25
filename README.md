@@ -80,6 +80,10 @@ School money always goes straight to the school's own account. The platform neve
 
 Every online payment (Lenco, Flutterwave, Stripe, MTN, Airtel, M-Pesa) gets exactly one commission record, worked out in whole cents under the school's agreement for that day. Payments recorded by hand count only if the agreement says so. Practice payments get none. Payments made with test keys or sandboxes are recorded but not owed. Cancelling a receipt reverses its record. Money paid beyond what the invoice still owed is marked on the invoice as paid more than owed (to refund, or keep as credit) and earns no commission. **Work out commission on past payments** adds the records for older payments once, however often it is pressed. The first agreement, 1% for every school, comes with migration 0017 and can be changed on the page.
 
+### Platform revenue
+
+**Revenue** in the owner area shows what the platform earns, read only from the commission records: commission earned (recorded, less reversed), owed, settled and reversed, kept apart from the school money it was earned on (payment volume, successful payments, schools taking part, average commission). It has daily, weekly, monthly, termly and annual figures (terms follow Zambia's school year: January to April, May to August, September to December), and breakdowns by school, by way of paying and by kind of charge. A list of payments can be searched, filtered by school, way of paying, kind of charge, dates, commission status and receipt status, and paged. Test payments are counted apart and never as revenue. Amounts in different currencies are never added together: each currency has its own tab. Four CSV exports follow the filters: platform revenue by period, revenue by school, payments (all, or one school's) and the monthly commission report. Only the platform owner can open the page or its exports, and each export is noted in the activity log. Nothing marks commission as settled yet; that comes with the monthly statements to schools.
+
 ## SMS
 
 Schools text parents through Zambox (zambox.zambrite.com), which reaches MTN, Airtel and Zamtel. You keep one Zambox account: set `ZAMBOX_API_KEY`, and `ZAMBOX_SENDER` once your sender name is approved there (ours is `SCHOOLDESK`). Schools buy SMS bundles from you (prices in Settings), and each message part they send is counted against what they bought. A message Zambox refuses costs nothing. Schools can also switch on absence alerts and fee receipts by SMS. Without a key the system records messages without sending them on your own computer, and refuses to send online.
@@ -170,6 +174,7 @@ Next.js, React, TypeScript, Drizzle ORM and PostgreSQL (PGlite when running loca
 | `STRIPE_TEST_KEY=sk_test_... node tests/cards.mjs http://localhost:3000` | Pays fees and rent by card on Stripe's test system. The app must run with the same key in `STRIPE_SECRET_KEY`. Needs fresh demo data |
 | `node tests/momo.mjs http://localhost:3000` | Pays fees and rent by mobile money in practice mode. Needs fresh demo data |
 | `node tests/commission.mjs http://localhost:3000` | Sets commission agreements as the owner and checks the records. Run it after `tests/lenco.mjs` on the same data |
+| `node tests/revenue.mjs http://localhost:3000 [folder for pictures]` | The owner's revenue page, its filters and exports, and that no one else can open them. Run it after `tests/lenco.mjs`, on data where it hasn't run yet |
 | `node tests/crawl.mjs http://localhost:3000 [role] [phone]` | Opens every page as every role in Chrome |
 
 Most record screens come from one list, `src/lib/resources.ts`. Add a record type there and it gets its list, form, search and export. Every table has a `school_id`, and every query must use it.
