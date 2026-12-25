@@ -38,8 +38,11 @@ export async function recordReceipt(ctx: Who, v: { invoiceId: string; amount: nu
 export async function voidReceipt(ctx: Who, id: string, why: string) {
   return ctx.db.transaction(async (tx) => {
     const db = tx as unknown as DB;
-    const [p] = await db.update(s.payments).set({ voided: true, voidReason: why }).where(and(eq(s.payments.id, id), eq(s.payments.schoolId, ctx.sid), eq(s.payments.voided, false))).returning();
-    if (!p) throw new UserError("This payment was already cancelled.");
+    // The invoice first, then the payment: the same order as refunds, so the two never wait on each other.
+    const [p0] = await db.select().from(s.payments).where(and(eq(s.payments.id, id), eq(s.payments.schoolId, ctx.sid))); if (!p0) throw new UserError("This payment no longer exists.");
+    await db.select({ id: s.invoices.id }).from(s.invoices).where(eq(s.invoices.id, p0.invoiceId)).for("update");
+    const [p] = await db.update(s.payments).set({ voided: true, voidReason: why }).where(and(eq(s.payments.id, id), eq(s.payments.voided, false), eq(s.payments.refunded, 0))).returning();
+    if (!p) { const [now] = await db.select().from(s.payments).where(eq(s.payments.id, id)); throw new UserError(now?.voided ? "This payment was already cancelled." : "Money was already refunded on this payment. Cancel the refunds first, or refund the rest of it instead."); }
     await db.update(s.invoices).set({ paid: sql`${s.invoices.paid} - ${p.amount}` }).where(eq(s.invoices.id, p.invoiceId));
     await reverseCommission(db, p.id, `The receipt was cancelled: ${why}`);
     await audit({ ...ctx, db }, "Cancelled a payment", `${p.number}: ${why}`);

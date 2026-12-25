@@ -229,7 +229,7 @@ export async function startRequest(a: Account, v: { phone: string; amount: numbe
   return id;
 }
 
-type Result = { status: "waiting" | "paid" | "failed"; receipt?: string | null; message?: string | null; fee?: number };
+type Result = { status: "waiting" | "paid" | "failed"; receipt?: string | null; message?: string | null; fee?: number; amount?: number; currency?: string }; // amount, currency: what the service says was paid, when it says
 /** Asks the service how the request went. */
 export async function checkRequest(a: Account, outsideId: string, want?: { amount: number; currency: string }): Promise<Result> {
   const x = a.settings; const auth = `Bearer ${await token(a)}`;
@@ -237,8 +237,9 @@ export async function checkRequest(a: Account, outsideId: string, want?: { amoun
     const r = await call(`${base(a)}/collections/status/${encodeURIComponent(outsideId)}`, { headers: { Authorization: auth } }); const d = r.body?.data;
     if (r.status >= 300 || r.body?.status !== true || !d) return { status: "waiting" }; // not there yet, or Lenco is busy: asked again later
     if (d.status === "successful") {
-      if (want && (String(d.currency).toUpperCase() !== want.currency || Number(d.amount) + 0.005 < want.amount)) return { status: "failed", message: `Lenco says ${d.currency} ${d.amount} was paid, not ${want.currency} ${want.amount}. Look at your Lenco dashboard.` };
-      const fee = Number(d.fee); return { status: "paid", receipt: d.mobileMoneyDetails?.operatorTransactionId ?? d.lencoReference ?? null, ...(d.bearer === "customer" && Number.isFinite(fee) && fee > 0 ? { fee } : {}) };
+      const said = { amount: Number(d.amount), currency: String(d.currency).toUpperCase() };
+      if (want && (said.currency !== want.currency || said.amount + 0.005 < want.amount)) return { status: "failed", ...said, message: `Lenco says ${d.currency} ${d.amount} was paid, not ${want.currency} ${want.amount}. Look at your Lenco dashboard.` };
+      const fee = Number(d.fee); return { status: "paid", ...said, receipt: d.mobileMoneyDetails?.operatorTransactionId ?? d.lencoReference ?? null, ...(d.bearer === "customer" && Number.isFinite(fee) && fee > 0 ? { fee } : {}) };
     }
     if (d.status === "failed") return { status: "failed", message: d.reasonForFailure ?? null };
     return { status: "waiting" };
@@ -361,8 +362,9 @@ export async function checkFlw(key: string, m: Pick<MomoRow, "id" | "amount" | "
   let b; try { b = await flw(key, `/v3/transactions/verify_by_reference?tx_ref=${m.id}`); } catch (e) { if (e instanceof FlwError && e.code !== 401 && e.code < 500) return { status: "waiting" }; throw e; }
   const d = b.data ?? {}; const st = String(d.status ?? "").toLowerCase();
   if (st === "successful") {
-    if (d.currency !== m.currency || Number(d.amount) + 0.005 < m.amount + m.fee) return { status: "failed", message: `Flutterwave says ${d.currency} ${d.amount} was paid, not ${m.currency} ${m.amount + m.fee}. Look at your Flutterwave dashboard.` };
-    return { status: "paid", receipt: String(d.flw_ref || d.id || m.id), how: /card/i.test(String(d.payment_type ?? "")) ? "card" : "mobile" };
+    const said = { amount: Number(d.amount), currency: String(d.currency) }; // the amount with the fee, as the payer paid it
+    if (d.currency !== m.currency || Number(d.amount) + 0.005 < m.amount + m.fee) return { status: "failed", ...said, message: `Flutterwave says ${d.currency} ${d.amount} was paid, not ${m.currency} ${m.amount + m.fee}. Look at your Flutterwave dashboard.` };
+    return { status: "paid", ...said, receipt: String(d.flw_ref || d.id || m.id), how: /card/i.test(String(d.payment_type ?? "")) ? "card" : "mobile" };
   }
   if (st === "failed" || st === "cancelled") return { status: "failed", message: String(d.processor_response || "The payment did not go through.").slice(0, 200) };
   return { status: "waiting" };

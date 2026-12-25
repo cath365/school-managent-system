@@ -14,6 +14,7 @@ import { addDays, isDay, isUuid, today } from "@/lib/format";
    - Test payments (test keys and sandboxes) are shown apart and never count as revenue.
    - A receipt has one record at most, so nothing is counted twice.
    - A reversed record (its receipt was cancelled) counts in the gross commission, and again in "reversed", so the net is what is left.
+   - A refund gives back part of a record's commission (commission_refunded): earned = recorded - reversed - given back for refunds.
    - Payment volume is the money schools received on payments that earn a commission. It is school money, not platform revenue.
    - Days are the school's own day of payment, as the ledger has it. "Today" for the owner is the day in Zambia. */
 
@@ -52,11 +53,13 @@ export function filterQuery(f: Filters, change: Partial<Record<keyof Filters, st
 const C = s.platformCommissions, P = s.payments;
 const centsOf = (x: AnyColumn | SQL, cond: SQL) => sql<string>`coalesce(round(sum(${x}) filter (where ${cond}) * 100), 0)::bigint`;
 const REAL = sql`not ${C.test}`, LIVE = sql`not ${C.test} and ${C.status} <> 'reversed'`;
+const KEPT = sql`(${C.commission} - ${C.commissionRefunded})`; // the commission left once refunds gave some back
 /** The sums every table uses. Amounts come back in cents, counts as numbers. */
 const MEASURES = {
   volume: centsOf(C.gross, LIVE), excess: centsOf(C.excess, LIVE), base: centsOf(C.base, LIVE),
-  gross: centsOf(C.commission, REAL), reversed: centsOf(C.commission, sql`not ${C.test} and ${C.status} = 'reversed'`), net: centsOf(C.commission, LIVE),
-  owed: centsOf(C.commission, sql`not ${C.test} and ${C.status} = 'owed'`), settled: centsOf(C.commission, sql`not ${C.test} and ${C.status} = 'settled'`),
+  gross: centsOf(C.commission, REAL), reversed: centsOf(C.commission, sql`not ${C.test} and ${C.status} = 'reversed'`), net: centsOf(KEPT, LIVE),
+  owed: centsOf(KEPT, sql`not ${C.test} and ${C.status} = 'owed'`), settled: centsOf(KEPT, sql`not ${C.test} and ${C.status} = 'settled'`),
+  refundedVolume: centsOf(C.refunded, LIVE), refundedCommission: centsOf(C.commissionRefunded, LIVE), refunds: sql<number>`(count(*) filter (where ${LIVE} and ${C.refunded} > 0))::int`,
   fees: centsOf(C.providerFee, sql`${LIVE} and ${C.feePaidBy} is not null`),
   payments: sql<number>`(count(*) filter (where ${LIVE}))::int`, reversals: sql<number>`(count(*) filter (where not ${C.test} and ${C.status} = 'reversed'))::int`,
   feeUnknown: sql<number>`(count(*) filter (where ${LIVE} and ${C.online} and ${C.feePaidBy} is null))::int`,
@@ -64,11 +67,12 @@ const MEASURES = {
   last: sql<string | null>`(max(${C.paidOn}) filter (where ${LIVE}))::text`,
 };
 type Raw = { [K in keyof typeof MEASURES]: unknown };
-export type Totals = { volume: number; excess: number; base: number; gross: number; reversed: number; net: number; owed: number; settled: number; fees: number; payments: number; reversals: number; feeUnknown: number; tests: number; testVolume: number; last: string | null; average: number };
+export type Totals = { volume: number; excess: number; base: number; gross: number; reversed: number; net: number; owed: number; settled: number; refundedVolume: number; refundedCommission: number; refunds: number; fees: number; payments: number; reversals: number; feeUnknown: number; tests: number; testVolume: number; last: string | null; average: number };
 /** Turns a row of sums into amounts. Cents become money only here, after adding up. */
 function totals(r: Raw): Totals {
   const c = (k: keyof Raw) => Number(r[k] ?? 0); const n = (k: keyof Raw) => Number(r[k] ?? 0);
   const t = { volume: fromCents(c("volume")), excess: fromCents(c("excess")), base: fromCents(c("base")), gross: fromCents(c("gross")), reversed: fromCents(c("reversed")), net: fromCents(c("net")), owed: fromCents(c("owed")), settled: fromCents(c("settled")),
+    refundedVolume: fromCents(c("refundedVolume")), refundedCommission: fromCents(c("refundedCommission")), refunds: n("refunds"),
     fees: fromCents(c("fees")), payments: n("payments"), reversals: n("reversals"), feeUnknown: n("feeUnknown"), tests: n("tests"), testVolume: fromCents(c("testVolume")), last: (r.last as string | null) ?? null };
   return { ...t, average: t.payments ? fromCents(Math.round(c("net") / t.payments)) : 0 };
 }
@@ -157,7 +161,7 @@ export async function byProvider(db: DB, f: Filters) {
 export async function byType(db: DB, f: Filters) {
   const amount = (k: "amount" | "base" | "commission") => sql`(e.x ->> ${sql.raw(`'${k}'`)})::numeric`; const line = (k: "amount" | "base" | "commission", cond: SQL) => sql`coalesce(round(sum(${amount(k)}) filter (where ${cond}) * 100), 0)::bigint`;
   const res: any = await db.execute(sql`select e.x ->> 'type' as type, ${line("amount", LIVE)} as volume, ${line("base", LIVE)} as base, ${line("commission", REAL)} as gross,
-      ${line("commission", sql`not ${C.test} and ${C.status} = 'reversed'`)} as reversed, ${line("commission", LIVE)} as net, (count(*) filter (where ${LIVE} and ${amount("amount")} > 0))::int as payments
+      ${line("commission", sql`not ${C.test} and ${C.status} = 'reversed'`)} as reversed, coalesce(round(sum((e.x ->> 'commission')::numeric - coalesce((e.x ->> 'refunded')::numeric, 0)) filter (where ${LIVE}) * 100), 0)::bigint as net, (count(*) filter (where ${LIVE} and ${amount("amount")} > 0))::int as payments
     from ${C} inner join ${P} on ${P.id} = ${C.paymentId} inner join ${s.schools} on ${s.schools.id} = ${C.schoolId} cross join lateral jsonb_array_elements(${C.categories}) as e(x)
     where ${where(f) ?? sql`true`}${f.type ? sql` and e.x ->> 'type' = ${f.type}` : sql``} group by 1 order by 6 desc, 1`);
   return ((res.rows ?? res) as any[]).map((r) => ({ type: r.type as string, name: CHARGE_TYPES[r.type] ?? r.type, volume: fromCents(Number(r.volume)), base: fromCents(Number(r.base)), gross: fromCents(Number(r.gross)), reversed: fromCents(Number(r.reversed)), net: fromCents(Number(r.net)), payments: Number(r.payments) }));
@@ -174,7 +178,7 @@ export async function monthly(db: DB, f: Filters) {
 const ROW = {
   id: C.id, paidOn: C.paidOn, school: s.schools.name, schoolId: C.schoolId, student: sql<string | null>`${s.students.firstName} || ' ' || ${s.students.lastName}`, invoice: s.invoices.number, invoiceId: C.invoiceId,
   receipt: P.number, reference: sql<string | null>`coalesce(${s.momoPayments.receipt}, ${s.momoPayments.outsideId}, ${P.reference})`, channel: C.channel, online: C.online, currency: C.currency,
-  gross: C.gross, excess: C.excess, base: C.base, commission: C.commission, schoolNet: C.schoolNet, providerFee: C.providerFee, feePaidBy: C.feePaidBy,
+  gross: C.gross, excess: C.excess, base: C.base, commission: C.commission, schoolNet: C.schoolNet, refunded: C.refunded, commissionRefunded: C.commissionRefunded, providerFee: C.providerFee, feePaidBy: C.feePaidBy,
   status: C.status, test: C.test, voided: P.voided, categories: C.categories, rule: C.rule, source: C.source, note: C.note, reverseReason: C.reverseReason,
 };
 const paymentsQuery = (db: DB, f: Filters, cols: Record<string, unknown>) => ledger(db, cols).leftJoin(s.invoices, eq(s.invoices.id, C.invoiceId)).leftJoin(s.students, eq(s.students.id, P.studentId))

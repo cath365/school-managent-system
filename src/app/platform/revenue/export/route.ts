@@ -18,8 +18,8 @@ export async function GET(req: Request) {
   const db = await getDb(); const platform = await getPlatform(); const f = readFilters(Object.fromEntries(url.searchParams)); const money = await currencies(db);
   f.currency = f.currency && money.includes(f.currency) ? f.currency : money.includes(platform.currency) ? platform.currency : money[0] ?? platform.currency;
   const cur = f.currency; let rows: unknown[][] = []; let name = `${KINDS[what as keyof typeof KINDS]}-${cur}`;
-  const sums = ["Payments", "Payment volume (school money)", "Paid beyond what was owed", "Commission on", "Commission recorded", "Reversed", "Commission earned", "Owed", "Settled"];
-  const vals = (t: { payments: number; volume: number; excess: number; base: number; gross: number; reversed: number; net: number; owed: number; settled: number }) => [t.payments, amt(t.volume), amt(t.excess), amt(t.base), amt(t.gross), amt(t.reversed), amt(t.net), amt(t.owed), amt(t.settled)];
+  const sums = ["Payments", "Payment volume (school money)", "Paid beyond what was owed", "Commission on", "Commission recorded", "Reversed", "Commission earned", "Owed", "Settled", "Paid back to payers (refunds)", "Commission given back for refunds"];
+  const vals = (t: { payments: number; volume: number; excess: number; base: number; gross: number; reversed: number; net: number; owed: number; settled: number; refundedVolume: number; refundedCommission: number }) => [t.payments, amt(t.volume), amt(t.excess), amt(t.base), amt(t.gross), amt(t.reversed), amt(t.net), amt(t.owed), amt(t.settled), amt(t.refundedVolume), amt(t.refundedCommission)];
 
   if (what === "overview") {
     const ps = periods(f); const [list, shown, all] = await Promise.all([series(db, f), summary(db, { ...f, from: ps.first, to: ps.last }), summary(db, f)]);
@@ -33,13 +33,13 @@ export async function GET(req: Request) {
     rows = [["Month", "School", "Currency", ...sums], ...list.map((x) => [x.month, x.name, cur, ...vals(x)])];
   } else {
     if (f.school) { const [x] = await db.select({ name: s.schools.name }).from(s.schools).where(eq(s.schools.id, f.school)); if (x) name += `-${x.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`; }
-    rows = [["Day", "School", "Student", "Invoice", "Receipt", "Provider reference", "Paid through", "Kinds of charge", "Currency", "Paid", "Paid beyond what was owed", "Commission on", "Commission", "School keeps", "Provider's fee", "Fee paid by", "Commission status", "Receipt status", "Terms used", "How it was recorded", "Note"]];
+    rows = [["Day", "School", "Student", "Invoice", "Receipt", "Provider reference", "Paid through", "Kinds of charge", "Currency", "Paid", "Paid beyond what was owed", "Commission on", "Commission", "School keeps", "Provider's fee", "Fee paid by", "Commission status", "Receipt status", "Terms used", "How it was recorded", "Note", "Paid back (refunds)", "Commission given back", "Commission kept"]];
     for await (const batch of allPayments(db, f)) for (const r of batch) {
       const cats = (r.categories as { type: string; amount: number }[]).filter((c) => c.amount > 0).map((c) => `${CHARGE_TYPES[c.type] ?? c.type} ${amt(c.amount)}`).join("; ");
       const rule = r.rule as { model: string; percent: number; fixed: number; currency: string } | null;
       rows.push([r.paidOn, r.school, r.student ?? "", r.invoice ?? "", r.receipt, r.reference ?? "", CHANNEL[r.channel] ?? r.channel, cats, r.currency, amt(r.gross), amt(r.excess), amt(r.base), amt(r.commission), amt(r.schoolNet),
         !r.online ? "None" : r.feePaidBy ? amt(r.providerFee) : "Not known yet", r.feePaidBy ?? "", STATUSES[statusOf(r)], r.voided ? PAY_STATUSES.cancelled : PAY_STATUSES.paid,
-        rule ? `${rule.model === "fixed" ? "" : `${rule.percent}%`}${rule.model === "both" ? " plus " : ""}${rule.model === "percent" ? "" : `${rule.currency} ${amt(rule.fixed)} a payment`}` : "No agreement", r.source === "backfill" ? "Worked out later" : "When paid", r.reverseReason ?? r.note ?? ""]);
+        rule ? `${rule.model === "fixed" ? "" : `${rule.percent}%`}${rule.model === "both" ? " plus " : ""}${rule.model === "percent" ? "" : `${rule.currency} ${amt(rule.fixed)} a payment`}` : "No agreement", r.source === "backfill" ? "Worked out later" : "When paid", r.reverseReason ?? r.note ?? "", amt(r.refunded), amt(r.commissionRefunded), amt(r.status === "reversed" ? 0 : r.commission - r.commissionRefunded)]);
     }
   }
   await audit({ db, user: session.user }, "Exported platform revenue", `${what}: ${describe(f)}`);

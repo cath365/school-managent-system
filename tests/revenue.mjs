@@ -25,7 +25,7 @@ await go("/platform/revenue");
 ok("the menu leads to Revenue", (await own.locator("nav a[href='/platform/revenue']").count()) === 1);
 const main = await own.locator("main").innerText();
 ok("platform revenue and school money are told apart", /Your revenue/.test(main) && /school money, not yours/.test(main) && /never your revenue/.test(main), main.slice(0, 500));
-const earned = await tile(own, "Commission earned"), owed = await tile(own, "Owed to you now"), settled = await tile(own, "Settled"), reversed = await tile(own, "Reversed");
+const earned = await tile(own, "Commission earned"), owed = await tile(own, "Owed to you now"), settled = await tile(own, "Settled"), reversed = await tile(own, "Reversed or refunded");
 ok("commission earned is what is owed plus what is settled", cents(earned) === cents(owed) + cents(settled), `${earned} / ${owed} + ${settled}`);
 ok("the real payment earns 1% of 100, and the sandbox ones nothing", cents(earned) === 100 && (await tile(own, "Successful payments")) === 1 && cents(await tile(own, "Payment volume")) === 10000, earned);
 const schoolNets = await own.locator("#schools tbody tr td:nth-child(4)").allInnerTexts();

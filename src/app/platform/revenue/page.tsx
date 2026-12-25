@@ -58,14 +58,14 @@ export default async function Revenue({ searchParams }: { searchParams: Promise<
 
     <h2 className="small muted" style={{ margin: "0 0 -.4rem" }}>Your revenue</h2>
     <div className="tiles" id="revenue">
-      <div className="tile green"><b>{m(t.net)}</b><span>Commission earned</span><small>{m(t.gross)} recorded, less {m(t.reversed)} reversed</small><Wallet size={92} strokeWidth={1.6} aria-hidden /></div>
+      <div className="tile green"><b>{m(t.net)}</b><span>Commission earned</span><small>{m(t.gross)} recorded, less {m(t.reversed)} reversed{t.refundedCommission > 0 ? ` and ${m(t.refundedCommission)} given back for refunds` : ""}</small><Wallet size={92} strokeWidth={1.6} aria-hidden /></div>
       <div className="tile coral"><b>{m(t.owed)}</b><span>Owed to you now</span><small>Not yet settled by the schools</small><Clock size={92} strokeWidth={1.6} aria-hidden /></div>
       <div className="tile blue"><b>{m(t.settled)}</b><span>Settled</span><small>Paid to you by the schools</small><BadgeCheck size={92} strokeWidth={1.6} aria-hidden /></div>
-      <div className="tile sky"><b>{m(t.reversed)}</b><span>Reversed</span><small>{fmtNum(t.reversals)} receipt{t.reversals === 1 ? "" : "s"} cancelled</small><RotateCcw size={92} strokeWidth={1.6} aria-hidden /></div>
+      <div className="tile sky"><b>{m(t.reversed + t.refundedCommission)}</b><span>Reversed or refunded</span><small>{fmtNum(t.reversals)} receipt{t.reversals === 1 ? "" : "s"} cancelled{t.refunds > 0 ? `, ${fmtNum(t.refunds)} refunded` : ""}</small><RotateCcw size={92} strokeWidth={1.6} aria-hidden /></div>
     </div>
     <h2 className="small muted" style={{ margin: "0 0 -.4rem" }}>School payments it was earned on (school money, not yours)</h2>
     <div className="tiles" id="volume">
-      <div className="tile neutral"><b>{m(t.volume)}</b><span>Payment volume</span><small>{m(t.base)} of it earns commission{t.excess > 0 ? `; ${m(t.excess)} was paid beyond what was owed` : ""}</small><CircleDollarSign size={92} strokeWidth={1.6} aria-hidden /></div>
+      <div className="tile neutral"><b>{m(t.volume)}</b><span>Payment volume</span><small>{m(t.base)} of it earns commission{t.excess > 0 ? `; ${m(t.excess)} was paid beyond what was owed` : ""}{t.refundedVolume > 0 ? `; ${m(t.refundedVolume)} was paid back` : ""}</small><CircleDollarSign size={92} strokeWidth={1.6} aria-hidden /></div>
       <div className="tile neutral"><b>{fmtNum(t.payments)}</b><span>Successful payments</span><small>Not counting cancelled receipts</small><Receipt size={92} strokeWidth={1.6} aria-hidden /></div>
       <div className="tile neutral"><b>{fmtNum(t.schools)}</b><span>Schools taking part</span><small>With at least one such payment</small><Building2 size={92} strokeWidth={1.6} aria-hidden /></div>
       <div className="tile neutral"><b>{m(t.average)}</b><span>Average commission</span><small>Per successful payment</small><Wallet size={92} strokeWidth={1.6} aria-hidden /></div>
@@ -101,7 +101,8 @@ export default async function Revenue({ searchParams }: { searchParams: Promise<
         rows={pays.rows.map((r) => [<span key="d" style={{ whiteSpace: "nowrap" }}>{fmtDay(r.paidOn)}</span>, <Link key="s" href={go({ school: r.schoolId })}>{r.school}</Link>,
           <span key="i">{r.student ?? "—"}<br /><span className="muted small">{r.invoice ?? "—"}{(r.categories as { type: string; amount: number }[]).filter((c) => c.amount > 0).length ? ` · ${(r.categories as { type: string; amount: number }[]).filter((c) => c.amount > 0).map((c) => CHARGE_TYPES[c.type] ?? c.type).join(", ")}` : ""}</span></span>,
           <span key="r" style={{ whiteSpace: "nowrap" }}>{r.receipt}{r.reference && <><br /><span className="muted small">{r.reference}</span></>}</span>, CHANNEL[r.channel] ?? r.channel,
-          <span key="g">{m(r.gross)}{r.excess > 0 && <><br /><span className="muted small">{m(r.excess)} beyond what was owed</span></>}</span>, m(r.base), <b key="c">{m(r.commission)}</b>, <span key="f" className="small">{r.online && r.feePaidBy ? <>{m(r.providerFee)}<br /><span className="muted">paid by the payer</span></> : r.online ? <span className="muted">Not known yet</span> : <span className="muted">None</span>}</span>,
+          <span key="g">{m(r.gross)}{r.excess > 0 && <><br /><span className="muted small">{m(r.excess)} beyond what was owed</span></>}{r.refunded > 0 && <><br /><span className="muted small">{m(r.refunded)} paid back</span></>}</span>, m(r.base),
+          <span key="c"><b>{m(r.commission - r.commissionRefunded)}</b>{r.commissionRefunded > 0 && <><br /><span className="muted small">of {m(r.commission)}; {m(r.commissionRefunded)} given back</span></>}</span>, <span key="f" className="small">{r.online && r.feePaidBy ? <>{m(r.providerFee)}<br /><span className="muted">paid by the payer</span></> : r.online ? <span className="muted">Not known yet</span> : <span className="muted">None</span>}</span>,
           <span key="st"><Badge value={TONE[statusOf(r)]}>{STATUSES[statusOf(r)]}</Badge><br /><span className="muted small">{r.voided ? "Receipt cancelled" : "Paid"}{r.source === "backfill" ? ", worked out later" : ""}</span></span>])} />
       {pages(pays.total, f.page, "page")}</section>
   </>;

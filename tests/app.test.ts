@@ -667,3 +667,119 @@ test("revenue stays exact and quick over a long history", async () => {
   assert.equal(rows, N); assert.equal(seen.size, N, "an export has every payment once");
   assert.ok(Date.now() - t0 < 20_000, `took ${Date.now() - t0} ms`);
 });
+
+/* ------------------------------------------------ refunds and payment checks */
+async function refundWorld(one: string, two: string) {
+  const w = await world(one, two); const { db, s, eq, a } = w; const M = await import("../src/lib/momo"); const K = await import("../src/lib/commission"); const { today } = await import("../src/lib/format");
+  await db.insert(s.momoAccounts).values({ schoolId: a.sid, provider: "lenco", live: true, settings: { apiToken: "t" } });
+  const f = new FormData(); for (const [k, v] of Object.entries({ school: a.sid, model: "both", percent: "2", fixed: "1", minimum: "3", currency: "USD", types: "fees", startsOn: "2026-01-01" })) f.append(k, v); await K.saveAgreement(db, f, "Owner");
+  const [cls] = await db.insert(s.classes).values({ schoolId: a.sid, name: "C", level: 1 }).returning();
+  const [st] = await db.insert(s.students).values({ schoolId: a.sid, admissionNo: `F${Math.random()}`, firstName: "Mutale", lastName: "Phiri", classId: cls.id, status: "active", admittedOn: "2026-01-01" } as any).returning(); let n = 0;
+  const invoice = async (total: number) => { const [i] = await db.insert(s.invoices).values({ schoolId: a.sid, studentId: st.id, number: `INV-${one}${++n}`, title: "Term", issuedOn: "2026-06-01", dueOn: "2026-06-30", total }).returning(); await db.insert(s.invoiceItems).values({ invoiceId: i.id, label: "Fees", amount: total, category: "fees" }); return i; };
+  const momo = async (invoiceId: string, amount: number, outsideId = `L${Math.random()}`) => (await db.insert(s.momoPayments).values({ schoolId: a.sid, kind: "fee", provider: "lenco", phone: "260971234567", amount, currency: "USD", invoiceId, token: M.newToken(), outsideId }).returning())[0];
+  const paid = async (invoiceId: string, amount: number, outsideId?: string) => { const m = await momo(invoiceId, amount, outsideId); await M.settle(db, m.id, { paid: true }); const [r] = await db.select().from(s.momoPayments).where(eq(s.momoPayments.id, m.id)); return r; };
+  const T = today("UTC"); const pay = async (id: string) => (await db.select().from(s.payments).where(eq(s.payments.id, id)))[0];
+  const inv = async (id: string) => (await db.select().from(s.invoices).where(eq(s.invoices.id, id)))[0];
+  const com = async (paymentId: string) => (await db.select().from(s.platformCommissions).where(eq(s.platformCommissions.paymentId, paymentId)))[0];
+  return { ...w, M, T, st, invoice, momo, paid, pay, inv, com };
+}
+
+test("refunds take money off the invoice, use up the extra first, and give back the matching commission", async () => {
+  const { db, s, a, b, M, T, invoice, paid, pay, inv, com } = await refundWorld("omega", "psi"); const Rf = await import("../src/lib/refunds"); const F = await import("../src/lib/fees"); const R = await import("../src/lib/revenue"); const L = await import("../src/lib/ledger");
+  const i = await invoice(1000); const m = await paid(i.id, 1100); const p = await pay(m.paymentId!);
+  assert.deepEqual([p.amount, p.excess, (await inv(i.id)).paid], [1100, 100, 1100]); let c = await com(p.id); assert.deepEqual([c.gross, c.excess, c.commission], [1100, 100, 21], "2% of 1000 plus 1");
+  assert.deepEqual(Rf.refundable(p), { left: 110000, excessLeft: 10000 });
+  const give = (amount: number, o: Partial<Parameters<typeof Rf.recordRefund>[1]> = {}, who = a) => Rf.recordRefund(who, { paymentId: p.id, amount, method: "mobile", reference: "MTN1", refundedOn: T, reason: "Paid twice", token: M.newToken(), ...o });
+
+  // The checks before anything is recorded.
+  await assert.rejects(give(10, { method: "gold" }), /how the money was paid back/); await assert.rejects(give(10, { reason: " " }), /why the money is paid back/);
+  await assert.rejects(give(10, { token: "short" }), /fill in the refund once more/); await assert.rejects(give(0), /above zero/);
+  await assert.rejects(give(10, { refundedOn: "2020-01-01" }), /before the payment/); await assert.rejects(give(1100.01), /At most USD 1,100 of RCT/);
+  await assert.rejects(give(10, {}, b), /no longer exists/, "another school can't refund it");
+
+  // The extra first: the invoice still counts as paid in full, and no commission comes back, since the extra earned none.
+  const r1 = await give(100); assert.deepEqual([r1.again, r1.refund.fromExcess, r1.refund.commission], [false, 100, 0]); assert.match(r1.refund.number, /^RFD-/);
+  assert.deepEqual([(await inv(i.id)).paid, (await pay(p.id)).refunded, (await com(p.id)).commission, (await com(p.id)).commissionRefunded], [1000, 100, 21, 0]);
+  // Half of what was owed: half the commission back, the fixed amount and the smallest included.
+  const token = M.newToken(); const r2 = await give(500, { token }); assert.equal(r2.refund.commission, 10.5);
+  assert.deepEqual((await give(500, { token })).again, true, "the same form sent again is recorded once"); assert.equal((await pay(p.id)).refunded, 600);
+  c = await com(p.id); assert.deepEqual([c.refunded, c.commissionRefunded, c.commission, c.categories.reduce((x, y) => x + (y.refunded ?? 0), 0)], [600, 10.5, 21, 10.5]); assert.equal((await inv(i.id)).paid, 500);
+  // Two refunds at once can't together pay back more than is left (500).
+  const both = await Promise.allSettled([give(300), give(300)]); assert.equal(both.filter((x) => x.status === "fulfilled").length, 1); assert.match(String((both.find((x) => x.status === "rejected") as PromiseRejectedResult).reason), /At most USD 200/);
+  assert.equal((await com(p.id)).commissionRefunded, 16.8, "200 of 1000 kept: 4.20 left of 21");
+  // A receipt with refunds can't be cancelled; the rest of it can be refunded instead, which gives the whole commission back.
+  await assert.rejects(F.voidReceipt(a, p.id, "Mistake"), /already refunded on this payment/);
+  const last = await give(200); c = await com(p.id); assert.deepEqual([c.commissionRefunded, (await inv(i.id)).paid, Rf.refundable(await pay(p.id)).left], [21, 0, 0]);
+  await assert.rejects(give(1), /already refunded in full/);
+  // Cancelling a refund puts everything back as it was.
+  await assert.rejects(Rf.cancelRefund(a, last.refund.id, ""), /why this refund/); await assert.rejects(Rf.cancelRefund(b, last.refund.id, "x"), /no longer exists/);
+  await Rf.cancelRefund(a, last.refund.id, "Typed by mistake"); await assert.rejects(Rf.cancelRefund(a, last.refund.id, "again"), /already cancelled/);
+  c = await com(p.id); assert.deepEqual([c.commissionRefunded, c.refunded, (await inv(i.id)).paid, (await pay(p.id)).refunded], [16.8, 900, 200, 900]);
+  const list = await Rf.schoolRefunds(db, a.sid, { invoiceId: i.id }); assert.equal(list.length, 4); assert.equal(list.filter((x) => x.r.voided).length, 1); assert.equal((await Rf.schoolRefunds(db, b.sid)).length, 0);
+
+  // A cancelled receipt has nothing to refund.
+  const i2 = await invoice(300); const cash = await F.recordReceipt(a, { invoiceId: i2.id, amount: 300, method: "cash", reference: null, paidOn: T }); await F.voidReceipt(a, cash.id, "Wrong child");
+  await assert.rejects(Rf.recordRefund(a, { paymentId: cash.id, amount: 10, method: "cash", reference: null, refundedOn: T, reason: "x", token: M.newToken() }), /was cancelled/);
+
+  // The platform's revenue counts only the commission kept, and the kinds of charge still add up to it.
+  const fl = { ...R.readFilters({ from: T, to: T, currency: "USD" }), school: a.sid }; const t = await R.summary(db, fl);
+  assert.deepEqual([t.gross, t.refundedCommission, t.net, t.refundedVolume, t.refunds], [21, 16.8, 4.2, 900, 1]);
+  const types = await R.byType(db, fl); assert.equal(Math.round(types.reduce((x, y) => x + y.net, 0) * 100), 420);
+  // The school's own books show fees net of what was paid back.
+  const book = await L.ledger(a, T.slice(0, 4)); assert.equal(book.totals.fees, 1100 - 900, "cash that was cancelled doesn't count, and refunds come off");
+});
+
+test("payment checks compare each online payment with the service, and the records with each other", async (t) => {
+  const http = await import("node:http"); const said: Record<string, any> = {};
+  const server = http.createServer((req, res) => {
+    const id = decodeURIComponent((req.url ?? "").split("/collections/status/")[1] ?? ""); const x = said[id]; const send = (code: number, body: unknown) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); };
+    if (!x) return send(404, { status: false, message: "Not found" }); if (x === "error") return send(500, { status: false, message: "Busy" });
+    send(200, { status: true, data: { status: x.status, amount: String(x.amount ?? 0), currency: x.currency ?? "USD", fee: String(x.fee ?? 0), bearer: "customer", reasonForFailure: x.reason ?? null, lencoReference: `LR-${id}` } });
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); t.after(() => server.close()); process.env.MOMO_TEST_URL = `http://127.0.0.1:${(server.address() as any).port}`;
+  const { db, s, eq, a, b, M, T, invoice, momo, paid, pay, inv, com } = await refundWorld("aleph", "beth"); const C = await import("../src/lib/reconcile"); const Rf = await import("../src/lib/refunds"); const F = await import("../src/lib/fees");
+  const { addDays } = await import("../src/lib/format"); const { and } = await import("drizzle-orm"); const me = { id: a.user.id, name: a.user.name };
+  const open = async (sid: string | null, owner = false) => Object.fromEntries((await C.issues(db, { schoolId: sid, owner })).map((r) => [r.x.kind, r.x]));
+  const run = (sid: string | null) => C.runChecks(db, { schoolId: sid, from: addDays(T, -1), to: T, by: "Test" });
+
+  // A: agrees with Lenco, which also says the fee the payer paid. It was 20 more than the invoice owed.
+  const iA = await invoice(80); const mA = await paid(iA.id, 100, "okA"); said.okA = { status: "successful", amount: 100, fee: 2 };
+  // B: marked as not gone through, but Lenco says it was paid.
+  const iB = await invoice(200); const mB = await momo(iB.id, 200, "missB"); await M.settle(db, mB.id, { paid: false, message: "No answer" }); said.missB = { status: "successful", amount: 200 };
+  // C: recorded, but Lenco says it failed. Its commission record was changed by hand too.
+  const iC = await invoice(50); const mC = await paid(iC.id, 50, "nrC"); said.nrC = { status: "failed", reason: "Insufficient funds" }; await db.update(s.platformCommissions).set({ gross: 51 }).where(eq(s.platformCommissions.paymentId, mC.paymentId!));
+  // D: Lenco says another amount, and its commission record went missing.
+  const iD = await invoice(60); const mD = await paid(iD.id, 60, "amtD"); said.amtD = { status: "successful", amount: 40 }; await db.delete(s.platformCommissions).where(eq(s.platformCommissions.paymentId, mD.paymentId!));
+  // E: Lenco can't answer.
+  const iE = await invoice(70); await paid(iE.id, 70, "errE"); said.errE = "error";
+  // X: an invoice whose paid amount was changed by hand.
+  const iX = await invoice(500); await F.recordReceipt(a, { invoiceId: iX.id, amount: 100, method: "cash", reference: null, paidOn: T }); await db.update(s.invoices).set({ paid: 150 }).where(eq(s.invoices.id, iX.id));
+
+  const r1 = await run(a.sid); assert.equal(r1.status, "done"); assert.deepEqual([r1.looked, r1.matched, r1.errors], [5, 1, 1]); assert.ok(r1.fixed >= 2, "the fee learned and the missing commission record");
+  let o = await open(a.sid); assert.deepEqual(Object.keys(o).sort(), ["amount", "invoice_total", "missed", "not_received", "overpaid", "unchecked"], "the school doesn't see the platform's own kinds");
+  assert.equal(o.overpaid.amount, 20); assert.equal(o.invoice_total.amount, 100); assert.equal(o.missed.momoPaymentId, mB.id);
+  const all = await open(a.sid, true); assert.ok(all.ledger, "the owner sees the commission record that doesn't match"); assert.equal((await db.select().from(s.platformCommissions).where(eq(s.platformCommissions.paymentId, mD.paymentId!))).length, 1, "the missing record was made");
+  assert.equal((await db.select().from(s.momoPayments).where(eq(s.momoPayments.id, mA.id)))[0].fee, 2); assert.equal((await com(mA.paymentId!)).providerFee, 2);
+  assert.equal((await run(a.sid)).found, 0, "checking again opens nothing twice");
+
+  // Another school sees none of it and can't act on it; the owner can't record a school's payment, nor a school close the owner's kinds.
+  assert.deepEqual(await open(b.sid), {}); assert.equal((await run(b.sid)).looked, 0);
+  await assert.rejects(C.recordMissed(db, o.missed.id, { id: b.user.id, name: "b" }, b.sid), /no longer exists/); await assert.rejects(C.recordMissed(db, o.missed.id, me, null), /school's payment/);
+  await assert.rejects(C.resolve(db, all.ledger.id, "a", "Looked", a.sid), /already dealt with, or no longer exists/); await assert.rejects(C.resolve(db, o.amount.id, "a", " ", a.sid), /what was done/);
+
+  // Fixing: the missed payment is recorded once Lenco says paid again; the invoice is set to its receipts; the extra is refunded.
+  said.missB = { status: "failed" }; await assert.rejects(C.recordMissed(db, o.missed.id, me, a.sid), /no longer says it was paid/);
+  said.missB = { status: "successful", amount: 200 }; await C.recordMissed(db, o.missed.id, me, a.sid);
+  const [b2] = await db.select().from(s.momoPayments).where(eq(s.momoPayments.id, mB.id)); assert.equal(b2.status, "paid"); assert.equal((await inv(iB.id)).paid, 200); assert.ok(await com(b2.paymentId!), "with its commission record");
+  await assert.rejects(C.recordMissed(db, o.missed.id, me, a.sid), /already dealt with/);
+  assert.equal(await C.recountInvoice(db, o.invoice_total.id, me, a.sid), 100); assert.equal((await inv(iX.id)).paid, 100);
+  await C.resolve(db, o.not_received.id, me.name, "The money is on our statement", a.sid);
+  await Rf.recordRefund(a, { paymentId: mA.paymentId!, amount: 20, method: "mobile", reference: null, refundedOn: T, reason: "Paid more than owed", token: M.newToken() });
+
+  const r2 = await run(a.sid); o = await open(a.sid); assert.deepEqual(Object.keys(o).sort(), ["amount", "unchecked"], "fixed ones close by themselves; one closed by hand stays closed");
+  assert.equal(r2.closed, 1, "the overpayment; the others were closed by hand"); const closed = await C.issues(db, { schoolId: a.sid, status: "resolved" }); assert.equal(closed.find((x) => x.x.kind === "overpaid")!.x.resolvedBy, C.SYSTEM);
+  assert.equal(closed.find((x) => x.x.kind === "not_received")!.x.resolvedBy, me.name);
+  said.errE = { status: "successful", amount: 70 }; await run(a.sid); assert.deepEqual(Object.keys(await open(a.sid)), ["amount"], "answered at last");
+  await C.resolve(db, all.ledger.id, "Owner", "Put right", null); assert.equal((await C.lastRuns(db, a.sid)).length, 4); assert.equal((await C.lastRuns(db, b.sid)).length, 1);
+  void and; void pay;
+});

@@ -428,6 +428,7 @@ export const payments = pgTable("payments", {
   // The part of this payment that was more than the invoice still owed when it arrived (all of it on a cancelled invoice).
   // It happens when two online payments for one invoice both go through. The school refunds it or keeps it as credit.
   excess: money("excess").notNull().default(0),
+  refunded: money("refunded").notNull().default(0), // what was paid back of it, by the refunds not cancelled; refunds take the excess first
 }, (t) => [uniqueIndex("payment_no_uq").on(t.schoolId, t.number), index("payments_day_idx").on(t.schoolId, t.paidOn)]);
 export const counters = pgTable("counters", {
   schoolId: schoolId(), name: text("name").notNull(), value: integer("value").notNull().default(0),
@@ -473,9 +474,11 @@ export const platformCommissions = pgTable("platform_commissions", {
   base: money("base").notNull(), commission: money("commission").notNull(), schoolNet: money("school_net").notNull(), // base: the part the agreement covers
   agreementId: uuid("agreement_id").references(() => commissionAgreements.id, { onDelete: "set null" }),
   rule: jsonb("rule").$type<Record<string, unknown> | null>(), // the terms as they were, kept even if the agreement changes
-  categories: jsonb("categories").$type<{ type: string; amount: number; base: number; commission: number }[]>().notNull(),
+  categories: jsonb("categories").$type<{ type: string; amount: number; base: number; commission: number; refunded?: number }[]>().notNull(), // refunded: the commission given back on that kind, for refunds
   test: boolean("test").notNull().default(false), // a test key or sandbox: no real money, so nothing is owed
-  status: text("status").notNull().default("owed"), // owed | reversed
+  status: text("status").notNull().default("owed"), // owed | settled | reversed
+  // Money paid back to the payer (refunds), and the part of the commission given back for it. Earned = commission - commissionRefunded.
+  refunded: money("refunded").notNull().default(0), commissionRefunded: money("commission_refunded").notNull().default(0),
   reversedAt: timestamp("reversed_at", { withTimezone: true }), reverseReason: text("reverse_reason"),
   source: text("source").notNull().default("live"), // live: made with the receipt; backfill: worked out later for an older receipt
   note: text("note"),
@@ -707,3 +710,38 @@ export const emails = pgTable("emails", {
   tries: integer("tries").notNull().default(0), error: text("error"),
   claimedAt: timestamp("claimed_at", { withTimezone: true }), sentAt: timestamp("sent_at", { withTimezone: true }),
 }, (t) => [index("emails_status_idx").on(t.status, t.createdAt), index("emails_school_idx").on(t.schoolId, t.createdAt), index("emails_parent_idx").on(t.parentId)]);
+
+/* ------------------------------------------------------- refunds and payment checks */
+
+/** Money a school paid back to a payer, against one receipt. The school pays it back itself (no payment service is asked to move money);
+    this records it, takes it off the invoice and gives back the matching part of the platform's commission. */
+export const refunds = pgTable("refunds", {
+  ...base(), paymentId: uuid("payment_id").notNull().references(() => payments.id, { onDelete: "no action" }),
+  invoiceId: uuid("invoice_id").notNull().references(() => invoices.id, { onDelete: "no action" }), studentId: uuid("student_id").notNull(),
+  number: text("number").notNull(), amount: money("amount").notNull(), fromExcess: money("from_excess").notNull().default(0), // the part of it that was more than the invoice owed
+  method: text("method").notNull(), reference: text("reference"), refundedOn: date("refunded_on").notNull(), reason: text("reason").notNull(),
+  commission: money("commission").notNull().default(0), // the platform's commission given back for this refund
+  userId: uuid("user_id"), userName: text("user_name"), token: text("token").notNull(), // token: one form sent twice is one refund
+  voided: boolean("voided").notNull().default(false), voidReason: text("void_reason"), voidedAt: timestamp("voided_at", { withTimezone: true }), voidedBy: text("voided_by"),
+}, (t) => [uniqueIndex("refund_no_uq").on(t.schoolId, t.number), uniqueIndex("refund_token_uq").on(t.schoolId, t.token), index("refunds_payment_idx").on(t.paymentId), index("refunds_day_idx").on(t.schoolId, t.refundedOn)]);
+
+/** Something a payment check found that a person should look at. One open problem per thing; it closes when fixed, or by hand with a note. */
+export const paymentIssues = pgTable("payment_issues", {
+  id: uuid("id").primaryKey().defaultRandom(), createdAt: createdAt(), schoolId: uuid("school_id").references(() => schools.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(), // missed | not_received | amount | unchecked | no_receipt | invoice_total | ledger | overpaid
+  subject: text("subject").notNull(), // the id of the online payment, receipt or invoice it is about
+  momoPaymentId: uuid("momo_payment_id"), paymentId: uuid("payment_id"), invoiceId: uuid("invoice_id"),
+  detail: text("detail").notNull(), amount: money("amount"), currency: text("currency"), seenAt: timestamp("seen_at", { withTimezone: true }).notNull().defaultNow(),
+  status: text("status").notNull().default("open"), // open | resolved
+  resolvedAt: timestamp("resolved_at", { withTimezone: true }), resolvedBy: text("resolved_by"), resolution: text("resolution"),
+}, (t) => [uniqueIndex("payment_issues_open_uq").on(t.kind, t.subject).where(sql`status = 'open'`), index("payment_issues_school_idx").on(t.schoolId, t.status)]);
+
+/** Each run of the payment checks, and what it found. */
+export const paymentChecks = pgTable("payment_checks", {
+  id: uuid("id").primaryKey().defaultRandom(), createdAt: createdAt(), schoolId: uuid("school_id").references(() => schools.id, { onDelete: "cascade" }), // null: every school
+  fromDay: date("from_day").notNull(), toDay: date("to_day").notNull(), by: text("by").notNull(),
+  looked: integer("looked").notNull().default(0), asked: integer("asked").notNull().default(0), matched: integer("matched").notNull().default(0),
+  found: integer("found").notNull().default(0), closed: integer("closed").notNull().default(0), fixed: integer("fixed").notNull().default(0), errors: integer("errors").notNull().default(0),
+  status: text("status").notNull().default("running"), // running | done | failed
+  finishedAt: timestamp("finished_at", { withTimezone: true }), note: text("note"),
+}, (t) => [index("payment_checks_school_idx").on(t.schoolId, t.createdAt), index("payment_checks_day_idx").on(t.createdAt)]);
