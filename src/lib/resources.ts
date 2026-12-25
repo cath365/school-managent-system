@@ -11,6 +11,7 @@ export type Field = {
   list?: boolean; filter?: boolean; min?: number; max?: number;
   access?: "school" | "staff"; // who may open an uploaded file
   managerOnly?: boolean;       // hidden when someone fills in their own record
+  readOnly?: boolean;          // shown, but set by the system rather than typed in
   confidential?: boolean;      // shown only to people who can edit
 };
 export type Resource = {
@@ -33,6 +34,7 @@ const STAFF = ["admin", "teacher", "accountant", "librarian", "receptionist", "h
 const TEACH = ["admin", "teacher"];
 const FRONT = ["admin", "receptionist"];
 const MONEY = ["admin", "accountant"];
+const MONEY_VIEW = [...MONEY, "proprietor"]; // the proprietor sees the school's money and changes none of it here
 const LIB = ["admin", "librarian"];
 const HOSTEL = ["admin", "hostel_manager"];
 const FAMILY = ["student", "parent"];
@@ -42,10 +44,12 @@ const EVERYONE = [...ALL, ...WORKERS];
 
 const GENDER = { female: "Female", male: "Male" };
 export const METHODS: Record<string, string> = { cash: "Cash", bank: "Bank transfer", mobile: "Mobile money", card: "Card", cheque: "Cheque" };
+/** An expense from asking to paying: lib/approvals.ts. Approved is not paid. */
+export const EXPENSE_STATUS: Record<string, string> = { draft: "Draft", submitted: "Submitted", pending: "Pending approval", approved: "Approved", rejected: "Rejected", payment_pending: "Payment pending", paid: "Paid", cancelled: "Cancelled" };
 
 /* Things other records can point at. `big` lists are searched as you type instead of loaded whole. */
 export type RefName = "years" | "terms" | "departments" | "positions" | "staff" | "classes" | "sections" | "subjects" | "parents" | "studentCategories" | "students"
-  | "exams" | "feeTypes" | "expenseCategories" | "bookCategories" | "books" | "hostels" | "hostelRooms" | "vehicles" | "routes" | "enquiryCategories";
+  | "exams" | "feeTypes" | "expenseCategories" | "suppliers" | "bookCategories" | "books" | "hostels" | "hostelRooms" | "vehicles" | "routes" | "enquiryCategories";
 export const REFS: Record<RefName, { table: PgTable & Record<string, any>; parts: string[]; parent?: { ref: RefName; key: string }; order: string[]; big?: boolean; active?: boolean }> = {
   years: { table: s.years, parts: ["name"], order: ["startsOn"] },
   terms: { table: s.terms, parts: ["name"], parent: { ref: "years", key: "yearId" }, order: ["startsOn"] },
@@ -61,6 +65,7 @@ export const REFS: Record<RefName, { table: PgTable & Record<string, any>; parts
   exams: { table: s.exams, parts: ["name"], parent: { ref: "terms", key: "termId" }, order: ["createdAt"] },
   feeTypes: { table: s.feeTypes, parts: ["name"], order: ["name"] },
   expenseCategories: { table: s.expenseCategories, parts: ["name"], order: ["name"] },
+  suppliers: { table: s.suppliers, parts: ["name"], order: ["name"] },
   bookCategories: { table: s.bookCategories, parts: ["name"], order: ["name"] },
   books: { table: s.books, parts: ["title", "author"], order: ["title"], big: true },
   hostels: { table: s.hostels, parts: ["name"], order: ["name"] },
@@ -163,13 +168,19 @@ const list: Resource[] = [
     fields: [...learning, f("minutes", "Minutes allowed", "int", { ...RL, def: 30, min: 1, max: 600 }), f("opensOn", "Opens", "date", { ...RL, def: "today" }), f("closesOn", "Closes", "date", RL), f("published", "Visible to students", "bool", L)] },
 
   /* Finance */
-  { key: "fee-types", table: s.feeTypes, one: "Fee type", many: "Fee types", module: "finance", read: MONEY, write: MONEY, title: (r) => r.name, search: ["name"], order: byName, fields: [...nameDesc, sel("category", "Type of charge", CHARGE_TYPES, { ...RL, def: "fees", filter: true, hint: "Used to tell your income apart in reports" })] },
-  { key: "fee-structure", table: s.feeStructures, one: "Class fee", many: "Fee structure", module: "finance", intro: "What each class pays each term. “Create invoices” bills from this list.", read: MONEY, write: MONEY, title: () => "Class fee", search: [], order: [{ by: "createdAt", desc: true }],
+  { key: "fee-types", table: s.feeTypes, one: "Fee type", many: "Fee types", module: "finance", read: MONEY_VIEW, write: MONEY, title: (r) => r.name, search: ["name"], order: byName, fields: [...nameDesc, sel("category", "Type of charge", CHARGE_TYPES, { ...RL, def: "fees", filter: true, hint: "Used to tell your income apart in reports" })] },
+  { key: "fee-structure", table: s.feeStructures, one: "Class fee", many: "Fee structure", module: "finance", intro: "What each class pays each term. “Create invoices” bills from this list.", read: MONEY_VIEW, write: MONEY, title: () => "Class fee", search: [], order: [{ by: "createdAt", desc: true }],
     fields: [ref("termId", "Term", "terms", { ...RL, filter: true }), ref("classId", "Class", "classes", { ...RL, filter: true }), ref("feeTypeId", "Fee type", "feeTypes", { ...RL, filter: true }), f("amount", "Amount", "money", { ...RL, min: 0 })] },
-  { key: "expenses", table: s.expenses, one: "Expense", many: "Expenses", module: "finance", read: MONEY, write: MONEY, title: (r) => r.title, search: ["title", "reference"], order: [{ by: "spentOn", desc: true }],
-    fields: [f("title", "Title", "text", RL), ref("categoryId", "Category", "expenseCategories", { list: true, filter: true }), f("amount", "Amount", "money", { ...RL, min: 0 }), f("spentOn", "Date", "date", { ...RL, def: "today" }), sel("method", "Paid by", METHODS, L), f("reference", "Reference", "text"), f("fileId", "Receipt", "file", { access: "staff" }), f("notes", "Notes", "long")] },
-  { key: "expense-categories", table: s.expenseCategories, one: "Expense category", many: "Expense categories", module: "finance", read: MONEY, write: MONEY, title: (r) => r.name, search: ["name"], order: byName, fields: nameOnly },
-  { key: "other-income", table: s.otherIncome, one: "Other income", many: "Other income", intro: "Money that isn't school fees: donations, hall hire, uniform sales.", module: "finance", read: MONEY, write: MONEY, title: (r) => r.title, search: ["title", "source"], order: [{ by: "receivedOn", desc: true }],
+  { key: "expenses", table: s.expenses, one: "Expense", many: "Expenses", module: "finance", read: MONEY_VIEW, write: MONEY, title: (r) => r.title, search: ["title", "reference"], order: [{ by: "spentOn", desc: true }],
+    intro: "Once approvals are on (Approval limits and alerts), a new expense is a draft until it is sent for approval, and it counts as money out only once it is paid. A paid expense is corrected by reversing it, never by changing its amount.",
+    fields: [f("title", "Title", "text", RL), ref("categoryId", "Category", "expenseCategories", { list: true, filter: true }), ref("departmentId", "Department", "departments", { filter: true }), ref("supplierId", "Supplier", "suppliers"), f("amount", "Amount", "money", { ...RL, min: 0 }), f("spentOn", "Date", "date", { ...RL, def: "today", hint: "The day it was paid, or is to be paid" }), sel("method", "Paid by", METHODS, L), f("reference", "Reference", "text"), f("fileId", "Receipt", "file", { access: "staff" }), f("notes", "Notes", "long"),
+      sel("status", "Status", EXPENSE_STATUS, { list: true, filter: true, readOnly: true }), f("requestedName", "Asked for by", "text", { readOnly: true })] },
+  { key: "suppliers", table: s.suppliers, one: "Supplier", many: "Suppliers", module: "finance", intro: "Who the school buys from. Their quotations are compared under Purchasing.", read: MONEY_VIEW, write: MONEY, title: (r) => r.name, search: ["name", "supplies", "phone"], order: byName, removeHint: "Mark the supplier as not active instead.",
+    fields: [f("name", "Name", "text", RL), f("supplies", "What they supply", "text", L), f("contact", "Contact person", "text"), f("phone", "Phone", "tel", L), f("email", "Email", "email"), f("address", "Address", "text"), f("active", "Active", "bool", { list: true, def: true }), f("notes", "Notes", "long")] },
+  { key: "budgets", table: s.budgets, one: "Budget", many: "Budgets", module: "finance", intro: "What the school means to spend on a category or a department between two dates. Spending is counted from paid expenses under Purchasing.", read: MONEY_VIEW, write: MONEY, title: (r) => r.name, search: ["name"], order: [{ by: "startsOn", desc: true }],
+    fields: [f("name", "Name", "text", RL), ref("categoryId", "Category", "expenseCategories", { list: true, filter: true, hint: "Leave empty to count every category" }), ref("departmentId", "Department", "departments", { list: true, filter: true, hint: "Leave empty to count every department" }), f("startsOn", "From", "date", RL), f("endsOn", "To", "date", RL), f("amount", "Amount", "money", { ...RL, min: 0 }), f("notes", "Notes", "long")] },
+  { key: "expense-categories", table: s.expenseCategories, one: "Expense category", many: "Expense categories", module: "finance", read: MONEY_VIEW, write: MONEY, title: (r) => r.name, search: ["name"], order: byName, fields: nameOnly },
+  { key: "other-income", table: s.otherIncome, one: "Other income", many: "Other income", intro: "Money that isn't school fees: donations, hall hire, uniform sales.", module: "finance", read: MONEY_VIEW, write: MONEY, title: (r) => r.title, search: ["title", "source"], order: [{ by: "receivedOn", desc: true }],
     fields: [f("title", "Title", "text", RL), f("source", "Received from", "text", L), f("amount", "Amount", "money", { ...RL, min: 0 }), f("receivedOn", "Date", "date", { ...RL, def: "today" }), f("reference", "Reference", "text"), f("notes", "Notes", "long")] },
 
   /* HR */
@@ -230,6 +241,7 @@ export const RESOURCES: Record<string, Resource> = Object.fromEntries(list.map((
 export const TONE: Record<string, string> = {
   active: "good", approved: "good", admitted: "good", settled: "good", closed: "good", taught: "good", praise: "good", good: "good", present: "good", paid: "good", answered: "good",
   pending: "warn", waiting: "warn", new: "warn", open: "warn", interview: "warn", working: "warn", late: "warn", fair: "warn", planned: "warn", contacted: "warn", partial: "warn", overpaid: "warn", grace: "warn", concern: "warn",
+  submitted: "warn", payment_pending: "info", draft: "mute",
   trial: "info", alumni: "info", excused: "info", left: "mute", cancelled: "mute", disposed: "mute",
   rejected: "bad", failed: "bad", incident: "bad", repair: "bad", absent: "bad", expired: "bad", suspended: "bad", unpaid: "bad", overdue: "bad",
 };

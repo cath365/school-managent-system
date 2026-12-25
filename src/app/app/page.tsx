@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { and, asc, count, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { CalendarClock, ClipboardCheck, HeartHandshake, KeyRound, MonitorCheck, NotebookPen, PenLine, Send, Upload, UserPlus, BookOpen, CalendarCheck, GraduationCap, Mail, MessageSquare, Presentation, Users, Wallet, Calculator, AlertCircle, ClipboardList, Receipt } from "lucide-react";
 import { s } from "@/db";
@@ -14,7 +15,8 @@ import { ledger, monthNames } from "@/lib/ledger";
 
 type Tile = { n: string | number; label: string; sub: string; href?: string; icon: typeof Users; tone: string };
 export default async function Dashboard({ searchParams }: { searchParams: Promise<{ month?: string }> }) {
-  const ctx = await requireSchool(); const { t, db, sid, role, today } = ctx; const m = (await searchParams).month; const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(m ?? "") ? m! : today.slice(0, 7);
+  const ctx = await requireSchool(); const { t, db, sid, role, today } = ctx;
+  if (role === "proprietor") redirect(ctx.has("finance") ? "/app/proprietor" : "/app/denied?plan=finance"); /* the proprietor's home is the school's money */ const m = (await searchParams).month; const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(m ?? "") ? m! : today.slice(0, 7);
   const g = gridFor(month); const money = (n: number) => fmtMoney(n, ctx.school.currency); const n = async (tb: any, ...w: any[]) => (await db.select({ n: count() }).from(tb).where(and(eq(tb.schoolId, sid), ...w)))[0].n;
   const staffN = (r: string) => n(s.staff, eq(s.staff.role, r), eq(s.staff.status, "active")); const seesMoney = ["admin", "accountant"].includes(role) && ctx.has("finance");
   const [events, notices, unread] = await Promise.all([

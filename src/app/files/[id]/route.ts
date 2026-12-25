@@ -15,7 +15,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   if (meta.access !== "public") {
     const me = (await getSession())?.user;
     const owner = !!me && me.role === "owner" && !me.schoolId;
-    const allowed = me && (owner ? meta.access === "platform" : me.schoolId === meta.schoolId && (meta.access === "school" || isStaffRole(me.role) || meta.uploadedBy === me.id));
+    const allowed = me && (owner ? meta.access === "platform" : me.schoolId === meta.schoolId && (meta.access === "school" || isStaffRole(me.role) || me.role === "proprietor" || meta.uploadedBy === me.id));
     if (!allowed && !(meta.access === "school" && meta.schoolId && await shownOnSite(db, id, meta.schoolId))) return gone();
   }
   const [f] = await db.select().from(s.files).where(eq(s.files.id, id));

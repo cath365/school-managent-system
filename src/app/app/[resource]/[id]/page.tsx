@@ -5,13 +5,15 @@ import { ActionForm, Submit } from "@/components/client";
 import { FieldValue } from "@/components/fields";
 import { ApplicationPanel, LoginPanel, ParentPanels, StudentPanels, TeachingPanel, WorkersPanel } from "@/components/panels";
 import { Head } from "@/components/ui";
+import { ExpensePanel } from "@/components/oversight";
 import { canRemove, canWrite, getRow, labelsFor, openResource, selfOnly, visibleFields } from "@/lib/engine";
 
 export default async function View({ params }: { params: Promise<{ resource: string; id: string }> }) {
   const p = await params; const o = await openResource(p.resource); if (!o) notFound();
   const { ctx, res } = o; const { t } = ctx; const row = await getRow(ctx, res, p.id); if (!row) notFound();
   const fields = visibleFields(ctx, res); const labels = await labelsFor(ctx, fields, [row]);
-  const editable = canWrite(ctx, res) || (selfOnly(ctx, res) && row.status === "pending");
+  const expense = res.key === "expenses"; const locked = expense && (!!row.reversalOf || ["submitted", "pending", "cancelled"].includes(row.status)); // see lib/approvals.ts
+  const editable = (canWrite(ctx, res) || (selfOnly(ctx, res) && row.status === "pending")) && !locked;
   const staffRow = "staffNo" in row; const studentRow = "admissionNo" in row; const photo = fields.find((f) => f.type === "image");
   return <>
     <Head title={t(res.title(row))} back={`/app/${res.key}`} backLabel={t(res.many)}>
@@ -30,7 +32,8 @@ export default async function View({ params }: { params: Promise<{ resource: str
     {res.key === "positions" && <WorkersPanel ctx={ctx} by="positionId" row={row} />}
     {res.key === "applications" && <ApplicationPanel ctx={ctx} row={row} />}
     {staffRow && <TeachingPanel ctx={ctx} row={row} />}
+    {expense && <ExpensePanel ctx={ctx} row={row} />}
     {(staffRow || res.key === "parents" || (studentRow && row.status === "active")) && <LoginPanel ctx={ctx} kind={staffRow ? "staff" : studentRow ? "students" : "parents"} row={row} />}
-    {(canRemove(ctx, res) || (selfOnly(ctx, res) && row.status === "pending")) && <ActionForm action={deleteRecordAction} confirm={`${t("Remove this record?")} ${t("This can't be undone.")}`}><input type="hidden" name="_res" value={res.key} /><input type="hidden" name="_id" value={row.id} /><div><Submit className="btn danger slim">{t("Remove")}</Submit></div></ActionForm>}
+    {(canRemove(ctx, res) || (selfOnly(ctx, res) && row.status === "pending")) && (!expense || (row.status === "draft" && !row.reversalOf)) && <ActionForm action={deleteRecordAction} confirm={`${t("Remove this record?")} ${t("This can't be undone.")}`}><input type="hidden" name="_res" value={res.key} /><input type="hidden" name="_id" value={row.id} /><div><Submit className="btn danger slim">{t("Remove")}</Submit></div></ActionForm>}
   </>;
 }

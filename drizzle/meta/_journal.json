@@ -134,6 +134,13 @@
       "when": 1798198943174,
       "tag": "0019_refunds_reconciliation",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798203300966,
+      "tag": "0020_proprietor_finance",
+      "breakpoints": true
     }
   ]
 }

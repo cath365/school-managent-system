@@ -16,6 +16,8 @@ export const ALERT_KINDS = {
   leave: "Leave request to answer", leaveYes: "Your leave was approved", leaveNo: "Your leave was turned down",
   pay: "Payment to check", payYes: "Your payment was confirmed", payNo: "Your payment was turned down",
   support: "Support message", school: "New school signed up",
+  approval: "Expense to approve", approvalYes: "Your expense was approved", approvalNo: "Your expense was turned down", toPay: "Expense to pay",
+  bigExpense: "Large expense", finance: "Money record changed",
 } as const;
 export type AlertKind = keyof typeof ALERT_KINDS;
 export const kindLabel = (k: string) => ALERT_KINDS[k as AlertKind] ?? "Notifications";

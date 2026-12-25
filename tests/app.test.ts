@@ -783,3 +783,242 @@ test("payment checks compare each online payment with the service, and the recor
   await C.resolve(db, all.ledger.id, "Owner", "Put right", null); assert.equal((await C.lastRuns(db, a.sid)).length, 4); assert.equal((await C.lastRuns(db, b.sid)).length, 1);
   void and; void pay;
 });
+
+/* ------------------------------------------------ the proprietor and the school's money controls */
+
+test("approval levels follow the school's own limits, and nobody approves their own expense", async () => {
+  const { levelFor, decisionFor } = await import("../src/lib/approval-rules");
+  const lim = { accountantLimit: 100, adminLimit: 1000 };
+  assert.equal(levelFor(100, lim), 1); assert.equal(levelFor(100.01, lim), 2); assert.equal(levelFor(1000, lim), 2); assert.equal(levelFor(1000.01, lim), 3);
+  assert.equal(levelFor(5, { accountantLimit: 0, adminLimit: null }), 2, "with no accountant limit, accountants approve nothing themselves");
+  assert.equal(levelFor(9_999_999, { accountantLimit: 0, adminLimit: null }), 2, "with no administrator limit, there is no proprietor level");
+  const item = (level: number, by: string | null = "x", status = "submitted") => ({ level, requestedBy: by, status }); const off = { selfApproval: false };
+  const who = (role: string, userId = "me", support = false) => ({ role, userId, support });
+  assert.equal(decisionFor(who("accountant"), item(1), off).approve, true); assert.equal(decisionFor(who("accountant"), item(2), off).approve, false); assert.equal(decisionFor(who("accountant"), item(2), off).recommend, true);
+  assert.equal(decisionFor(who("accountant"), item(2, "x", "pending"), off).recommend, false, "recommended once is enough");
+  assert.equal(decisionFor(who("admin"), item(1), off).approve, true, "a higher level may approve a lower one"); assert.equal(decisionFor(who("admin"), item(3), off).approve, false); assert.equal(decisionFor(who("proprietor"), item(3), off).approve, true);
+  assert.equal(decisionFor(who("proprietor", "x"), item(3, "x"), off).approve, false, "not one's own"); assert.equal(decisionFor(who("proprietor", "x"), item(3, "x"), { selfApproval: true }).approve, true, "unless the school's policy allows it");
+  assert.equal(decisionFor(who("admin", "me", true), item(1), { selfApproval: true }).approve, false, "platform support never decides");
+  for (const r of ["teacher", "librarian", "receptionist", "parent", "student", "owner"]) assert.equal(decisionFor(who(r), item(1), { selfApproval: true }).approve, false, r);
+  assert.equal(decisionFor(who("proprietor"), item(3, "x", "approved"), off).approve, false, "only what is waiting");
+});
+
+/** A school with its admin, two accountants and a proprietor, and a second school with its own proprietor. */
+async function moneyWorld(one: string, two: string) {
+  const w = await world(one, two); const { db, s } = w; w.a.today = w.b.today = "2026-06-30";
+  const user = async (c: any, role: string, name: string) => (await db.insert(s.users).values({ schoolId: c.sid, login: `${name}@${one}`, name, role, passwordHash: "x" }).returning())[0];
+  const as = (c: any, u: any, more: object = {}) => ({ ...c, user: u, role: u.role, isStaff: u.role !== "proprietor", ...more });
+  const [acc, acc2, prop, propB] = [await user(w.a, "accountant", "Acc"), await user(w.a, "accountant", "Acc2"), await user(w.a, "proprietor", "Prop"), await user(w.b, "proprietor", "PropB")];
+  return { ...w, acc: as(w.a, acc), acc2: as(w.a, acc2), prop: as(w.a, prop), propB: as(w.b, propB), support: { ...w.a, supportBy: "owner-id" } };
+}
+
+test("a proprietor login is the school's own, and sees money but no pupil, staff or other school's records", async () => {
+  const { db, s, eq, a, b, prop, propB } = await moneyWorld("pi", "rho"); const { RESOURCES: R } = await import("../src/lib/resources"); const { canRead, canWrite, saveRecord, getRow, listRows } = await import("../src/lib/engine");
+  const { navFor, PAGES } = await import("../src/lib/nav"); const { ROLES, ROLE_LABEL, isStaffRole } = await import("../src/lib/access");
+  assert.ok((ROLES as readonly string[]).includes("proprietor")); assert.equal(ROLE_LABEL.proprietor, "Proprietor"); assert.equal(ROLE_LABEL.owner, "Platform owner", "the platform owner is still its own role");
+  assert.equal(isStaffRole("proprietor"), false, "a proprietor is not staff, so gets no staff screens");
+  const [u] = await db.select().from(s.users).where(eq(s.users.id, prop.user.id)); assert.equal(u.schoolId, a.sid); assert.equal(u.role, "proprietor");
+  for (const k of ["expenses", "other-income", "expense-categories", "fee-structure", "suppliers", "budgets"]) { assert.ok(canRead(prop, R[k]), k); assert.ok(!canWrite(prop, R[k]), `${k}: sees, doesn't change`); }
+  for (const k of ["students", "staff", "parents", "teachers", "marks", "health", "behaviour", "payroll", "loans", "users"].filter((k) => R[k])) assert.ok(!canRead(prop, R[k]), k);
+  for (const k of ["proprietor", "approvals", "purchasing", "finance-reports", "finance-activity", "finance-settings"]) assert.ok(PAGES[k].roles.includes("proprietor") && PAGES[k].module === "finance", k);
+  for (const k of ["invoices/new", "payments", "students" in PAGES ? "students" : "promotion", "users", "settings", "marks"]) if (PAGES[k]) assert.ok(!PAGES[k].roles.includes("proprietor"), k);
+  // Teachers and other staff get none of it
+  for (const r of ["teacher", "librarian", "receptionist", "hostel_manager", "driver", "support", "parent", "student"]) {
+    for (const k of ["expenses", "other-income", "suppliers", "budgets"]) assert.ok(!canRead({ ...a, role: r } as any, R[k]), `${r} ${k}`);
+    for (const k of ["proprietor", "approvals", "purchasing", "finance-reports", "finance-activity", "finance-settings"]) assert.ok(!PAGES[k].roles.includes(r), `${r} ${k}`);
+  }
+  const items = (c: any) => navFor(c).flatMap((g) => g.items.map((i) => i.href)); assert.ok(items(prop).includes("/app/proprietor")); assert.ok(!items(prop).some((h) => /students|teachers|marks|attendance/.test(h)));
+  assert.ok(!items({ ...prop, has: (m?: string) => m !== "finance" }).includes("/app/proprietor"), "a plan without finance has no proprietor dashboard");
+  // Another school's money is out of reach
+  const ex = await saveRecord(a, R.expenses, null, form({ title: "A's spend", amount: "50", spentOn: "2026-06-01" }));
+  assert.equal(await getRow(propB, R.expenses, ex.id), null); assert.equal((await listRows(propB, R.expenses, {})).rows.length, 0); assert.equal((await listRows(prop, R.expenses, {})).rows.length, 1);
+  await assert.rejects(saveRecord(prop, R.expenses, null, form({ title: "x", amount: "1", spentOn: "2026-06-01" })), /permission/);
+  const P = await import("../src/lib/proprietor"); const mine = await P.activity(prop, {}); const theirs = await P.activity(propB, {});
+  assert.ok(mine.rows.some((r) => r.id === ex.id)); assert.ok(!theirs.rows.some((r) => r.id === ex.id)); assert.equal((await P.moneyIn(propB, { from: "2026-01-01", to: "2026-12-31" })).expenses, 0);
+  const A = await import("../src/lib/approvals"); await assert.rejects(A.submitExpense(propB, ex.id), /no longer exists/); await assert.rejects(A.decideExpense(propB, ex.id, "approve"), /no longer exists/);
+  void b;
+});
+
+test("approval limits: set by the school, by the proprietor once there is one, never by platform support", async () => {
+  const { a, acc, prop, support, db, s, eq } = await moneyWorld("sigma", "tau"); const A = await import("../src/lib/approvals");
+  const v = { approvalsOn: true, accountantLimit: 100, adminLimit: 1000, selfApproval: false, largeExpense: 800, unusualTimes: 3, overduePercent: 25, waitingDays: 3 };
+  assert.equal((await A.getSettings(db, a.sid)).approvalsOn, false, "approvals start off, so the school works as before");
+  await assert.rejects(A.saveSettings(a, v), /proprietor sets/, "the school has a proprietor, so the administrator can't raise the limits");
+  await assert.rejects(A.saveSettings(acc, v), /Only the proprietor/); await assert.rejects(A.saveSettings({ ...prop, supportBy: "x" }, v), /Platform support/); await assert.rejects(A.saveSettings(support, v), /Platform support/);
+  await assert.rejects(A.saveSettings(prop, { ...v, adminLimit: 50 }), /can't be below the accountant's/);
+  await A.saveSettings(prop, v); const x = await A.getSettings(db, a.sid); assert.equal(x.accountantLimit, 100); assert.equal(x.adminLimit, 1000); assert.equal(x.updatedBy, "Prop");
+  const [c] = await db.select().from(s.financeChanges).where(eq(s.financeChanges.entity, "settings")); assert.equal(c.schoolId, a.sid); assert.deepEqual(c.after, { approvalsOn: true, accountantLimit: 100, adminLimit: 1000, largeExpense: 800, updatedBy: "Prop" });
+  // Without a proprietor, the administrator sets them
+  await db.update(s.users).set({ active: false }).where(eq(s.users.id, prop.user.id)); await A.saveSettings(a, { ...v, adminLimit: null }); assert.equal((await A.getSettings(db, a.sid)).adminLimit, null);
+  await assert.rejects(A.saveSettings(a, v), /no proprietor login/, "a proprietor level needs a proprietor");
+});
+
+test("expenses: drafts, three approval levels, rejection with a reason, and approval is not payment", async () => {
+  const { db, s, eq, a, acc, acc2, prop, support } = await moneyWorld("upsilon", "phi"); const A = await import("../src/lib/approvals"); const P = await import("../src/lib/proprietor");
+  const { saveRecord, deleteRecord } = await import("../src/lib/engine"); const { RESOURCES: R } = await import("../src/lib/resources"); const { ledger } = await import("../src/lib/ledger");
+  const year = { from: "2026-01-01", to: "2026-12-31" }; const out = async () => (await P.moneyIn(a, year)).expenses;
+  // Approvals off: recorded as paid at once, as before, with its history
+  const old = await saveRecord(acc, R.expenses, null, form({ title: "Chalk", amount: "20", spentOn: "2026-06-01" })); assert.equal(old.status, "paid"); assert.equal(old.requestedName, "Acc"); assert.equal(await out(), 20);
+  const [added] = await db.select().from(s.financeChanges).where(eq(s.financeChanges.entityId, old.id)); assert.equal(added.action, "added"); assert.equal(added.userName, "Acc"); assert.equal(added.role, "accountant");
+  await A.saveSettings(prop, { approvalsOn: true, accountantLimit: 100, adminLimit: 1000, selfApproval: false, largeExpense: 800, unusualTimes: 3, overduePercent: 25, waitingDays: 3 });
+  const make = async (who: any, title: string, amount: number) => saveRecord(who, R.expenses, null, form({ title, amount: String(amount), spentOn: "2026-06-05", method: "bank" }));
+
+  // Level 1: an accountant, but not the one who asked
+  const small = await make(acc, "Pens", 80); assert.equal(small.status, "draft"); assert.equal(await out(), 20, "a draft is not money out");
+  const sent = await A.submitExpense(acc, small.id); assert.equal(sent.status, "submitted"); assert.equal(sent.level, 1);
+  await assert.rejects(A.decideExpense(acc, small.id, "approve"), /asked for this yourself/);
+  await assert.rejects(saveRecord(acc, R.expenses, small.id, form({ title: "Pens", amount: "99", spentOn: "2026-06-05" })), /waiting for approval/, "no changing it while it waits");
+  await A.decideExpense(acc2, small.id, "approve", "Fine"); let e = (await db.select().from(s.expenses).where(eq(s.expenses.id, small.id)))[0]; assert.equal(e.status, "approved");
+  assert.equal(await out(), 20, "approved is not paid"); assert.equal((await ledger(a, "2026")).totals.expenses, 20);
+  await assert.rejects(saveRecord(acc, R.expenses, small.id, form({ title: "Pens", amount: "70", spentOn: "2026-06-05" })), /approved for USD 80/);
+  await assert.rejects(A.payExpense(acc, small.id, { method: "bank", reference: null, paidOn: "2026-06-06" }), /reference/);
+  await assert.rejects(A.payExpense(acc, small.id, { method: "bank", reference: "TR1", paidOn: "2099-01-01" }), /future/);
+  await assert.rejects(A.payExpense(prop, small.id, { method: "cash", reference: null, paidOn: "2026-06-01" }), /Only accountants and administrators/);
+  await A.expensePaymentPending(acc, small.id); e = (await db.select().from(s.expenses).where(eq(s.expenses.id, small.id)))[0]; assert.equal(e.status, "payment_pending"); assert.equal(await out(), 20, "being paid is not paid");
+  e = await A.payExpense(acc, small.id, { method: "bank", reference: "TR1", paidOn: "2026-06-06" }); assert.equal(e.status, "paid"); assert.equal(e.spentOn, "2026-06-06"); assert.equal(e.paidBy, "Acc"); assert.equal(await out(), 100);
+  assert.equal((await ledger(a, "2026")).totals.expenses, 100);
+
+  // Level 2: an accountant may only recommend; the administrator decides
+  const mid = await make(acc, "Desks", 600); await A.submitExpense(acc, mid.id);
+  await assert.rejects(A.decideExpense(acc2, mid.id, "approve"), /administrator/); await A.decideExpense(acc2, mid.id, "recommend", "Checked the invoice");
+  assert.equal((await db.select().from(s.expenses).where(eq(s.expenses.id, mid.id)))[0].status, "pending");
+  await assert.rejects(A.decideExpense(a, mid.id, "reject"), /Say why/); await A.decideExpense(a, mid.id, "reject", "Too dear this term");
+  e = (await db.select().from(s.expenses).where(eq(s.expenses.id, mid.id)))[0]; assert.equal(e.status, "rejected"); assert.equal(await out(), 100);
+  const again = await saveRecord(acc, R.expenses, mid.id, form({ title: "Desks", amount: "550", spentOn: "2026-06-05" })); assert.equal(again.status, "draft", "a turned-down expense, changed, is a draft again");
+
+  // Level 3: only the proprietor; not the administrator, not platform support
+  const big = await make(a, "Roof", 5000); await A.submitExpense(a, big.id);
+  await assert.rejects(A.decideExpense(a, big.id, "approve"), /asked for this yourself/); await assert.rejects(A.decideExpense(acc, big.id, "approve"), /proprietor/);
+  await assert.rejects(A.decideExpense(support, big.id, "approve"), /Platform support/); await assert.rejects(A.submitExpense(support, mid.id), /Platform support/);
+  await A.decideExpense(prop, big.id, "approve", "Rainy season"); assert.equal((await db.select().from(s.expenses).where(eq(s.expenses.id, big.id)))[0].status, "approved");
+
+  // Every decision is kept: who, as what, how much, what, why, when and on what
+  const h = await A.approvalHistory(db, a.sid, { expenseId: mid.id });
+  assert.deepEqual(h.map((d) => [d.decision, d.userName, d.role, d.level, d.amount, d.reason]), [["submitted", "Acc", "accountant", 2, 600, null], ["recommended", "Acc2", "accountant", 2, 600, "Checked the invoice"], ["rejected", a.user.name, "admin", 2, 600, "Too dear this term"]]);
+  assert.ok(h.every((d) => d.reference === "Desks" && d.createdAt instanceof Date && d.currency === "USD"));
+  await assert.rejects(db.update(s.expenseApprovals).set({ reason: "changed" }).where(eq(s.expenseApprovals.expenseId, mid.id)), "decisions can't be rewritten");
+
+  // A paid expense is corrected by a reversal, not by an edit or a removal
+  await assert.rejects(saveRecord(acc, R.expenses, small.id, form({ title: "Pens", amount: "8", spentOn: "2026-06-06" })), /reverse it/);
+  await assert.rejects(deleteRecord(acc, R.expenses, small.id), /Only a draft/); await assert.rejects(deleteRecord(acc, R.expenses, old.id), /Only a draft/);
+  await assert.rejects(A.reverseExpense(acc, small.id, ""), /Say why/);
+  const rev = await A.reverseExpense(acc, small.id, "Paid twice by mistake"); assert.equal(rev.amount, -80); assert.equal(rev.reversalOf, small.id); assert.equal(rev.status, "paid");
+  assert.equal(await out(), 20, "the reversal takes the amount back"); await assert.rejects(A.reverseExpense(acc, small.id, "again"), /already reversed/); await assert.rejects(A.reverseExpense(acc, rev.id, "again"), /can't be reversed/);
+  assert.equal((await db.select().from(s.expenses).where(eq(s.expenses.id, small.id)))[0].amount, 80, "the original stays as it was");
+  // A change to a paid expense's details is kept, before and after, and the proprietor is told
+  await saveRecord(acc, R.expenses, old.id, form({ title: "Chalk and dusters", amount: "20", spentOn: "2026-06-01" }));
+  const [ch] = (await db.select().from(s.financeChanges).where(eq(s.financeChanges.entityId, old.id))).filter((c) => c.action === "changed"); assert.deepEqual([ch.before?.title, ch.after?.title], ["Chalk", "Chalk and dusters"]);
+  const rang = await db.select().from(s.alerts).where(eq(s.alerts.userId, prop.user.id)); assert.ok(rang.some((x) => x.kind === "finance" && /Chalk and dusters/.test(x.title))); assert.ok(rang.some((x) => x.kind === "approval" && /Roof/.test(x.title)));
+  assert.ok(rang.some((x) => x.kind === "bigExpense" && /Roof/.test(x.title)), "the large expense rang the proprietor");
+  await assert.rejects(db.update(s.financeChanges).set({ note: "quiet" }).where(eq(s.financeChanges.entityId, old.id)), "the history can't be rewritten");
+  await assert.rejects(db.delete(s.financeChanges).where(eq(s.financeChanges.entityId, old.id)), "or removed");
+  // Cancelling one that isn't paid
+  await assert.rejects(A.cancelExpense(acc, small.id, "x x"), /Reverse it instead/); await A.cancelExpense(prop, big.id, "Found a cheaper roofer");
+  assert.equal((await db.select().from(s.expenses).where(eq(s.expenses.id, big.id)))[0].status, "cancelled"); assert.equal(await out(), 20);
+  // Activity shows who made each record and where it stands
+  const act = await P.activity(prop, { kind: "expense" }); const row = act.rows.find((r) => r.id === small.id)!; assert.equal(row.by, "Acc"); assert.equal(row.status, "paid"); assert.equal(row.check, "paid:bank"); assert.ok(row.changedAt >= row.createdAt);
+});
+
+test("a purchase: quotations compared, one chosen and approved, then an approved expense paid the usual way, against its budget", async () => {
+  const { db, s, eq, a, acc, prop } = await moneyWorld("xi", "omicron"); const A = await import("../src/lib/approvals"); const { saveRecord } = await import("../src/lib/engine"); const { RESOURCES: R } = await import("../src/lib/resources");
+  await A.saveSettings(prop, { approvalsOn: true, accountantLimit: 100, adminLimit: 1000, selfApproval: false, largeExpense: null, unusualTimes: 3, overduePercent: 25, waitingDays: 3 });
+  const [cat] = await db.insert(s.expenseCategories).values({ schoolId: a.sid, name: "Supplies" }).returning();
+  const budget = await saveRecord(acc, R.budgets, null, form({ name: "Supplies 2026", categoryId: cat.id, startsOn: "2026-01-01", endsOn: "2026-12-31", amount: "1000" }));
+  const cheap = await saveRecord(acc, R.suppliers, null, form({ name: "Cheap Co", active: "on" })); const dear = await saveRecord(acc, R.suppliers, null, form({ name: "Dear Co", active: "on" }));
+  const p = await A.savePurchase(acc, null, { title: "Exercise books", description: null, departmentId: null, categoryId: cat.id, budgetId: budget.id, neededBy: null, estimate: 700 }); assert.match(p.number, /^PR-\d{4}$/);
+  await assert.rejects(A.submitPurchase(acc, p.id), /Choose one of the quotations/);
+  const q1 = await A.addQuote(acc, p.id, { supplierId: cheap.id, amount: 640, validUntil: null, reference: "Q-1", notes: null, fileId: null }); await A.addQuote(acc, p.id, { supplierId: dear.id, amount: 720, validUntil: null, reference: "Q-2", notes: null, fileId: null });
+  await A.chooseQuote(acc, p.id, q1.id); const sent = await A.submitPurchase(acc, p.id); assert.equal(sent.level, 2, "the chosen price decides the level");
+  await assert.rejects(A.addQuote(acc, p.id, { supplierId: dear.id, amount: 1, validUntil: null, reference: null, notes: null, fileId: null }), /before the request is sent/);
+  await assert.rejects(A.decidePurchase(acc, p.id, "approve"), /asked for this yourself/); await A.decidePurchase(a, p.id, "approve");
+  const [done] = await db.select().from(s.purchaseRequests).where(eq(s.purchaseRequests.id, p.id)); assert.equal(done.status, "approved");
+  const [e] = await db.select().from(s.expenses).where(eq(s.expenses.id, done.expenseId!)); assert.equal(e.status, "approved"); assert.equal(e.amount, 640); assert.equal(e.supplierId, cheap.id); assert.equal(e.purchaseId, p.id); assert.equal(e.requestedName, "Acc");
+  let use = await A.budgetUse(db, a.sid, budget as any); assert.deepEqual(use, { spent: 0, held: 640, left: 360 });
+  await A.payExpense(acc, e.id, { method: "cheque", reference: "CHQ 12", paidOn: "2026-06-01" }); use = await A.budgetUse(db, a.sid, budget as any); assert.deepEqual(use, { spent: 640, held: 0, left: 360 });
+  const h = await A.approvalHistory(db, a.sid, { expenseId: e.id, purchaseId: p.id }); assert.deepEqual(h.map((d) => d.decision), ["submitted", "approved"]);
+});
+
+test("the proprietor's figures add up: fees, partial payments, expenses, salaries, periods, reconciliation and cash flow", async () => {
+  const { db, s, a, acc, prop } = await moneyWorld("mu", "nu"); const P = await import("../src/lib/proprietor"); const F = await import("../src/lib/fees"); const M = await import("../src/lib/momo");
+  const { saveRecord } = await import("../src/lib/engine"); const { RESOURCES: R } = await import("../src/lib/resources");
+  const [cls] = await db.insert(s.classes).values({ schoolId: a.sid, name: "Grade 1", level: 1 }).returning();
+  const [st] = await db.insert(s.students).values({ schoolId: a.sid, admissionNo: "Z1", firstName: "Zed", lastName: "Z", classId: cls.id, status: "active", admittedOn: "2026-01-01" } as any).returning();
+  const inv = async (no: string, total: number, issuedOn = "2026-02-01", dueOn = "2026-03-01") => (await db.insert(s.invoices).values({ schoolId: a.sid, studentId: st.id, number: no, title: "Fees", issuedOn, dueOn, total }).returning())[0];
+  const i1 = await inv("INV-Z1", 1000), i2 = await inv("INV-Z2", 500), i3 = await inv("INV-Z3", 300, "2026-05-01", "2026-12-31");
+  await F.recordReceipt(a, { invoiceId: i1.id, amount: 1000, method: "cash", reference: null, paidOn: "2026-02-10" });
+  await F.recordReceipt(a, { invoiceId: i2.id, amount: 200, method: "bank", reference: "B1", paidOn: "2026-03-15" });
+  const gone = await F.recordReceipt(a, { invoiceId: i3.id, amount: 100, method: "cash", reference: null, paidOn: "2026-05-02" }); await F.voidReceipt(a, gone.id, "Typed twice");
+  // One paid online and confirmed by the service: matched
+  const online = await F.recordReceipt(a, { invoiceId: i3.id, amount: 50, method: "mobile", reference: "LN-1", paidOn: "2026-05-03" });
+  await db.insert(s.momoPayments).values({ schoolId: a.sid, kind: "fee", provider: "lenco", status: "paid", phone: "260971234567", amount: 50, currency: "USD", invoiceId: i3.id, token: M.newToken(), paymentId: online.id });
+  await db.insert(s.momoPayments).values({ schoolId: a.sid, kind: "fee", provider: "lenco", status: "failed", phone: "260971234567", amount: 70, currency: "USD", invoiceId: i3.id, token: M.newToken() });
+  await saveRecord(acc, R["other-income"], null, form({ title: "Hall hire", amount: "150", receivedOn: "2026-04-01" }));
+  await saveRecord(acc, R.expenses, null, form({ title: "Water", amount: "120", spentOn: "2026-03-20", method: "bank" }));
+  const [sf] = await db.insert(s.staff).values({ schoolId: a.sid, staffNo: "S9", firstName: "Sal", lastName: "S", role: "teacher" } as any).returning();
+  await db.insert(s.payslips).values({ schoolId: a.sid, staffId: sf.id, month: "2026-03", basic: 300, allowances: 0, deductions: 0, net: 300, paidOn: "2026-03-31", method: "bank" });
+  const r = { from: "2026-01-01", to: "2026-06-01" }; const m = await P.moneyIn(prop, r);
+  assert.deepEqual([m.fees, m.receipts, m.other, m.income, m.expenses, m.salaries, m.out, m.net], [1250, 3, 150, 1400, 120, 300, 420, 980]);
+  const o = await P.feesOwed({ ...prop, today: "2026-06-01" }); assert.deepEqual([o.owed, o.open, o.overdue], [550, 2, 300]); assert.deepEqual(o.partial, { count: 2, paid: 250, left: 550 });
+  const pay = await P.paymentOverview(prop, r); assert.deepEqual([pay.successful, pay.cash, pay.mobile, pay.bank, pay.cancelled, pay.matched, pay.unmatched, pay.failed], [{ count: 3, sum: 1250 }, { count: 1, sum: 1000 }, { count: 1, sum: 50 }, { count: 1, sum: 200 }, { count: 1, sum: 100 }, { count: 1, sum: 50 }, { count: 2, sum: 1200 }, { count: 0, sum: 0 }]);
+  const months = await P.byPeriod(prop, r, "month"); assert.deepEqual(months.map((x) => [x.label, x.fees, x.other, x.expenses, x.salaries, x.net]), [["2026-02", 1000, 0, 0, 0, 1000], ["2026-03", 200, 0, 120, 300, -220], ["2026-04", 0, 150, 0, 0, 150], ["2026-05", 50, 0, 0, 0, 50]]);
+  assert.equal(months.reduce((x, y) => x + y.net, 0), m.net, "the periods add up to the whole");
+  const rec = await P.reconciliation(prop, r); assert.deepEqual(rec.map((x) => [x.how, x.count, x.sum, x.cancelled]).sort(), [["hand:bank", 1, 200, 0], ["hand:cash", 1, 1000, 1], ["lenco", 1, 50, 0]]);
+  const cf = await P.cashFlow(prop, { from: "2026-03-01", to: "2026-06-01" }); assert.equal(cf.opening, 1000); assert.equal(cf.closing, 980); assert.deepEqual(cf.lines.find((l) => l.method === "bank"), { method: "bank", in: 200, out: 420, net: -220 });
+  const byClass = await P.feesByClass(prop, r); assert.deepEqual(byClass.map((c) => [c.name, c.invoices, c.billed, c.paid, c.owed]), [["Grade 1", 3, 1800, 1250, 550]]);
+  const bal = await P.balances({ ...prop, today: "2026-06-01" }); assert.deepEqual(bal.map((b) => [b.number, b.owed, b.overdue]), [["Z1", 550, 300]]);
+  const csv = (await import("../src/lib/csv")).toCsv([["Class", "Billed"], ...byClass.map((c) => [c.name, c.billed.toFixed(2)])]); assert.match(csv, /Grade 1,1800\.00/);
+  const al = await P.financeAlerts({ ...prop, today: "2026-06-01" }); assert.ok(al.some((x) => x.title === "Expense approvals are off")); assert.ok(al.some((x) => x.title === "Changes to money records" && /1 receipt\(s\) cancelled/.test(x.detail)));
+  assert.ok(al.some((x) => x.title === "Payments that failed"), "a failed online payment in the last 7 days is flagged");
+  assert.ok(!al.some((x) => x.title === "Unusually high expense"), "nothing is called unusual without enough history");
+});
+
+test("unusually high expenses are flagged only against enough history, and subscription plans are unchanged", async () => {
+  const { db, s, a, acc, prop } = await moneyWorld("bet", "gimel"); const P = await import("../src/lib/proprietor"); const { saveRecord } = await import("../src/lib/engine"); const { RESOURCES: R } = await import("../src/lib/resources");
+  const [cat] = await db.insert(s.expenseCategories).values({ schoolId: a.sid, name: "Fuel" }).returning();
+  for (let i = 0; i < 5; i++) await saveRecord(acc, R.expenses, null, form({ title: `Fuel ${i}`, categoryId: cat.id, amount: "100", spentOn: `2026-0${i + 1}-10` }));
+  await saveRecord(acc, R.expenses, null, form({ title: "Fuel big", categoryId: cat.id, amount: "290", spentOn: "2026-05-28" }));
+  let al = await P.financeAlerts({ ...prop, today: "2026-06-01" }); assert.ok(!al.some((x) => x.title === "Unusually high expense"), "2.9 times is below 3");
+  await saveRecord(acc, R.expenses, null, form({ title: "Fuel huge", categoryId: cat.id, amount: "400", spentOn: "2026-05-30" }));
+  al = await P.financeAlerts({ ...prop, today: "2026-06-01" }); const hit = al.filter((x) => x.title === "Unusually high expense"); assert.equal(hit.length, 1); assert.match(hit[0].detail, /Fuel huge/);
+  const { DEFAULT_PLANS } = await import("../src/lib/setup"); const { CYCLES } = await import("../src/lib/access");
+  assert.deepEqual(DEFAULT_PLANS.map((p) => [p.name, p.studentLimit]), [["Starter", 150], ["Standard", 600], ["Complete", null]]); assert.ok(DEFAULT_PLANS.every((p) => p.modules.includes("finance")), "every plan has finance, so every school's proprietor has a dashboard");
+  assert.deepEqual(Object.fromEntries(Object.entries(CYCLES).map(([k, v]) => [k, v.months])), { monthly: 1, term: 4, yearly: 12 });
+});
+
+test("the money activity list reads the same whichever kind of record it is filtered to", async () => {
+  const { a, acc, prop } = await moneyWorld("dalet", "he"); const P = await import("../src/lib/proprietor"); const { saveRecord } = await import("../src/lib/engine"); const { RESOURCES: R } = await import("../src/lib/resources");
+  await saveRecord(acc, R.expenses, null, form({ title: "Soap", amount: "12", spentOn: "2026-06-01" })); await saveRecord(acc, R["other-income"], null, form({ title: "Uniform sales", amount: "40", receivedOn: "2026-06-01" }));
+  for (const kind of [undefined, "expense", "income"]) for (const r of (await P.activity(prop, { kind })).rows) { assert.equal(r.by, "Acc", `${kind}: ${r.title}`); assert.ok(r.amount > 0 && r.status && r.changedAt instanceof Date && !isNaN(+r.changedAt), `${kind}: ${r.title}`); }
+  assert.deepEqual((await P.activity(prop, { kind: "income" })).rows.map((r) => [r.kind, r.title, r.amount, r.check]), [["income", "Uniform sales", 40, "hand"]]);
+  void a;
+});
+
+test("the proprietor writes to the administrator and accountants, and they can answer", async () => {
+  const { db, s, eq, a, acc, prop, propB } = await moneyWorld("vav", "zayin"); const { searchUsers } = await import("../src/lib/people");
+  await db.insert(s.users).values([{ schoolId: a.sid, login: "teach@vav", name: "Tess Teacher", role: "teacher", passwordHash: "x" }, { schoolId: a.sid, login: "mum@vav", name: "Mum Parent", role: "parent", passwordHash: "x" }]);
+  const names = async (c: any) => (await searchUsers(c, "")).map((u) => u.role).sort();
+  assert.deepEqual(await names(prop), ["accountant", "accountant", "admin"], "no teachers, parents or pupils");
+  assert.ok((await names(acc)).includes("proprietor"), "an accountant can write to the proprietor");
+  assert.ok((await names(a)).includes("proprietor"), "so can the administrator");
+  const mine = new Set((await db.select({ id: s.users.id }).from(s.users).where(eq(s.users.schoolId, a.sid))).map((u) => u.id));
+  const theirs = await searchUsers(propB, ""); assert.ok(theirs.length && theirs.every((u) => !mine.has(u.id)), "another school's proprietor reaches only their own school");
+});
+
+test("the proprietor's figures take refunds off the fees, as the ledger does, and show open payment problems", async () => {
+  const { db, s, a, M, T, invoice, paid, pay } = await refundWorld("tet", "yod"); const Rf = await import("../src/lib/refunds"); const P = await import("../src/lib/proprietor"); const { ledger } = await import("../src/lib/ledger");
+  const i = await invoice(1000); const m = await paid(i.id, 1100); const p = await pay(m.paymentId!);
+  await Rf.recordRefund(a, { paymentId: p.id, amount: 100, method: "mobile", reference: "MTN9", refundedOn: T, reason: "Paid too much", token: M.newToken() });
+  const r = { from: `${T.slice(0, 4)}-01-01`, to: `${T.slice(0, 4)}-12-31` }; const x = await P.moneyIn(a, r);
+  assert.deepEqual([x.received, x.refunds, x.refundCount, x.fees, x.income], [1100, 100, 1, 1000, 1000]);
+  assert.equal(x.fees, (await ledger(a, T.slice(0, 4))).totals.fees, "the same as the ledger");
+  assert.equal((await P.byPeriod(a, r, "month")).reduce((t, y) => t + y.fees, 0), 1000, "and the periods add up to it");
+  assert.deepEqual((await P.paymentOverview(a, r)).refunded, { count: 1, sum: 100 });
+  assert.deepEqual((await P.cashFlow(a, r)).lines.find((l) => l.method === "mobile")?.in, 1000, "paid back the way it came in");
+  // Problems the payment checks left open reach the proprietor's alerts and the reconciliation report.
+  await db.insert(s.paymentIssues).values({ schoolId: a.sid, kind: "amount", subject: m.id, detail: "x", amount: 5, currency: "USD" });
+  const al = await P.financeAlerts(a); assert.ok(al.some((y) => y.title === "Payment problems not yet put right" && /1 problem/.test(y.detail)));
+  assert.deepEqual((await P.checkState(a)).open, [{ kind: "amount", label: "Amount differs from the service", count: 1 }]);
+  // Receipts in the proprietor's activity list are not links to pages they can't open
+  const act = await P.activity({ ...a, role: "proprietor" }, { kind: "receipt" }); assert.ok(act.rows.length && act.rows.every((y) => y.href === null));
+  assert.ok((await P.activity(a, { kind: "receipt" })).rows.every((y) => y.href?.startsWith("/app/receipts/")));
+});

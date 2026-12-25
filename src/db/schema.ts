@@ -1,6 +1,6 @@
 import {
   pgTable, uuid, text, integer, boolean, date, time, timestamp, numeric, jsonb,
-  uniqueIndex, index, customType, type AnyPgColumn,
+  uniqueIndex, index, check, customType, type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -438,7 +438,20 @@ export const expenses = pgTable("expenses", {
   ...base(), categoryId: uuid("category_id").references(() => expenseCategories.id, { onDelete: "set null" }),
   title: text("title").notNull(), amount: money("amount").notNull(), spentOn: date("spent_on").notNull(),
   method: text("method"), reference: text("reference"), fileId: uuid("file_id"), notes: text("notes"),
-}, bySchool("expenses"));
+  // Approval and payment are separate steps: lib/approvals.ts. Only a paid expense is money out. Expenses from before were recorded as already paid.
+  status: text("status").notNull().default("draft"), // draft | submitted | pending | approved | rejected | payment_pending | paid | cancelled
+  level: integer("level"), // who must approve it, worked out from the amount when it is sent: 1 accountant, 2 administrator, 3 proprietor
+  departmentId: uuid("department_id").references(() => departments.id, { onDelete: "set null" }),
+  supplierId: uuid("supplier_id").references((): AnyPgColumn => suppliers.id, { onDelete: "set null" }),
+  purchaseId: uuid("purchase_id").references((): AnyPgColumn => purchaseRequests.id, { onDelete: "set null" }), // the purchase request it came from
+  requestedBy: uuid("requested_by").references(() => users.id, { onDelete: "set null" }), requestedName: text("requested_name"),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }), decidedAt: timestamp("decided_at", { withTimezone: true }),
+  paidAt: timestamp("paid_at", { withTimezone: true }), paidBy: text("paid_by"), // who recorded the payment, and when
+  reversalOf: uuid("reversal_of").references((): AnyPgColumn => expenses.id, { onDelete: "no action" }), // a correction: the same amount, taken back
+  reason: text("reason"), // why it was cancelled or reversed
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [...bySchool("expenses")(t), index("expenses_status_idx").on(t.schoolId, t.status), index("expenses_day_idx").on(t.schoolId, t.spentOn),
+  uniqueIndex("expenses_reversal_uq").on(t.reversalOf), check("expenses_amount_ck", sql`${t.amount} >= 0 or ${t.reversalOf} is not null`)]);
 export const otherIncome = pgTable("other_income", {
   ...base(), title: text("title").notNull(), amount: money("amount").notNull(), receivedOn: date("received_on").notNull(),
   source: text("source"), reference: text("reference"), notes: text("notes"),
@@ -745,3 +758,81 @@ export const paymentChecks = pgTable("payment_checks", {
   status: text("status").notNull().default("running"), // running | done | failed
   finishedAt: timestamp("finished_at", { withTimezone: true }), note: text("note"),
 }, (t) => [index("payment_checks_school_idx").on(t.schoolId, t.createdAt), index("payment_checks_day_idx").on(t.createdAt)]);
+/* ------------------------------------------------ the school's own money controls */
+
+/** One row per school, set by the proprietor (or the administrator while the school has no proprietor login). No row: approvals off, alerts at these defaults.
+    Amounts are in the school's currency. See lib/approvals.ts and lib/proprietor.ts. */
+export const financeSettings = pgTable("finance_settings", {
+  schoolId: uuid("school_id").primaryKey().references(() => schools.id, { onDelete: "cascade" }),
+  approvalsOn: boolean("approvals_on").notNull().default(false), // off: expenses are recorded as paid straight away, as before
+  accountantLimit: money("accountant_limit").notNull().default(0), // an accountant may approve up to this
+  adminLimit: money("admin_limit"), // an administrator up to this, and the proprietor above it. None: administrators approve any amount
+  selfApproval: boolean("self_approval").notNull().default(false), // may someone approve an expense they asked for themselves
+  largeExpense: money("large_expense"), // the proprietor is told of every expense from this amount. None: not told
+  unusualTimes: numeric("unusual_times", { precision: 6, scale: 2, mode: "number" }).default(3), // an expense this many times its category's usual one. None: off
+  overduePercent: integer("overdue_percent").default(25), // overdue fees above this share of what was billed this year. None: off
+  waitingDays: integer("waiting_days").default(3), // payments still unchecked after this many days. None: off
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(), updatedBy: text("updated_by"),
+});
+
+/** Every decision on an expense or a purchase request: who, as what, at what level, for what amount, and why. Never changed afterwards. */
+export const expenseApprovals = pgTable("expense_approvals", {
+  ...base(),
+  expenseId: uuid("expense_id").references(() => expenses.id, { onDelete: "no action" }),
+  purchaseId: uuid("purchase_id").references((): AnyPgColumn => purchaseRequests.id, { onDelete: "no action" }),
+  reference: text("reference").notNull(), // the expense's title or the request's number, as it was
+  decision: text("decision").notNull(), // submitted | recommended | approved | rejected | cancelled
+  level: integer("level"), amount: money("amount").notNull(), currency: text("currency").notNull(),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }), userName: text("user_name").notNull(), role: text("role").notNull(),
+  reason: text("reason"),
+}, (t) => [index("expense_approvals_expense_idx").on(t.expenseId), index("expense_approvals_purchase_idx").on(t.purchaseId), index("expense_approvals_school_idx").on(t.schoolId, t.createdAt),
+  check("expense_approvals_subject_ck", sql`(${t.expenseId} is not null) <> (${t.purchaseId} is not null)`)]);
+
+/** The money record history: every addition, change, removal, decision and payment, with what it was before and after.
+    Rows are only ever added; the database refuses to change one (migration 0018). The proprietor reads it as the financial activity timeline. */
+export const financeChanges = pgTable("finance_changes", {
+  ...base(),
+  entity: text("entity").notNull(), // expense | income | fee-structure | fee-type | expense-category | supplier | purchase | quotation | budget | settings
+  entityId: uuid("entity_id"), reference: text("reference"), // the record's title or number, as it was
+  action: text("action").notNull(), // added | changed | removed | submitted | recommended | approved | rejected | payment_pending | paid | cancelled | reversed
+  amount: money("amount"), before: jsonb("before").$type<Record<string, unknown> | null>(), after: jsonb("after").$type<Record<string, unknown> | null>(),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }), userName: text("user_name").notNull(), role: text("role").notNull(),
+  note: text("note"),
+}, (t) => [index("finance_changes_school_idx").on(t.schoolId, t.createdAt), index("finance_changes_entity_idx").on(t.entityId)]);
+
+/** Who the school buys from. */
+export const suppliers = pgTable("suppliers", {
+  ...base(), name: text("name").notNull(), contact: text("contact"), phone: text("phone"), email: text("email"), address: text("address"),
+  supplies: text("supplies"), notes: text("notes"), active: boolean("active").notNull().default(true),
+}, bySchool("suppliers"));
+
+/** Something the school wants to buy. Quotations are compared, one is chosen and the request goes for approval like an expense.
+    Once approved it becomes an approved expense (expenses.purchase_id), which is paid the usual way. */
+export const purchaseRequests = pgTable("purchase_requests", {
+  ...base(), number: text("number").notNull(), title: text("title").notNull(), description: text("description"),
+  departmentId: uuid("department_id").references(() => departments.id, { onDelete: "set null" }),
+  categoryId: uuid("category_id").references(() => expenseCategories.id, { onDelete: "set null" }),
+  budgetId: uuid("budget_id").references((): AnyPgColumn => budgets.id, { onDelete: "set null" }),
+  neededBy: date("needed_by"), estimate: money("estimate").notNull().default(0),
+  status: text("status").notNull().default("draft"), // draft | submitted | pending | approved | rejected | cancelled
+  level: integer("level"), chosenQuoteId: uuid("chosen_quote_id"), expenseId: uuid("expense_id"),
+  requestedBy: uuid("requested_by").references(() => users.id, { onDelete: "set null" }), requestedName: text("requested_name"),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }), decidedAt: timestamp("decided_at", { withTimezone: true }), reason: text("reason"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("purchase_requests_no_uq").on(t.schoolId, t.number), index("purchase_requests_status_idx").on(t.schoolId, t.status)]);
+
+/** A supplier's price for a purchase request. */
+export const quotations = pgTable("quotations", {
+  ...base(), purchaseId: uuid("purchase_id").notNull().references(() => purchaseRequests.id, { onDelete: "no action" }),
+  supplierId: uuid("supplier_id").notNull().references(() => suppliers.id, { onDelete: "no action" }),
+  amount: money("amount").notNull(), validUntil: date("valid_until"), reference: text("reference"), fileId: uuid("file_id"), notes: text("notes"),
+  addedBy: text("added_by"),
+}, (t) => [index("quotations_purchase_idx").on(t.purchaseId), check("quotations_amount_ck", sql`${t.amount} >= 0`)]);
+
+/** What the school means to spend on a category or a department between two dates. Spending is counted from paid expenses, so it needs no upkeep. */
+export const budgets = pgTable("budgets", {
+  ...base(), name: text("name").notNull(),
+  categoryId: uuid("category_id").references(() => expenseCategories.id, { onDelete: "set null" }),
+  departmentId: uuid("department_id").references(() => departments.id, { onDelete: "set null" }),
+  startsOn: date("starts_on").notNull(), endsOn: date("ends_on").notNull(), amount: money("amount").notNull(), notes: text("notes"),
+}, (t) => [...bySchool("budgets")(t), check("budgets_amount_ck", sql`${t.amount} >= 0`), check("budgets_dates_ck", sql`${t.endsOn} >= ${t.startsOn}`)]);

@@ -8,6 +8,8 @@ import { freeTrial } from "./access";
 import { REFS, RESOURCES, type Field, type RefName, type Resource } from "./resources";
 import { fmtDay, isDay, isUuid, round2 } from "./format";
 import { deleteFiles } from "./storage";
+import { expenseBeforeDelete, expenseBeforeSave } from "./approvals";
+import { recordFormChange } from "./finance-audit";
 
 /* The shared list, form, save and delete used by every simple record type in resources.ts.
    Tenant safety lives here: every query is tied to ctx.sid, and links to other records are checked too. */
@@ -54,7 +56,7 @@ export async function scopeWhere(ctx: Ctx, res: Resource): Promise<SQL> {
 }
 
 export const visibleFields = (ctx: Ctx, res: Resource) => res.fields.filter((f) => !f.confidential || canWrite(ctx, res));
-export const formFields = (ctx: Ctx, res: Resource) => res.fields.filter((f) => canWrite(ctx, res) || !(f.confidential || f.managerOnly));
+export const formFields = (ctx: Ctx, res: Resource) => res.fields.filter((f) => !f.readOnly && (canWrite(ctx, res) || !(f.confidential || f.managerOnly)));
 
 /* --------------------------------------------------------------------- lookups */
 
@@ -204,6 +206,7 @@ export async function saveRecord(ctx: Ctx, res: Resource, id: string | null, for
     const [visible] = await db.select({ id: t.id }).from(t as any).where(and(await scopeWhere({ ...ctx, db }, res), eq(t.id, row.id)));
     if (!visible) throw new UserError("You can only do this for your own classes.");
     await afterSave(ctx, db, res, row, existing);
+    await recordFormChange({ ...ctx, db }, db, res.key, res.title(row), existing, row); // money records keep their history
     await audit({ ...ctx, db }, `${existing ? "Changed" : "Added"} ${res.one.toLowerCase()}`, res.title(row));
     return row;
   });
@@ -220,8 +223,10 @@ export async function deleteRecord(ctx: Ctx, res: Resource, id: string) {
   if (self && row.status !== "pending") throw new UserError("This request has already been answered, so it can't be removed.");
   if (row.userId && row.userId === ctx.user.id) throw new UserError("You can't remove your own record.");
   if (res.key === "loans" && row.repaid > 0) throw new UserError("Repayments were made on this loan. Set its status to Cancelled instead.");
+  if (res.table === s.expenses) await expenseBeforeDelete(ctx.db, row);
   await ctx.db.transaction(async (tx) => {
     await tx.delete(res.table).where(and(eq(res.table.id, id), eq(res.table.schoolId, ctx.sid)));
+    await recordFormChange({ ...ctx, db: tx as unknown as DB }, tx as unknown as DB, res.key, res.title(row), row, null);
     if (row.userId && res.table !== s.users) await tx.delete(s.users).where(and(eq(s.users.id, row.userId), eq(s.users.schoolId, ctx.sid)));
     await audit({ ...ctx, db: tx as unknown as DB }, `Removed ${res.one.toLowerCase()}`, res.title(row));
   });
@@ -289,6 +294,8 @@ async function beforeSave(ctx: Ctx, db: DB, res: Resource, v: Record<string, any
     case s.notices: if (v.audience === "department") { if (!v.departmentId) throw new UserError("Choose the department this notice is for."); } else v.departmentId = null; break;
     case s.loans: if (v.repaid > v.amount) throw new UserError("Repaid so far can't be more than the loan."); if (v.repaid >= v.amount && v.status === "active") v.status = "settled"; break;
     case s.media: if (!v.url && !v.fileId && !old?.fileId) throw new UserError("Add a file or a link."); break;
+    case s.expenses: await expenseBeforeSave({ ...ctx, db }, db, v, old); break;
+    case s.budgets: ordered(v.startsOn, v.endsOn); break;
     case s.books: if (old) {
       const [{ n }] = await db.select({ n: count() }).from(s.bookLoans).where(and(eq(s.bookLoans.bookId, old.id), sql`${s.bookLoans.returnedOn} is null`));
       if (v.copies < n) throw new UserError(`${n} copies are out on loan, so you can't own fewer than that.`);

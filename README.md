@@ -23,6 +23,7 @@ Then open http://localhost:3000. Press Ctrl+C in the terminal to stop it.
 | School administrator | admin@demo.local |
 | Teacher | teacher@demo.local |
 | Accountant | accountant@demo.local |
+| Proprietor (the school's money only) | proprietor@demo.local |
 | Librarian | librarian@demo.local |
 | Receptionist | receptionist@demo.local |
 | Hostel manager | hostel@demo.local |
@@ -91,6 +92,18 @@ The school pays money back itself (mobile money, bank, cash or cheque), then rec
 ### Payment checks
 
 **Payment checks** (schools: Fees and accounts; owner: the owner area) asks the payment service about each online payment made in the chosen days, read-only, and checks that receipts, invoices, refunds and commission records add up. It lists what needs a look: paid but not recorded, recorded but the service says not paid, a different amount, no answer from the service, paid online with no receipt, an invoice or receipt that doesn't add up, a commission record that doesn't match its receipt (owner only), and money paid beyond what was owed that wasn't refunded. A payment paid but not recorded is recorded after the service confirms it again. An invoice that doesn't add up can be set to its receipts by the administrator. Anything else is closed with a note, and stays closed unless its amount changes. Problems that are fixed close by themselves at the next check. The only changes a check makes by itself are adding a missing commission record and noting the Lenco fee. At most 300 payments are asked about a check, and three months at a time. Checks run when someone presses the button; running them every day needs a schedule on the server.
+
+### The proprietor and the school's money controls
+
+A school's **proprietor** is a login that belongs to that school alone, apart from you, the platform owner. The administrator creates it under **Logins** (Proprietor), with an email or phone number. The proprietor lands on the **Proprietor dashboard** and sees everything about the school's money as it is recorded, with no report to send: fees collected, owed, partly paid and overdue; payments by way of paying and by how far they can be checked; expenses by status, category and department; income, expenditure and the current position, for today, this month, this term and this year; and alerts. They see nothing of pupils, staff records or other schools, can't add or change records, and don't record payments.
+
+**Expense approvals** are off until the school turns them on under **Approval limits and alerts**, so schools work as before: a new expense is recorded as paid. Turned on, a new expense is a draft until it is sent for approval. The amount decides who approves it: the accountant up to the accountant's limit, the administrator up to theirs, and the proprietor above it. The school sets the limits itself. The proprietor sets them once there is one, the administrator until then, and platform support never can. A lower level may recommend; nobody approves what they asked for themselves unless the school allows it. Turning down needs a reason. Approved is not paid: an expense counts as money out only once an accountant or administrator records its payment, with a reference unless it was cash. A paid expense is corrected by reversing it (a new entry with the amount taken back), never by changing its amount or date, and only drafts can be removed. Every step keeps who, as what, the amount, the decision, the reason and the time.
+
+**Purchasing** records what the school needs to buy, the suppliers' quotations side by side (the lowest marked), and sends the chosen one for approval at the level its price needs. An approved purchase becomes an approved expense, paid the usual way, and counts against its **budget** (spent, approved but not paid, left).
+
+**Financial reports** give daily, monthly, termly and annual figures, fees by class and by way of paying, outstanding balances, expenses by category and department, income and expenditure, payment reconciliation (receipts matched to a payment service, codes reported by parents, money recorded by hand, cancellations, overpayments, refunds, and the problems the payment checks left open) and cash flow. Each part prints and downloads as CSV. Fees are counted less refunds, on the day they were paid back, as in the school's books.
+
+**Financial activity** lists every receipt, expense and other income with who made it, when it was made and last changed, its approval and reconciliation, and the full history of changes, before and after. That history and the approval decisions can't be changed or removed in the database itself. The proprietor is told when a paid expense or other income is changed or removed, and alerts follow thresholds the school chooses: large and unusually high expenses (compared with at least five paid expenses of the same category), approvals waiting, payments not checked, failed online payments, overdue fees and changes to money records. Migration 0020 adds this; expenses already recorded become paid.
 
 ## SMS
 
@@ -170,7 +183,7 @@ Next.js, React, TypeScript, Drizzle ORM and PostgreSQL (PGlite when running loca
 
 | Command | What it does |
 |---|---|
-| `npm test` | Checks rental rules, money, grades, and that schools can't reach each other's data |
+| `npm test` | Checks rental rules, money, grades, expense approvals, and that schools can't reach each other's data |
 | `npm run typecheck` | Checks the code |
 | `npm run texts` | Lists text that is missing in French or Swahili |
 | `npm run db:generate` | Makes a migration after a change in `src/db/schema.ts` |
@@ -183,6 +196,7 @@ Next.js, React, TypeScript, Drizzle ORM and PostgreSQL (PGlite when running loca
 | `node tests/momo.mjs http://localhost:3000` | Pays fees and rent by mobile money in practice mode. Needs fresh demo data |
 | `node tests/commission.mjs http://localhost:3000` | Sets commission agreements as the owner and checks the records. Run it after `tests/lenco.mjs` on the same data |
 | `node tests/revenue.mjs http://localhost:3000 [folder for pictures]` | The owner's revenue page, its filters and exports, and that no one else can open them. Run it after `tests/lenco.mjs`, on data where it hasn't run yet |
+| `node tests/proprietor.mjs http://localhost:3000 [folder for pictures]` | The proprietor's pages and an expense through every approval level to paid, and that teachers and other schools can't see them. Needs fresh demo data |
 | `node tests/crawl.mjs http://localhost:3000 [role] [phone]` | Opens every page as every role in Chrome |
 
 Most record screens come from one list, `src/lib/resources.ts`. Add a record type there and it gets its list, form, search and export. Every table has a `school_id`, and every query must use it.
