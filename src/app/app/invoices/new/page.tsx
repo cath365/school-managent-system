@@ -7,6 +7,7 @@ import { refOptions } from "@/lib/engine";
 import { addDays } from "@/lib/format";
 import { guard } from "@/lib/nav";
 import { termList } from "@/lib/report";
+import { CHARGE_TYPES } from "@/lib/charges";
 export const metadata = { title: "Create invoices" };
 export default async function NewInvoice({ searchParams }: { searchParams: Promise<{ student?: string }> }) {
   const ctx = await requireSchool(guard("invoices/new")); const { t } = ctx; const sid = (await searchParams).student; const cur = ctx.school.currency;
@@ -14,7 +15,7 @@ export default async function NewInvoice({ searchParams }: { searchParams: Promi
   const term = terms.find((x) => x.isCurrent) ?? terms[0]; const due = addDays(ctx.today, 30);
   const one = <section className="card" key="one"><h2>{t("Bill one student")}</h2><ActionForm action={billStudent}>
     <div className="fields"><Field label={t("Student")} required wide id="student"><Picker inputId="student" name="student" kind="students" value={st?.id} label={st?.label} required placeholder={t("Type a name to search")} /></Field><Input label={t("Title")} name="title" required /><Input label={t("Due date")} name="due" type="date" defaultValue={due} required /></div>
-    <table><thead><tr><th>{t("Description")}</th><th>{t("Amount")} ({cur})</th></tr></thead><tbody>{[0, 1, 2, 3, 4].map((i) => <tr key={i}><td><input name={`l${i}`} aria-label={`${t("Description")} ${i + 1}`} /></td><td style={{ width: 150 }}><input name={`a${i}`} inputMode="decimal" aria-label={`${t("Amount")} ${i + 1}`} /></td></tr>)}</tbody></table>
+    <table><thead><tr><th>{t("Description")}</th><th>{t("Type of charge")}</th><th>{t("Amount")} ({cur})</th></tr></thead><tbody>{[0, 1, 2, 3, 4].map((i) => <tr key={i}><td><input name={`l${i}`} aria-label={`${t("Description")} ${i + 1}`} /></td><td style={{ width: 200 }}><select name={`c${i}`} aria-label={`${t("Type of charge")} ${i + 1}`} defaultValue="fees">{Object.entries(CHARGE_TYPES).map(([k, v]) => <option key={k} value={k}>{t(v)}</option>)}</select></td><td style={{ width: 150 }}><input name={`a${i}`} inputMode="decimal" aria-label={`${t("Amount")} ${i + 1}`} /></td></tr>)}</tbody></table>
     <div style={{ maxWidth: 220 }}><Input label={`${t("Discount")} (${cur})`} name="discount" inputMode="decimal" /></div><div><Submit>{t("Create invoice")}</Submit></div></ActionForm></section>;
   const many = <section className="card" key="many"><h2>{t("Bill a whole class")}</h2><ActionForm action={billClass}>
     <p className="muted">{t("Uses the amounts in the fee structure. Students who already have this invoice are skipped.")} <Link href="/app/fee-structure">{t("Fee structure")}</Link></p>

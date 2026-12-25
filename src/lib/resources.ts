@@ -2,6 +2,7 @@ import type { PgTable } from "drizzle-orm/pg-core";
 import * as s from "@/db/schema";
 import type { Module } from "./access";
 import { ALL_CERTS, PAPER_COLORS } from "./papers";
+import { CHARGE_TYPES } from "./charges";
 
 export type FieldType = "text" | "long" | "int" | "money" | "date" | "time" | "select" | "ref" | "bool" | "file" | "image" | "email" | "tel" | "url";
 export type Field = {
@@ -162,7 +163,7 @@ const list: Resource[] = [
     fields: [...learning, f("minutes", "Minutes allowed", "int", { ...RL, def: 30, min: 1, max: 600 }), f("opensOn", "Opens", "date", { ...RL, def: "today" }), f("closesOn", "Closes", "date", RL), f("published", "Visible to students", "bool", L)] },
 
   /* Finance */
-  { key: "fee-types", table: s.feeTypes, one: "Fee type", many: "Fee types", module: "finance", read: MONEY, write: MONEY, title: (r) => r.name, search: ["name"], order: byName, fields: nameDesc },
+  { key: "fee-types", table: s.feeTypes, one: "Fee type", many: "Fee types", module: "finance", read: MONEY, write: MONEY, title: (r) => r.name, search: ["name"], order: byName, fields: [...nameDesc, sel("category", "Type of charge", CHARGE_TYPES, { ...RL, def: "fees", filter: true, hint: "Used to tell your income apart in reports" })] },
   { key: "fee-structure", table: s.feeStructures, one: "Class fee", many: "Fee structure", module: "finance", intro: "What each class pays each term. “Create invoices” bills from this list.", read: MONEY, write: MONEY, title: () => "Class fee", search: [], order: [{ by: "createdAt", desc: true }],
     fields: [ref("termId", "Term", "terms", { ...RL, filter: true }), ref("classId", "Class", "classes", { ...RL, filter: true }), ref("feeTypeId", "Fee type", "feeTypes", { ...RL, filter: true }), f("amount", "Amount", "money", { ...RL, min: 0 })] },
   { key: "expenses", table: s.expenses, one: "Expense", many: "Expenses", module: "finance", read: MONEY, write: MONEY, title: (r) => r.title, search: ["title", "reference"], order: [{ by: "spentOn", desc: true }],

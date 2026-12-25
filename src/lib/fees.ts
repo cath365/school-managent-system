@@ -6,6 +6,7 @@ import { tellFamily } from "@/lib/family";
 import { fmtMoney } from "@/lib/format";
 import { fromCents, toCents } from "@/lib/cents";
 import { freeToPay, waitingFees } from "@/lib/momo";
+import { chargeCommission, reverseCommission } from "@/lib/commission";
 
 /* Receipts the school's staff record by hand, and taking them back. The online ones are made in lib/momo.ts settle. */
 
@@ -26,6 +27,7 @@ export async function recordReceipt(ctx: Who, v: { invoiceId: string; amount: nu
       reference: v.reference, paidOn: v.paidOn, receivedBy: ctx.user.name,
     }).returning();
     await db.update(s.invoices).set({ paid: sql`${s.invoices.paid} + ${v.amount}` }).where(eq(s.invoices.id, inv.id));
+    await chargeCommission(db, p); // only when the school's agreement covers payments recorded by hand
     await tellFamily(db, { schoolId: ctx.sid, kind: "paid", from: ctx.school.name, skip: ctx.user.id }, [{ studentId: inv.studentId, title: `${fmtMoney(v.amount, ctx.school.currency)}, ${p.number}`, href: `/app/receipts/${p.id}` }]);
     await audit({ ...ctx, db }, "Received a payment", `${p.number}, ${fmtMoney(v.amount, ctx.school.currency)}`);
     return p;
@@ -39,6 +41,7 @@ export async function voidReceipt(ctx: Who, id: string, why: string) {
     const [p] = await db.update(s.payments).set({ voided: true, voidReason: why }).where(and(eq(s.payments.id, id), eq(s.payments.schoolId, ctx.sid), eq(s.payments.voided, false))).returning();
     if (!p) throw new UserError("This payment was already cancelled.");
     await db.update(s.invoices).set({ paid: sql`${s.invoices.paid} - ${p.amount}` }).where(eq(s.invoices.id, p.invoiceId));
+    await reverseCommission(db, p.id, `The receipt was cancelled: ${why}`);
     await audit({ ...ctx, db }, "Cancelled a payment", `${p.number}: ${why}`);
     return p;
   });

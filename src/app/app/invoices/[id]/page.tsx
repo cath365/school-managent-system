@@ -11,6 +11,7 @@ import { Badge, Head, Input, Letterhead, Select, Table } from "@/components/ui";
 import { requireSchool } from "@/lib/core";
 import { fmtDay, fmtMoney, isUuid, round2 } from "@/lib/format";
 import { invoiceState } from "@/lib/money";
+import { CHARGE_TYPES } from "@/lib/charges";
 import { guard } from "@/lib/nav";
 import { METHODS } from "@/lib/resources";
 export const metadata = { title: "Invoice" };
@@ -26,7 +27,7 @@ export default async function Invoice({ params }: { params: Promise<{ id: string
   return <><Head title={`${t("Invoice")} ${i.number}`} back="/app/invoices" backLabel={t(ctx.isStaff ? "Invoices" : "School fees")}><PrintButton>{t("Print")}</PrintButton></Head>
     <article className="paper"><Letterhead school={ctx.school}><div style={{ textAlign: "right" }}><b>{i.number}</b><br /><Badge value={x.key}>{t(x.label)}</Badge></div></Letterhead>
       <dl className="facts"><div><dt>{t("Student")}</dt><dd>{st.firstName} {st.lastName} ({st.admissionNo})</dd></div><div><dt>{t("Class")}</dt><dd>{row.c}</dd></div><div><dt>{t("Title")}</dt><dd>{i.title}</dd></div><div><dt>{t("Issued on")}</dt><dd>{fmtDay(i.issuedOn, ctx.lang)}</dd></div><div><dt>{t("Due date")}</dt><dd>{fmtDay(i.dueOn, ctx.lang)}</dd></div></dl>
-      <table><thead><tr><th>{t("Description")}</th><th className="num">{t("Amount")}</th></tr></thead><tbody>{items.map((l) => <tr key={l.id}><td>{l.label}</td><td className="num">{money(l.amount)}</td></tr>)}{i.discount > 0 && <tr><td>{t("Discount")}</td><td className="num">-{money(i.discount)}</td></tr>}</tbody>
+      <table><thead><tr><th>{t("Description")}</th><th className="num">{t("Amount")}</th></tr></thead><tbody>{items.map((l) => <tr key={l.id}><td>{l.label}{l.category !== "fees" && CHARGE_TYPES[l.category] && <span className="muted small"> · {t(CHARGE_TYPES[l.category])}</span>}</td><td className="num">{money(l.amount)}</td></tr>)}{i.discount > 0 && <tr><td>{t("Discount")}</td><td className="num">-{money(i.discount)}</td></tr>}</tbody>
         <tfoot><tr><td>{t("Total")}</td><td className="num">{money(i.total)}</td></tr><tr><td>{t("Paid")}</td><td className="num">{money(i.paid)}</td></tr><tr><td>{t("Balance")}</td><td className="num">{money(left)}</td></tr>{extra > 0 && <tr><td>{t("Paid more than owed")}</td><td className="num">{money(extra)}</td></tr>}</tfoot></table></article>
     {ctx.isStaff && extra > 0 && <p className="note bad no-print">{t("More was paid than this invoice owed, usually because two payments went through for the same balance. Refund the extra to the payer, or keep it as credit for their next invoice.")}</p>}
     {ctx.isStaff && left > 0 && <section className="card no-print"><h2>{t("Receive a payment")}</h2><ActionForm action={receivePayment}><input type="hidden" name="invoice" value={id} /><div className="fields"><Input label={`${t("Amount")} (${ctx.school.currency})`} name="amount" type="number" step="0.01" min="0.01" max={left} defaultValue={left} required /><Select label={t("Paid by")} name="method" options={methods} /><Input label={t("Date")} name="paidOn" type="date" defaultValue={ctx.today} max={ctx.today} required /><Input label={t("Reference")} name="reference" hint={t("Transaction or slip number")} /></div><div><Submit>{t("Save payment and print receipt")}</Submit></div></ActionForm></section>}

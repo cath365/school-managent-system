@@ -10,6 +10,7 @@ import { payslipFor } from "@/lib/money";
 import { METHODS } from "@/lib/resources";
 import { dueText, tellFamily } from "@/lib/family";
 import { cancelInvoiceRecord, recordReceipt, voidReceipt } from "@/lib/fees";
+import { chargeType } from "@/lib/charges";
 import { fmtMoney, isDay, isUuid, round2 } from "@/lib/format";
 
 const amount = (raw: string, what: string) => {
@@ -21,7 +22,7 @@ const method = (raw: string) => { if (!(raw in METHODS)) throw new UserError("Ch
 const finish = () => revalidatePath("/app", "layout");
 const lockSchool = (db: DB, sid: string) => db.execute(sql`select 1 from schools where id = ${sid} for update`);
 
-async function makeInvoice(ctx: Ctx, db: DB, v: { studentId: string; title: string; termId: string | null; dueOn: string; discount: number; items: { label: string; amount: number }[] }) {
+async function makeInvoice(ctx: Ctx, db: DB, v: { studentId: string; title: string; termId: string | null; dueOn: string; discount: number; items: { label: string; amount: number; category: string }[] }) {
   const sum = round2(v.items.reduce((n, i) => n + i.amount, 0));
   if (v.discount > sum) throw new UserError("The discount is more than the invoice.");
   const [inv] = await db.insert(s.invoices).values({
@@ -40,7 +41,7 @@ export const billClass = action(async (f) => {
   const termId = str(f, "term", 40); const classId = str(f, "class", 40); const title = str(f, "title", 120); const dueOn = day(str(f, "due", 10), "Due date");
   if (!isUuid(termId) || !isUuid(classId)) throw new UserError("Choose the term and the class.");
   if (!title) throw new UserError("Give the invoices a title.");
-  const fees = await ctx.db.select({ amount: s.feeStructures.amount, label: s.feeTypes.name }).from(s.feeStructures).innerJoin(s.feeTypes, eq(s.feeTypes.id, s.feeStructures.feeTypeId))
+  const fees = await ctx.db.select({ amount: s.feeStructures.amount, label: s.feeTypes.name, category: s.feeTypes.category }).from(s.feeStructures).innerJoin(s.feeTypes, eq(s.feeTypes.id, s.feeStructures.feeTypeId))
     .where(and(eq(s.feeStructures.schoolId, ctx.sid), eq(s.feeStructures.termId, termId), eq(s.feeStructures.classId, classId)));
   if (!fees.length) throw new UserError("No fees are set for this class and term. Add them under Fee structure first.");
   const [made, skipped] = await ctx.db.transaction(async (tx) => {
@@ -67,7 +68,7 @@ export const billStudent = action(async (f) => {
     const label = str(f, `l${i}`, 120); const a = str(f, `a${i}`, 16);
     if (!label && !a) return [];
     if (!label) throw new UserError("Every amount needs a description.");
-    return [{ label, amount: amount(a, label) }];
+    return [{ label, amount: amount(a, label), category: chargeType(str(f, `c${i}`, 20)) }];
   });
   if (!items.length) throw new UserError("Add at least one line.");
   const dueOn = day(str(f, "due", 10), "Due date"); const discount = str(f, "discount", 16) ? amount(str(f, "discount", 16), "Discount") : 0;

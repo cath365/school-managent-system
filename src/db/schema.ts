@@ -397,6 +397,7 @@ export const quizAttempts = pgTable("quiz_attempts", {
 
 export const feeTypes = pgTable("fee_types", {
   ...base(), name: text("name").notNull(), description: text("description"),
+  category: text("category").notNull().default("fees"), // what kind of charge it is: lib/charges.ts
 }, bySchool("fee_types"));
 export const feeStructures = pgTable("fee_structures", {
   ...base(), termId: uuid("term_id").notNull().references(() => terms.id, { onDelete: "cascade" }),
@@ -416,6 +417,7 @@ export const invoices = pgTable("invoices", {
 export const invoiceItems = pgTable("invoice_items", {
   id: id(), invoiceId: uuid("invoice_id").notNull().references(() => invoices.id, { onDelete: "cascade" }),
   label: text("label").notNull(), amount: money("amount").notNull(),
+  category: text("category").notNull().default("fees"), // what kind of charge the line is: lib/charges.ts
 }, (t) => [index("invoice_items_idx").on(t.invoiceId)]);
 export const payments = pgTable("payments", {
   ...base(), invoiceId: uuid("invoice_id").notNull().references(() => invoices.id, { onDelete: "no action" }),
@@ -440,6 +442,44 @@ export const otherIncome = pgTable("other_income", {
   ...base(), title: text("title").notNull(), amount: money("amount").notNull(), receivedOn: date("received_on").notNull(),
   source: text("source"), reference: text("reference"), notes: text("notes"),
 }, bySchool("other_income"));
+
+/* ---------------------------------------------------- the platform's commission */
+
+/** What the platform owner earns on payments schools receive, set by the owner. One with no school applies to every school that has none of its own.
+    A change starts a new agreement and ends the one before, so every commission record keeps the terms it was made with. See lib/commission.ts. */
+export const commissionAgreements = pgTable("commission_agreements", {
+  id: id(), createdAt: createdAt(),
+  schoolId: uuid("school_id").references(() => schools.id, { onDelete: "cascade" }), // null = every school without its own
+  model: text("model").notNull(), // percent | fixed | both (a percentage plus a fixed amount)
+  percent: numeric("percent", { precision: 7, scale: 4, mode: "number" }).notNull().default(0), // 1.25 = 1.25%
+  fixed: money("fixed").notNull().default(0), minimum: money("minimum"), maximum: money("maximum"), // per payment
+  currency: text("currency").notNull(), // of the fixed, smallest and largest amounts
+  types: jsonb("types").$type<string[]>().notNull(), // the kinds of charge it covers: lib/charges.ts
+  includeManual: boolean("include_manual").notNull().default(false), // also payments the school recorded by hand (cash, bank, codes parents reported)
+  startsOn: date("starts_on").notNull(), endsOn: date("ends_on"), // both days included; no end = until changed
+  note: text("note"), createdBy: text("created_by"),
+}, (t) => [index("commission_agreements_school_idx").on(t.schoolId, t.startsOn)]);
+
+/** One record for each payment that earns the platform a commission, made in the same moment as the receipt.
+    The school's money is never here: it went to the school. This only says what the school owes the platform for it. */
+export const platformCommissions = pgTable("platform_commissions", {
+  id: id(), createdAt: createdAt(), schoolId: schoolId(),
+  paymentId: uuid("payment_id").notNull().references(() => payments.id, { onDelete: "no action" }), // the receipt; one record each, never two
+  momoPaymentId: uuid("momo_payment_id"), invoiceId: uuid("invoice_id").notNull(),
+  paidOn: date("paid_on").notNull(), currency: text("currency").notNull(),
+  online: boolean("online").notNull(), channel: text("channel").notNull(), // lenco | mtn | airtel | mpesa | stripe | flutterwave, or by hand: reported | cash | bank | mobile | card | cheque
+  gross: money("gross").notNull(), excess: money("excess").notNull().default(0), // what was paid, and the part beyond what the invoice owed
+  providerFee: money("provider_fee").notNull().default(0), feePaidBy: text("fee_paid_by"), // payer | school | null when the service didn't say
+  base: money("base").notNull(), commission: money("commission").notNull(), schoolNet: money("school_net").notNull(), // base: the part the agreement covers
+  agreementId: uuid("agreement_id").references(() => commissionAgreements.id, { onDelete: "set null" }),
+  rule: jsonb("rule").$type<Record<string, unknown> | null>(), // the terms as they were, kept even if the agreement changes
+  categories: jsonb("categories").$type<{ type: string; amount: number; base: number; commission: number }[]>().notNull(),
+  test: boolean("test").notNull().default(false), // a test key or sandbox: no real money, so nothing is owed
+  status: text("status").notNull().default("owed"), // owed | reversed
+  reversedAt: timestamp("reversed_at", { withTimezone: true }), reverseReason: text("reverse_reason"),
+  source: text("source").notNull().default("live"), // live: made with the receipt; backfill: worked out later for an older receipt
+  note: text("note"),
+}, (t) => [uniqueIndex("platform_commissions_payment_uq").on(t.paymentId), index("platform_commissions_school_idx").on(t.schoolId, t.paidOn), index("platform_commissions_day_idx").on(t.paidOn)]);
 
 /* -------------------------------------------------------------------------- hr */
 

@@ -466,3 +466,98 @@ test("one invoice can't be paid twice: waiting payments hold the balance, and mo
   assert.equal(mine.length, 1); assert.equal(mine[0].n, 4, "both payments on the double-paid invoice, the cancelled-invoice payment, and 1000.50"); assert.equal(mine[0].total, 2000.5, "1000 + 0 extra + 0 extra + 1000.50; the cancelled receipt is left out");
   assert.equal(mine[0].share, 20.01, "1% of 2000.50 is 20.005, rounded up to 20.01");
 });
+
+/* ------------------------------------------------------ the platform's commission (phase B) */
+test("commission follows the agreement: percentage, fixed, both, smallest, largest, kinds of charge and currency", async () => {
+  const { calcCommission, allocate, describeRule } = await import("../src/lib/commission"); const all = ["fees", "registration", "exam", "transport", "uniform", "event", "service", "other"];
+  const rule = (o: object) => ({ model: "percent", percent: 0, fixed: 0, minimum: null, maximum: null, currency: "ZMW", types: all, includeManual: false, ...o } as any);
+  const fees = (c: number) => [{ type: "fees", cents: c }]; const c = (r: object, parts: { type: string; cents: number }[], cur = "ZMW") => calcCommission(rule(r), parts, cur).commission;
+  assert.equal(c({ percent: 1.5 }, fees(100000)), 1500, "1.5% of 1000.00 is 15.00");
+  assert.equal(c({ percent: 1 }, fees(123457)), 1235, "1% of 1234.57 is 12.3457, so 12.35");
+  assert.equal(c({ model: "fixed", fixed: 2 }, fees(50000)), 200); assert.equal(c({ model: "fixed", fixed: 2 }, fees(150)), 150, "never more than the payment itself");
+  assert.equal(c({ model: "both", percent: 1, fixed: 2 }, fees(50000)), 700, "1% of 500 plus 2");
+  assert.equal(c({ percent: 1, minimum: 5 }, fees(10000)), 500, "at least 5"); assert.equal(c({ percent: 1, maximum: 50 }, fees(10_000_000)), 5000, "at most 50");
+  assert.equal(c({ percent: 1, minimum: 5 }, fees(0)), 0, "nothing covered, nothing owed, whatever the smallest");
+  const mixed = [{ type: "fees", cents: 60000 }, { type: "exam", cents: 40000 }]; const r = calcCommission(rule({ percent: 2, types: ["exam"] }), mixed, "ZMW");
+  assert.equal(r.base, 40000); assert.equal(r.commission, 800, "only the exam part"); assert.deepEqual(r.categories.map((x) => x.commission), [0, 8]);
+  const other = calcCommission(rule({ model: "both", percent: 1, fixed: 2, minimum: 5 }), fees(10000), "USD"); assert.equal(other.commission, 100, "another currency: the percentage only"); assert.match(other.note!, /in ZMW and this payment is in USD/);
+  assert.equal(calcCommission(null, fees(10000), "ZMW").commission, 0, "no agreement, nothing owed");
+  // A payment is shared over the invoice's lines by their amounts, discount and all.
+  assert.deepEqual(allocate([{ category: "fees", amount: 800 }, { category: "uniform", amount: 200 }], 90000), [{ type: "fees", cents: 72000 }, { type: "uniform", cents: 18000 }]);
+  assert.deepEqual(allocate([{ category: "fees", amount: 1 }, { category: "fees", amount: 2 }, { category: "nonsense", amount: 1 }], 1001), [{ type: "fees", cents: 1001 }], "unknown kinds count as school fees");
+  assert.equal(describeRule(rule({ model: "both", percent: 1.5, fixed: 2, minimum: 5 })), "1.5% plus ZMW 2 a payment, at least ZMW 5");
+});
+
+test("every eligible payment gets exactly one commission record, under its own school's agreement", async () => {
+  const { db, s, eq, a, b } = await world("nu", "xi"); const M = await import("../src/lib/momo"); const F = await import("../src/lib/fees"); const K = await import("../src/lib/commission"); const { and } = await import("drizzle-orm");
+  await db.insert(s.momoAccounts).values({ schoolId: a.sid, provider: "lenco", live: true, settings: { apiToken: "t" } }); // school b has no live account: its payments are tests
+  const deal = (o: Record<string, string | string[]>) => { const f = new FormData(); for (const [k, v] of Object.entries(o)) for (const x of [v].flat()) f.append(k, x); return K.saveAgreement(db, f, "Owner"); };
+  const ownA = await deal({ school: a.sid, model: "both", percent: "2", fixed: "1", minimum: "3", currency: "USD", types: ["fees", "exam"], startsOn: "2026-01-01" });
+  await assert.rejects(deal({ school: a.sid, model: "percent", percent: "0", currency: "USD", types: ["fees"], startsOn: "2026-01-01" }), /above 0/);
+  await assert.rejects(deal({ school: a.sid, model: "percent", percent: "1", currency: "USD", startsOn: "2026-01-01" }), /at least one kind/);
+  await assert.rejects(deal({ school: a.sid, model: "percent", percent: "1", minimum: "9", maximum: "2", currency: "USD", types: ["fees"], startsOn: "2026-01-01" }), /smallest commission is more/);
+
+  const [cls] = await db.insert(s.classes).values({ schoolId: a.sid, name: "C", level: 1 }).returning(); const [clsB] = await db.insert(s.classes).values({ schoolId: b.sid, name: "C", level: 1 }).returning();
+  const kid = async (sid: string, classId: string) => (await db.insert(s.students).values({ schoolId: sid, admissionNo: `K${Math.random()}`, firstName: "K", lastName: "K", classId, status: "active", admittedOn: "2026-01-01" } as any).returning())[0];
+  const [sa, sb] = [await kid(a.sid, cls.id), await kid(b.sid, clsB.id)]; let n = 0;
+  const invoice = async (sid: string, studentId: string, lines: [string, number][]) => { const [i] = await db.insert(s.invoices).values({ schoolId: sid, studentId, number: `INV-N${++n}`, title: "Term", issuedOn: "2026-06-01", dueOn: "2026-06-30", total: lines.reduce((x, l) => x + l[1], 0) }).returning(); await db.insert(s.invoiceItems).values(lines.map(([category, amount]) => ({ invoiceId: i.id, label: category, amount, category }))); return i; };
+  const pay = async (sid: string, invoiceId: string, amount: number, fee?: number) => { const m = await M.reserveFee(db, { schoolId: sid, kind: "fee", provider: "lenco", phone: "260971234567", amount, currency: "USD", invoiceId, token: M.newToken(), outsideId: `L${Math.random()}` }); await M.settle(db, m.id, { paid: true, fee }); return (await db.select().from(s.momoPayments).where(eq(s.momoPayments.id, m.id)))[0]; };
+  const recs = (sid: string) => db.select().from(s.platformCommissions).where(eq(s.platformCommissions.schoolId, sid));
+
+  // School A: its own terms (2% plus 1 on school fees and exams, at least 3), not the uniform.
+  const ia = await invoice(a.sid, sa.id, [["fees", 800], ["exam", 200], ["uniform", 100]]); const m1 = await pay(a.sid, ia.id, 1100, 5);
+  await Promise.all([M.settle(db, m1.id, { paid: true }), M.settle(db, m1.id, { paid: true })]); // answered again, twice at once
+  let ra = await recs(a.sid); assert.equal(ra.length, 1, "one record for the payment, however often it is answered");
+  assert.deepEqual([ra[0].gross, ra[0].base, ra[0].commission, ra[0].schoolNet, ra[0].providerFee, ra[0].feePaidBy, ra[0].channel, ra[0].test, ra[0].online], [1100, 1000, 21, 1079, 5, "payer", "lenco", false, true]);
+  assert.equal(ra[0].agreementId, ownA.id); assert.equal((ra[0].rule as any).percent, 2, "the terms are kept with the record");
+  assert.deepEqual(ra[0].categories.map((x) => [x.type, x.base, x.commission]), [["fees", 800, 16.8], ["exam", 200, 4.2], ["uniform", 0, 0]]);
+  // School B has no agreement of its own: the one for every school (1%), and a sandbox payment owes nothing.
+  const ib = await invoice(b.sid, sb.id, [["fees", 500]]); await pay(b.sid, ib.id, 500); const rb = await recs(b.sid);
+  assert.equal(rb.length, 1); assert.equal(rb[0].commission, 5); assert.equal(rb[0].test, true); assert.equal(rb[0].rule && (rb[0].rule as any).forSchool, false); assert.ok(ra.every((x) => x.schoolId === a.sid) && rb.every((x) => x.schoolId === b.sid));
+
+  // Partial payments: each is a payment of its own, with the fixed amount and the smallest each time.
+  const ip = await invoice(a.sid, sa.id, [["fees", 1000]]); await pay(a.sid, ip.id, 300); await pay(a.sid, ip.id, 700);
+  ra = (await recs(a.sid)).filter((x) => x.invoiceId === ip.id); assert.deepEqual(ra.map((x) => x.commission).sort((x, y) => x - y), [7, 15], "300: 6 + 1 = 7; 700: 14 + 1 = 15");
+  // Money beyond the balance earns nothing.
+  const [extra] = await db.insert(s.momoPayments).values({ schoolId: a.sid, kind: "fee", provider: "lenco", phone: "x", amount: 400, currency: "USD", invoiceId: ip.id, token: M.newToken(), outsideId: "late" }).returning(); await M.settle(db, extra.id, { paid: true });
+  const late = (await recs(a.sid)).find((x) => x.momoPaymentId === extra.id)!; assert.deepEqual([late.gross, late.excess, late.base, late.commission], [400, 400, 0, 0]);
+
+  // Payments taken by hand earn nothing unless the agreement says so. A new agreement ends the old one the day before, and older records keep their terms.
+  const { today, addDays } = await import("../src/lib/format"); const T = today("UTC"), next = addDays(T, 1);
+  await assert.rejects(deal({ school: a.sid, model: "percent", percent: "1", currency: "USD", types: ["fees"], startsOn: T }), new RegExp(`Payments up to ${T} were already recorded`), "today's payments keep today's agreement");
+  const ic = await invoice(a.sid, sa.id, [["fees", 1000]]); await F.recordReceipt(a, { invoiceId: ic.id, amount: 100, method: "cash", reference: null, paidOn: T });
+  assert.equal((await recs(a.sid)).filter((x) => x.invoiceId === ic.id).length, 0, "cash: no record");
+  await deal({ school: a.sid, model: "percent", percent: "1", currency: "USD", types: ["fees"], includeManual: "on", startsOn: next });
+  assert.equal((await db.select().from(s.commissionAgreements).where(eq(s.commissionAgreements.id, ownA.id)))[0].endsOn, T, "the old one ends the day before");
+  const cash = await F.recordReceipt(a, { invoiceId: ic.id, amount: 200, method: "cash", reference: null, paidOn: addDays(next, 1) });
+  const rc = (await recs(a.sid)).find((x) => x.paymentId === cash.id)!; assert.deepEqual([rc.commission, rc.online, rc.channel], [2, false, "cash"]);
+  assert.equal((await recs(a.sid)).find((x) => x.momoPaymentId === m1.id)!.commission, 21, "the older record is untouched");
+  await assert.rejects(deal({ school: a.sid, model: "percent", percent: "3", currency: "USD", types: ["fees"], startsOn: next }), /already has commission records/);
+  await assert.rejects(K.endAgreement(db, ownA.id, T), /already ends on/); await assert.rejects(K.endAgreement(db, ownA.id, "2026-05-01"), /were already recorded under this agreement/);
+
+  // A cancelled receipt gives its commission back. The record stays, marked as reversed, and the owner's totals leave it out.
+  await F.voidReceipt(a, cash.id, "Typed twice"); const gone = (await recs(a.sid)).find((x) => x.paymentId === cash.id)!; assert.equal(gone.status, "reversed"); assert.match(gone.reverseReason!, /Typed twice/);
+  const totals = await K.commissionTotals(db, a.sid); assert.equal(totals.find((x) => x.status === "reversed")!.commission, 2);
+  assert.equal(totals.filter((x) => x.status === "owed" && !x.test).reduce((n, x) => n + x.commission, 0), 21 + 7 + 15 + 0, "what school A owes");
+  assert.equal((await db.select().from(s.platformCommissions).where(and(eq(s.platformCommissions.schoolId, a.sid), eq(s.platformCommissions.status, "owed")))).length, 4);
+});
+
+test("past payments get their commission once, under the agreement of their own day", async () => {
+  const { db, s, eq, a } = await world("omicron", "pi"); const M = await import("../src/lib/momo"); const K = await import("../src/lib/commission"); const { inArray } = await import("drizzle-orm");
+  await db.insert(s.momoAccounts).values({ schoolId: a.sid, provider: "mtn", live: true, settings: {} });
+  const [cls] = await db.insert(s.classes).values({ schoolId: a.sid, name: "C", level: 1 }).returning(); const [st] = await db.insert(s.students).values({ schoolId: a.sid, admissionNo: "O1", firstName: "O", lastName: "O", classId: cls.id, status: "active", admittedOn: "2026-01-01" } as any).returning();
+  const [inv] = await db.insert(s.invoices).values({ schoolId: a.sid, studentId: st.id, number: "INV-O1", title: "Term", issuedOn: "2025-01-01", dueOn: "2025-02-01", total: 3000, paid: 3000 }).returning(); await db.insert(s.invoiceItems).values({ invoiceId: inv.id, label: "Fees", amount: 3000 });
+  // Receipts as they were before commission was recorded: online, online then cancelled, and cash.
+  const old = async (amount: number, provider: string | null, voided = false) => { const [p] = await db.insert(s.payments).values({ schoolId: a.sid, invoiceId: inv.id, studentId: st.id, number: `RCT-O${Math.random()}`, amount, method: provider ? "mobile" : "cash", paidOn: "2025-03-01", voided, voidReason: voided ? "Refunded" : null }).returning();
+    if (provider) await db.insert(s.momoPayments).values({ schoolId: a.sid, kind: "fee", provider, status: "paid", phone: "x", amount, currency: "USD", invoiceId: inv.id, token: M.newToken(), paymentId: p.id }); return p; };
+  const ps = [await old(1000, "mtn"), await old(1000, "mtn", true), await old(1000, null)];
+  // Two agreements of this school's own, one per year: a payment of 2025 follows the 2025 one.
+  const deal = (o: Record<string, string | string[]>) => { const f = new FormData(); for (const [k, v] of Object.entries(o)) for (const x of [v].flat()) f.append(k, x); return K.saveAgreement(db, f, "Owner"); };
+  await deal({ school: a.sid, model: "percent", percent: "3", currency: "USD", types: ["fees"], startsOn: "2025-01-01" }); await deal({ school: a.sid, model: "percent", percent: "5", currency: "USD", types: ["fees"], startsOn: "2026-01-01" });
+  const mine = () => db.select().from(s.platformCommissions).where(inArray(s.platformCommissions.paymentId, ps.map((p) => p.id)));
+  assert.equal((await mine()).length, 0);
+  const [first, second] = [await K.backfillCommissions(db), await Promise.all([K.backfillCommissions(db), K.backfillCommissions(db)])];
+  assert.ok(first.made >= 2); assert.deepEqual(second.map((x) => x.made), [0, 0], "running it again, even twice at once, adds nothing");
+  const rows = await mine(); assert.equal(rows.length, 2, "the two online payments; cash is not covered"); assert.ok(rows.every((x) => x.source === "backfill" && x.commission === 30 && (x.rule as any).percent === 3), "the 2025 terms, 3%");
+  assert.equal(rows.find((x) => x.paymentId === ps[1].id)!.status, "reversed"); assert.equal(rows.find((x) => x.paymentId === ps[0].id)!.status, "owed");
+});

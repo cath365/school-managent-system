@@ -11,6 +11,7 @@ import { notify, notifyOwners, notifyRoles } from "@/lib/alerts";
 import { tellFamily } from "@/lib/family";
 import { designName } from "@/lib/papers";
 import { fromCents, toCents } from "@/lib/cents";
+import { chargeCommission } from "@/lib/commission";
 
 /** The page where a school buys this item, and sees it once it is paid. */
 export const purchasePage = (item: string) => (item.startsWith("sms-") ? "/app/sms" : item === "stamp" ? "/app/date-stamp" : "/app/certificates");
@@ -413,6 +414,7 @@ async function settleOnce(db: DB, id: string, outcome: { paid: boolean; receipt?
       await log("Received a payment", `${p.number}, ${m.currency} ${m.amount} by ${card ? "card" : "mobile money"}${m.provider === "flutterwave" ? ` through Flutterwave (the payer also paid ${m.currency} ${m.fee} fee)` : ""}`);
       const extra = excess > 0 ? `${fmtMoney(excess, m.currency)} more than ${inv.number} still owed${inv.cancelled ? " (the invoice was cancelled)" : ""}. Refund it or keep it as credit.` : null;
       if (extra) await log("Received more than was owed", `${p.number}: ${extra}`);
+      await chargeCommission(t, p, { momo: { ...m, fee: done.fee ?? m.fee } }); // what the school owes the platform for it, in the same transaction as the receipt
       const [r] = await t.update(s.momoPayments).set({ ...done, status: "paid", paymentId: p.id, ...(extra && { message: extra.slice(0, 300) }) }).where(eq(s.momoPayments.id, id)).returning(); fresh.add(r); return r;
     }
     if (m.kind === "purchase") { // the design, the stamp's three months or the SMS are the school's from now on

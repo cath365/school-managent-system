@@ -68,11 +68,17 @@ Every school has its own website at `/s/<school>`. The administrator fills it in
 
 ## Fees through Flutterwave
 
-Each school can paste its own Flutterwave secret key under **Online payments**. Parents then pay an invoice on Flutterwave's page with MTN, Airtel, Zamtel or a card, and come back to a receipt made by itself. Flutterwave's fee (asked from Flutterwave each time) is added on top, so the school gets the whole amount. The money goes straight to the school's Flutterwave account; the owner sees each school's monthly total and their 1% under **Payments**. Payments are checked with Flutterwave itself; the optional webhook (`/momo/flutterwave`) only says which payment to check. Tests: `node tests/flw-stub.mjs 54600`, start the app with `FLW_TEST_URL=http://127.0.0.1:54600`, then `node tests/flutterwave.mjs <url>`.
+Each school can paste its own Flutterwave secret key under **Online payments**. Parents then pay an invoice on Flutterwave's page with MTN, Airtel, Zamtel or a card, and come back to a receipt made by itself. Flutterwave's fee (asked from Flutterwave each time) is added on top, so the school gets the whole amount. The money goes straight to the school's Flutterwave account; the owner sees each school's monthly total and the commission owed under **Payments** (see Platform commission below). Payments are checked with Flutterwave itself; the optional webhook (`/momo/flutterwave`) only says which payment to check. Tests: `node tests/flw-stub.mjs 54600`, start the app with `FLW_TEST_URL=http://127.0.0.1:54600`, then `node tests/flutterwave.mjs <url>`.
 
 ## Fees through Lenco
 
-A school can choose **Lenco** in its mobile money settings and paste its Lenco Pay API token (a sandbox token while testing, a live one with **Real payments** ticked). The parent types an MTN, Airtel or Zamtel number on the invoice and approves the request on the phone. Lenco's fee is added on top for the parent, so the school gets the whole amount, and the fee is shown next to the payment. The money goes to the school's Lenco account; the owner sees each school's monthly total and their 1% under **Payments**. Payments are checked with Lenco itself; the optional webhook (`/momo/lenco`) only says which payment to check. Tests: `node tests/lenco-stub.mjs 54700`, start the app with `MOMO_TEST_URL=http://127.0.0.1:54700`, then `node tests/lenco.mjs <url>`.
+A school can choose **Lenco** in its mobile money settings and paste its Lenco Pay API token (a sandbox token while testing, a live one with **Real payments** ticked). The parent types an MTN, Airtel or Zamtel number on the invoice and approves the request on the phone. Lenco's fee is added on top for the parent, so the school gets the whole amount, and the fee is shown next to the payment. The money goes to the school's Lenco account; the owner sees each school's monthly total and the commission owed under **Payments** (see Platform commission below). Payments are checked with Lenco itself; the optional webhook (`/momo/lenco`) only says which payment to check. Tests: `node tests/lenco-stub.mjs 54700`, start the app with `MOMO_TEST_URL=http://127.0.0.1:54700`, then `node tests/lenco.mjs <url>`.
+
+### Platform commission
+
+School money always goes straight to the school's own account. The platform never holds it. The owner sets the platform's commission under **Commission** in the owner area: one agreement for every school, and any school can have its own. An agreement is a percentage, a fixed amount a payment, or both, with an optional smallest and largest amount a payment, for chosen kinds of charge (school fees, exams, transport and so on, set on each fee type and invoice line). An agreement starts on a day and stays in force until a newer one starts or it is ended.
+
+Every online payment (Lenco, Flutterwave, Stripe, MTN, Airtel, M-Pesa) gets exactly one commission record, worked out in whole cents under the school's agreement for that day. Payments recorded by hand count only if the agreement says so. Practice payments get none. Payments made with test keys or sandboxes are recorded but not owed. Cancelling a receipt reverses its record. Money paid beyond what the invoice still owed is marked on the invoice as paid more than owed (to refund, or keep as credit) and earns no commission. **Work out commission on past payments** adds the records for older payments once, however often it is pressed. The first agreement, 1% for every school, comes with migration 0017 and can be changed on the page.
 
 ## SMS
 
@@ -163,6 +169,7 @@ Next.js, React, TypeScript, Drizzle ORM and PostgreSQL (PGlite when running loca
 | `node tests/push.mjs http://localhost:3000` | Checks a real notification with the site closed. Opens a Chrome window |
 | `STRIPE_TEST_KEY=sk_test_... node tests/cards.mjs http://localhost:3000` | Pays fees and rent by card on Stripe's test system. The app must run with the same key in `STRIPE_SECRET_KEY`. Needs fresh demo data |
 | `node tests/momo.mjs http://localhost:3000` | Pays fees and rent by mobile money in practice mode. Needs fresh demo data |
+| `node tests/commission.mjs http://localhost:3000` | Sets commission agreements as the owner and checks the records. Run it after `tests/lenco.mjs` on the same data |
 | `node tests/crawl.mjs http://localhost:3000 [role] [phone]` | Opens every page as every role in Chrome |
 
 Most record screens come from one list, `src/lib/resources.ts`. Add a record type there and it gets its list, form, search and export. Every table has a `school_id`, and every query must use it.

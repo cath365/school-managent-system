@@ -33,8 +33,8 @@ await go(inv); ok("the webhook records a payment the parent didn't come back fro
 // A parent sees it too
 const par = await login("parent@demo.local"); await par.goto(base + "/app/invoices", { waitUntil: "networkidle" }); const ph = await par.locator("main a[href^='/app/invoices/']").evaluateAll((a) => a.map((x) => x.getAttribute("href")).filter((h) => /[0-9a-f-]{36}$/.test(h)));
 let seen = false; for (const h of ph.slice(0, 10)) { await par.goto(base + h, { waitUntil: "networkidle" }); if (await par.locator("#pay-online").count()) { seen = true; break; } } ok("parents can pay their child's fees this way", seen);
-// The owner sees the 1%
-const own = await login("owner@demo.local"); await own.goto(base + "/platform/payments", { waitUntil: "networkidle" }); const share = await own.locator("#fee-share tbody").innerText(); ok("the owner sees each school's online fees and 1%", /Greenhill/.test(share) && /\b120\b/.test(share) && /1\.20/.test(share), share);
+// The owner sees the commission, 1% under the agreement the database starts with
+const own = await login("owner@demo.local"); await own.goto(base + "/platform/payments", { waitUntil: "networkidle" }); const share = await own.locator("#fee-share tbody").innerText(); ok("the owner sees each school's online fees and the commission (1% to start with)", /Greenhill/.test(share) && /\b120\b/.test(share) && /1\.20/.test(share), share);
 // Switching it off
 await go("/app/mobile-money"); await p.check("#flutterwave [name=remove]"); await p.getByRole("button", { name: "Save Flutterwave settings" }).click(); await p.locator("#flutterwave .note.good").waitFor(); await go(inv); ok("switched off, invoices no longer offer it", await p.locator("#pay-online").count() === 0);
 await b.close(); console.log(bad ? `${bad} problems` : "Everything worked"); process.exit(bad ? 1 : 0);
