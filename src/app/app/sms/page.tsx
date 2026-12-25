@@ -1,4 +1,4 @@
-import { and, desc, eq, like } from "drizzle-orm";
+import { and, desc, eq, like, ne } from "drizzle-orm";
 import { s } from "@/db";
 import { buyDesign } from "@/app/actions/designs";
 import { payPurchaseByCard, payPurchaseByPhone } from "@/app/actions/momo";
@@ -12,12 +12,12 @@ import { requireSchool } from "@/lib/core";
 import { fmtMoment, fmtMoney } from "@/lib/format";
 import { PROVIDERS, ownerAccounts, type Provider } from "@/lib/momo";
 import { guard } from "@/lib/nav";
-import { smsAuto, smsFamilies, smsLeft, smsMode, staffPhones } from "@/lib/sms";
+import { OWNER, smsAuto, smsFamilies, smsLeft, smsMode, staffPhones } from "@/lib/sms";
 import { SMS_PACKS, smsPrices } from "@/lib/sms-count";
 export const metadata = { title: "SMS" };
 export default async function Sms({ searchParams }: { searchParams: Promise<{ to?: string }> }) {
   const ctx = await requireSchool(guard("sms")); const { t, db, sid } = ctx; const q = await searchParams; const admin = ctx.role === "admin"; const mode = smsMode();
-  const [left, families, staff, classes, log, [waiting], accounts] = await Promise.all([smsLeft(db, sid), smsFamilies(ctx), staffPhones(ctx), db.select({ id: s.classes.id, name: s.classes.name }).from(s.classes).where(eq(s.classes.schoolId, sid)).orderBy(s.classes.level, s.classes.name), db.select().from(s.smsMessages).where(eq(s.smsMessages.schoolId, sid)).orderBy(desc(s.smsMessages.createdAt)).limit(40), db.select({ item: s.designPurchases.item }).from(s.designPurchases).where(and(eq(s.designPurchases.schoolId, sid), eq(s.designPurchases.status, "pending"), like(s.designPurchases.item, "sms-%"))), ownerAccounts(db)]);
+  const [left, families, staff, classes, log, [waiting], accounts] = await Promise.all([smsLeft(db, sid), smsFamilies(ctx), staffPhones(ctx), db.select({ id: s.classes.id, name: s.classes.name }).from(s.classes).where(eq(s.classes.schoolId, sid)).orderBy(s.classes.level, s.classes.name), db.select().from(s.smsMessages).where(and(eq(s.smsMessages.schoolId, sid), ne(s.smsMessages.kind, OWNER))).orderBy(desc(s.smsMessages.createdAt)).limit(40), db.select({ item: s.designPurchases.item }).from(s.designPurchases).where(and(eq(s.designPurchases.schoolId, sid), eq(s.designPurchases.status, "pending"), like(s.designPurchases.item, "sms-%"))), ownerAccounts(db)]);
   const packs = SMS_PACKS.map((n) => `sms-${n}`); const now = admin ? await payNowFor(ctx, packs) : null; const direct = !!now && !waiting && (now.networks.length > 0 || now.card); const nw = payNowWords(t);
   const has = (p: { phone: string | null }) => !!p.phone; const groups = [{ id: "parents", label: t("All parents"), n: families.filter(has).length }, { id: "owing", label: t("Parents who still owe fees"), n: families.filter((p) => has(p) && p.balance > 0.004).length }, ...classes.map((c) => ({ id: `class:${c.id}`, label: `${t("Parents of")} ${c.name}`, n: families.filter((p) => has(p) && p.classes.has(c.id)).length })), { id: "staff", label: t("All staff"), n: staff.filter(has).length }];
   const owing = q.to === "owing"; const prices = smsPrices(ctx.platform.designPrices.sms, ctx.platform.currency); const auto = smsAuto(ctx.school.sms); const pay = accounts.filter((a) => a.numbers);

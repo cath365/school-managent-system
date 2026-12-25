@@ -1,10 +1,11 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { after } from "next/server";
-import { and, eq, inArray, like, sql } from "drizzle-orm";
+import { and, eq, inArray, like, ne, sql } from "drizzle-orm";
 import { s, type DB } from "@/db";
 import { UserError } from "./core";
 import { smsNumber, smsParts } from "./sms-count";
+import { freeTrial, rentState } from "./access";
 
 /* Text messages to parents and staff, sent through Zambox (zambox.zambrite.com), which reaches MTN, Airtel and Zamtel.
    The owner has one Zambox account (ZAMBOX_API_KEY, and ZAMBOX_SENDER once a sender name is approved). Schools buy
@@ -23,10 +24,12 @@ const endpoint = () => `${(!process.env.DATABASE_URL && process.env.SMS_TEST_URL
 /** "live": real messages. "practice": recorded but not sent (only on a computer, never online). "off": not set up. */
 export const smsMode = () => (key() ? "live" : process.env.DATABASE_URL ? "off" : "practice");
 
-/** What a school has left: bundles bought minus every part not refused. */
+/** Messages the owner sends to a school. The owner pays Zambox for them, so they never use up the school's own SMS. */
+export const OWNER = "owner";
+/** What a school has left: bundles bought minus every part not refused, leaving out the owner's messages to it. */
 export async function smsLeft(db: DB, sid: string) {
   const [[b], [u]] = await Promise.all([db.select({ n: sql<number>`coalesce(sum(substring(${s.designPurchases.item} from 5)::int), 0)::int` }).from(s.designPurchases).where(and(eq(s.designPurchases.schoolId, sid), eq(s.designPurchases.status, "approved"), like(s.designPurchases.item, "sms-%"))),
-    db.select({ n: sql<number>`coalesce(sum(${s.smsMessages.parts}), 0)::int` }).from(s.smsMessages).where(and(eq(s.smsMessages.schoolId, sid), sql`${s.smsMessages.status} <> 'failed'`))]);
+    db.select({ n: sql<number>`coalesce(sum(${s.smsMessages.parts}), 0)::int` }).from(s.smsMessages).where(and(eq(s.smsMessages.schoolId, sid), sql`${s.smsMessages.status} <> 'failed'`, ne(s.smsMessages.kind, OWNER)))]);
   return b.n - u.n;
 }
 
@@ -49,6 +52,19 @@ export async function sendSms(db: DB, school: { id: string; country: string | nu
   const go = saved.filter((r) => r.status === "queued").map((r) => ({ ...r, body: real.get(r.id) ?? r.body })); if (go.length) { try { after(() => deliver(db, go)); } catch { await deliver(db, go); } }
   return saved.length;
 }
+/** The owner's own messages to schools, one per school's phone. Paid from the owner's Zambox wallet, not from a school's SMS, and kept out of the school's list. */
+export async function sendOwnerSms(db: DB, list: { school: { id: string; phone: string | null; country: string | null }; body: string }[], by: string) {
+  const mode = smsMode(); if (mode === "off") throw new UserError("Sending SMS isn't switched on: put your Zambox key in ZAMBOX_API_KEY on Vercel and redeploy.");
+  const seen = new Set<string>(); const rows = list.flatMap(({ school, body }) => { const to = smsNumber(school.phone, school.country); const text = body.trim().slice(0, 918); if (!to || !text || seen.has(to)) return []; seen.add(to); return [{ schoolId: school.id, to, body: text, parts: smsParts(text), kind: OWNER, userName: by, status: mode === "live" ? "queued" : "practice" }]; });
+  if (!rows.length) throw new UserError("None of these schools has a phone number that can receive SMS.");
+  const saved = await db.insert(s.smsMessages).values(rows).returning({ id: s.smsMessages.id, to: s.smsMessages.to, body: s.smsMessages.body, status: s.smsMessages.status });
+  const go = saved.filter((r) => r.status === "queued"); if (go.length) { try { after(() => deliver(db, go)); } catch { await deliver(db, go); } }
+  return { sent: saved.length, skipped: list.length - saved.length };
+}
+/** Who the owner can text: every school that isn't suspended, those on a free trial, those that pay, or one school. */
+export const pickSchools = <T extends { id: string; trialEndsAt: Date; paidUntil: Date | null; suspendedAt: Date | null }>(rows: T[], to: string, graceDays: number, now = new Date()) =>
+  rows.filter((x) => { const r = rentState(x, graceDays, now); if (to.startsWith("school:")) return x.id === to.slice(7); if (r.state === "suspended") return false; return to === "all" || (to === "trial" ? freeTrial(r) : to === "paying" && r.paid && r.open); });
+
 /** Hands the messages to Zambox, a few at a time. A refused message gives its credit back. */
 async function deliver(db: DB, list: { id: string; to: string; body: string }[]) {
   const k = key(); if (!k) return; let i = 0;

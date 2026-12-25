@@ -395,6 +395,22 @@ test("a login sent by SMS reaches the phone, and the list of sent messages hides
   assert.equal(row.body, "Login: kid@a Password: ******"); assert.ok(!JSON.stringify(row).includes("Secret-123"), "the password is kept nowhere"); assert.equal(row.status, "sent"); assert.equal(row.outsideId, "msg_1");
 });
 
+test("the owner texts schools from the owner's own wallet, and it never uses up a school's SMS", async (t) => {
+  const http = await import("node:http"); const got: any[] = [];
+  const server = http.createServer((req, res) => { let raw = ""; req.on("data", (c) => (raw += c)); req.on("end", () => { got.push(JSON.parse(raw)); res.writeHead(201, { "Content-Type": "application/json" }); res.end(JSON.stringify({ id: `own_${got.length}` })); }); });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok)); t.after(() => { server.close(); delete process.env.ZAMBOX_API_KEY; delete process.env.SMS_TEST_URL; });
+  process.env.SMS_TEST_URL = `http://127.0.0.1:${(server.address() as any).port}`; process.env.ZAMBOX_API_KEY = "omk_test_owner";
+  const { db, s, eq, a, b } = await world("phi", "chi"); const { sendOwnerSms, pickSchools, smsLeft } = await import("../src/lib/sms"); const { fillSms } = await import("../src/lib/sms-count");
+  await db.update(s.schools).set({ phone: "0971 111 222", country: "Zambia" }).where(eq(s.schools.id, a.sid)); await db.update(s.schools).set({ phone: null }).where(eq(s.schools.id, b.sid));
+  const day = 86_400_000, now = new Date(); const rows = [{ id: "t", trialEndsAt: new Date(+now + day), paidUntil: null, suspendedAt: null }, { id: "p", trialEndsAt: new Date(+now - 9 * day), paidUntil: new Date(+now + 9 * day), suspendedAt: null }, { id: "x", trialEndsAt: new Date(+now + day), paidUntil: null, suspendedAt: new Date() }];
+  assert.deepEqual(pickSchools(rows, "all", 7, now).map((r) => r.id), ["t", "p"], "a suspended school is left out"); assert.deepEqual(pickSchools(rows, "trial", 7, now).map((r) => r.id), ["t"]); assert.deepEqual(pickSchools(rows, "paying", 7, now).map((r) => r.id), ["p"]); assert.deepEqual(pickSchools(rows, "school:x", 7, now).map((r) => r.id), ["x"], "one school chosen by name is reached");
+  const schools = await db.select().from(s.schools).where(eq(s.schools.id, a.sid)).then(async (r) => [...r, ...(await db.select().from(s.schools).where(eq(s.schools.id, b.sid)))]);
+  const r = await sendOwnerSms(db, schools.map((x) => ({ school: x, body: fillSms("Merry Christmas, {school}!", { school: x.name }) })), "Owner");
+  assert.deepEqual(r, { sent: 1, skipped: 1 }, "the school without a phone number is skipped"); assert.equal(got.length, 1); assert.equal(got[0].to, "+260971111222"); assert.equal(got[0].body, `Merry Christmas, ${schools[0].name}!`);
+  const [row] = await db.select().from(s.smsMessages).where(eq(s.smsMessages.schoolId, a.sid)); assert.equal(row.kind, "owner"); assert.equal(row.status, "sent"); assert.equal(row.outsideId, "own_1");
+  assert.equal(await smsLeft(db, a.sid), 0, "the school's own SMS are untouched, not below zero");
+});
+
 test("a Zambox key pasted with Bearer, quotes or spaces still works, and the owner sees only its shape", async () => {
   const { cleanSetting, zamboxKeyShape } = await import("../src/lib/sms");
   for (const x of ["omk_abc123", " omk_abc123\n", '"omk_abc123"', "'omk_abc123'", "Bearer omk_abc123", "bearer  omk_abc123", "Authorization: Bearer omk_abc123", '"Bearer omk_abc123"']) assert.equal(cleanSetting(x), "omk_abc123", JSON.stringify(x));
