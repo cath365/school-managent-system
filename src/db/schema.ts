@@ -495,7 +495,10 @@ export const platformCommissions = pgTable("platform_commissions", {
   reversedAt: timestamp("reversed_at", { withTimezone: true }), reverseReason: text("reverse_reason"),
   source: text("source").notNull().default("live"), // live: made with the receipt; backfill: worked out later for an older receipt
   note: text("note"),
-}, (t) => [uniqueIndex("platform_commissions_payment_uq").on(t.paymentId), index("platform_commissions_school_idx").on(t.schoolId, t.paidOn), index("platform_commissions_day_idx").on(t.paidOn)]);
+  // Monthly statements: the first statement that billed it, and what has been billed for it so far (earned, as it stood then). A later change shows as an adjustment.
+  statementId: uuid("statement_id").references(() => commissionStatements.id, { onDelete: "set null" }), billed: money("billed").notNull().default(0),
+  settledAt: timestamp("settled_at", { withTimezone: true }),
+}, (t) => [uniqueIndex("platform_commissions_payment_uq").on(t.paymentId), index("platform_commissions_school_idx").on(t.schoolId, t.paidOn), index("platform_commissions_day_idx").on(t.paidOn), index("platform_commissions_statement_idx").on(t.statementId)]);
 
 /* -------------------------------------------------------------------------- hr */
 
@@ -657,7 +660,7 @@ export const momoAccounts = pgTable("momo_accounts", {
 /** A request sent to a payer's phone, or a payment a parent reported with its transaction code. */
 export const momoPayments = pgTable("momo_payments", {
   ...base(),
-  kind: text("kind").notNull(), // fee | rent | purchase (a design, the date stamp or SMS, bought from the owner)
+  kind: text("kind").notNull(), // fee | rent | purchase (a design, the date stamp or SMS, bought from the owner) | statement (the platform's monthly commission statement)
   provider: text("provider").notNull(), // practice | lenco | mpesa | mtn | airtel | manual | stripe (card) | flutterwave
   status: text("status").notNull().default("waiting"), // waiting | paid | failed
   phone: text("phone").notNull(),
@@ -669,6 +672,7 @@ export const momoPayments = pgTable("momo_payments", {
   planId: uuid("plan_id").references(() => plans.id, { onDelete: "set null" }),
   cycle: text("cycle"),
   item: text("item"), // what a purchase is for, as in design_purchases.item
+  statementId: uuid("statement_id").references(() => commissionStatements.id, { onDelete: "no action" }), // what a statement payment pays
   outsideId: text("outside_id"), // the provider's id for the request
   receipt: text("receipt"), // the provider's transaction number
   message: text("message"),
@@ -836,3 +840,31 @@ export const budgets = pgTable("budgets", {
   departmentId: uuid("department_id").references(() => departments.id, { onDelete: "set null" }),
   startsOn: date("starts_on").notNull(), endsOn: date("ends_on").notNull(), amount: money("amount").notNull(), notes: text("notes"),
 }, (t) => [...bySchool("budgets")(t), check("budgets_amount_ck", sql`${t.amount} >= 0`), check("budgets_dates_ck", sql`${t.endsOn} >= ${t.startsOn}`)]);
+
+/* ------------------------------------------------------------------ monthly statements */
+
+/** What a school owes the platform for one month's commission, in one currency. Lines say what it is made of; payments settle it. */
+export const commissionStatements = pgTable("commission_statements", {
+  ...base(), number: text("number").notNull(), month: text("month").notNull(), currency: text("currency").notNull(), // month: YYYY-MM
+  periodTo: date("period_to").notNull(), issuedOn: date("issued_on").notNull(), dueOn: date("due_on").notNull(),
+  charges: money("charges").notNull().default(0), adjustments: money("adjustments").notNull().default(0), credit: money("credit").notNull().default(0), // credit: brought from an earlier statement, below 0
+  total: money("total").notNull(), paid: money("paid").notNull().default(0), payments: integer("payments").notNull().default(0), // payments: how many school payments it bills
+  status: text("status").notNull().default("issued"), // issued | settled | cancelled
+  settledAt: timestamp("settled_at", { withTimezone: true }), carriedTo: uuid("carried_to"), // the statement a credit from this one was taken to
+  issuedBy: text("issued_by").notNull(), note: text("note"),
+  cancelledAt: timestamp("cancelled_at", { withTimezone: true }), cancelledBy: text("cancelled_by"), cancelReason: text("cancel_reason"),
+}, (t) => [uniqueIndex("commission_statements_no_uq").on(t.schoolId, t.number), uniqueIndex("commission_statements_month_uq").on(t.schoolId, t.month, t.currency).where(sql`status <> 'cancelled'`), index("commission_statements_school_idx").on(t.schoolId, t.createdAt)]);
+export const statementLines = pgTable("statement_lines", {
+  id: id(), statementId: uuid("statement_id").notNull().references(() => commissionStatements.id, { onDelete: "cascade" }),
+  commissionId: uuid("commission_id").references(() => platformCommissions.id, { onDelete: "set null" }), // none for a credit brought forward
+  kind: text("kind").notNull(), // charge | adjustment | credit
+  amount: money("amount").notNull(), before: money("before").notNull().default(0), // before: what had been billed for it, so cancelling puts it back
+  paidOn: date("paid_on"), detail: text("detail").notNull(),
+}, (t) => [index("statement_lines_statement_idx").on(t.statementId), index("statement_lines_commission_idx").on(t.commissionId)]);
+export const statementPayments = pgTable("statement_payments", {
+  ...base(), statementId: uuid("statement_id").notNull().references(() => commissionStatements.id, { onDelete: "cascade" }),
+  amount: money("amount").notNull(), currency: text("currency").notNull(), method: text("method").notNull(), reference: text("reference"), paidOn: date("paid_on").notNull(),
+  source: text("source").notNull(), // owner: recorded by the platform owner | school: reported by the school, to be checked | online: confirmed by the payment service
+  status: text("status").notNull().default("approved"), // pending | approved | rejected | cancelled
+  momoPaymentId: uuid("momo_payment_id"), userName: text("user_name"), decidedBy: text("decided_by"), decidedAt: timestamp("decided_at", { withTimezone: true }), note: text("note"),
+}, (t) => [index("statement_payments_statement_idx").on(t.statementId), index("statement_payments_school_idx").on(t.schoolId, t.status), uniqueIndex("statement_payments_momo_uq").on(t.momoPaymentId)]);

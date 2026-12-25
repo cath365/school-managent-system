@@ -51,6 +51,7 @@ export const PAGES: Record<string, Page> = {
   "date-stamp": { label: "Date stamp", roles: ["admin"] },
   settings: { label: "School settings", roles: ["admin"] },
   subscription: { label: "Subscription", roles: ["admin"] },
+  statements: { label: "Platform statements", roles: ["admin", "accountant"] },
   support: { label: "Get help", roles: ["admin"] },
 };
 const GROUPS: [string, string, string[]][] = [
@@ -73,7 +74,7 @@ const GROUPS: [string, string, string[]][] = [
   ["Communication", "communication", ["notices", "messages", "sms", "calendar", "events", "media"]],
   ["School website", "website", ["website", "website-visitors"]],
   ["Reports", "reports", ["reports"]],
-  ["Settings", "settings", ["settings", "date-stamp", "users", "subscription", "support", "activity"]],
+  ["Settings", "settings", ["settings", "date-stamp", "users", "subscription", "statements", "support", "activity"]],
 ];
 type Item = { href: string; label: string; locked?: Module };
 /** The menu. With showLocked, parts the school's plan leaves out are listed too, and lead to a page that says which plans have them. */

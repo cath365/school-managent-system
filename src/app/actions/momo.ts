@@ -33,11 +33,11 @@ function checkCurrency(a: Account, currency: string) {
 }
 
 /** Sends the request to the phone and keeps a record of it. If the service refuses, the record shows why. */
-async function send(ctx: Pick<Ctx, "db" | "sid" | "user">, a: Account, v: { kind: "fee" | "rent" | "purchase"; phone: string; amount: number; currency: string; invoiceId?: string; planId?: string; cycle?: string; item?: string; reference: string; about: string }) {
+async function send(ctx: Pick<Ctx, "db" | "sid" | "user">, a: Account, v: { kind: "fee" | "rent" | "purchase" | "statement"; phone: string; amount: number; currency: string; invoiceId?: string; planId?: string; cycle?: string; item?: string; statementId?: string; reference: string; about: string }) {
   if (!(await underLimit(`momo:${ctx.user.id}`, 6, 10))) throw new UserError("Too many payment requests in a short time. Please wait a few minutes.");
   if (a.provider === "mpesa" && !Number.isInteger(v.amount)) throw new UserError("M-Pesa takes whole amounts only. Leave out the cents.");
   const phone = payerPhone(a, v.phone); const token = newToken();
-  const row = { schoolId: ctx.sid, kind: v.kind, provider: a.provider, phone, amount: v.amount, currency: v.currency, invoiceId: v.invoiceId, planId: v.planId, cycle: v.cycle, item: v.item, token, userId: ctx.user.id, userName: ctx.user.name };
+  const row = { schoolId: ctx.sid, kind: v.kind, provider: a.provider, phone, amount: v.amount, currency: v.currency, invoiceId: v.invoiceId, planId: v.planId, cycle: v.cycle, item: v.item, statementId: v.statementId, token, userId: ctx.user.id, userName: ctx.user.name };
   const m = v.invoiceId ? await reserveFee(ctx.db, { ...row, invoiceId: v.invoiceId }) : (await ctx.db.insert(s.momoPayments).values(row).returning())[0];
   try {
     const outsideId = await startRequest(a, { phone, amount: v.amount, currency: v.currency, reference: v.reference, about: v.about, callback: await callbackUrl(token) });
@@ -270,4 +270,21 @@ export const answerPractice = action(async (f) => {
   const yes = str(f, "answer", 10) === "pay";
   await settle(ctx.db, m.id, { paid: yes, receipt: yes ? m.outsideId : null, message: yes ? null : "The payer turned the request down." });
   done(); return { ok: yes ? "Paid." : "Turned down." };
+});
+
+/** The school pays a platform statement from its phone, to the platform's own account. The statement counts as paid only once the service confirms it. */
+export const payStatementByPhone = action(async (f) => {
+  const ctx = await requireSchool({ roles: ["admin"], evenIfClosed: true });
+  if (ctx.supportBy) throw new UserError("Payments can't be sent during a support visit. Record it from the platform instead.");
+  const id = str(f, "statement", 40); const [st] = isUuid(id) ? await ctx.db.select().from(s.commissionStatements).where(and(eq(s.commissionStatements.id, id), eq(s.commissionStatements.schoolId, ctx.sid))) : [];
+  if (!st || st.status === "cancelled") throw new UserError("This statement no longer exists.");
+  const left = fromCents(toCents(st.total) - toCents(st.paid)); if (st.status === "settled" || left <= 0) throw new UserError(`${st.number} is already paid.`);
+  const offered = rentAccounts(await ownerAccounts(ctx.db), st.currency); if (!offered.length) throw new UserError("Paying by phone is not available for this statement. Use the payment details instead.");
+  const network = str(f, "network", 20); const a = offered.find((x) => x.provider === network) ?? (offered.length === 1 && !network ? offered[0] : null); if (!a) throw new UserError("Choose a mobile money service.");
+  checkCurrency(a, st.currency);
+  const [wait] = await ctx.db.select({ id: s.momoPayments.id }).from(s.momoPayments).where(and(eq(s.momoPayments.statementId, st.id), eq(s.momoPayments.status, "waiting"))).limit(1);
+  if (wait) throw new UserError("A payment request for this statement is already waiting. Answer it on the phone, or wait for it to end.");
+  await send(ctx, a, { kind: "statement", phone: str(f, "phone", 30), amount: left, currency: st.currency, statementId: st.id, reference: st.number, about: `${st.number} ${st.month}` });
+  revalidatePath(`/app/statements/${st.id}`);
+  return { ok: a.provider === "practice" ? "Practice request made. Answer it below as if you were the phone." : "Request sent. Check the phone and enter your PIN. The statement is marked paid as soon as the payment goes through." };
 });

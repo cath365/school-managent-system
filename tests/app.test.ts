@@ -1022,3 +1022,69 @@ test("the proprietor's figures take refunds off the fees, as the ledger does, an
   const act = await P.activity({ ...a, role: "proprietor" }, { kind: "receipt" }); assert.ok(act.rows.length && act.rows.every((y) => y.href === null));
   assert.ok((await P.activity(a, { kind: "receipt" })).rows.every((y) => y.href?.startsWith("/app/receipts/")));
 });
+
+test("monthly statements bill each payment once, carry later changes and credit forward, and settle only on confirmed money", async () => {
+  const { db, s, eq, a, b, M, T, invoice, paid, inv } = await refundWorld("gimel", "daleth"); const St = await import("../src/lib/statements"); const Rf = await import("../src/lib/refunds"); const F = await import("../src/lib/fees"); const R = await import("../src/lib/revenue");
+  const { addDays, today } = await import("../src/lib/format"); const { and, inArray } = await import("drizzle-orm"); const owner = { id: a.user.id, name: "Owner" }; const now = today(St.ZONE); const due = addDays(now, 14);
+  const m1 = St.lastMonth(now), m0 = St.lastMonth(`${m1}-01`); const day = (m: string, d: number) => `${m}-${String(d).padStart(2, "0")}`;
+  const rec = async (pid: string) => (await db.select().from(s.platformCommissions).where(eq(s.platformCommissions.paymentId, pid)))[0];
+  const back = async (m: { paymentId: string | null }, d: string) => { await db.update(s.payments).set({ paidOn: d }).where(eq(s.payments.id, m.paymentId!)); await db.update(s.platformCommissions).set({ paidOn: d }).where(eq(s.platformCommissions.paymentId, m.paymentId!)); return m.paymentId!; };
+  // Two months ago: 1000 (2% + 1 = 21) and 500 (11). School b's payments are sandbox ones: never billed.
+  const p1 = await back(await paid((await invoice(1000)).id, 1000), day(m0, 5)), p2 = await back(await paid((await invoice(500)).id, 500), day(m0, 20));
+  const [clsB] = await db.insert(s.classes).values({ schoolId: b.sid, name: "C", level: 1 }).returning(); const [kb] = await db.insert(s.students).values({ schoolId: b.sid, admissionNo: "SB1", firstName: "B", lastName: "B", classId: clsB.id, status: "active", admittedOn: "2026-01-01" } as any).returning();
+  const [ib] = await db.insert(s.invoices).values({ schoolId: b.sid, studentId: kb.id, number: "INV-SB1", title: "Term", issuedOn: "2026-06-01", dueOn: "2026-06-30", total: 400 }).returning(); await db.insert(s.invoiceItems).values({ invoiceId: ib.id, label: "Fees", amount: 400, category: "fees" });
+  const mb = await M.reserveFee(db, { schoolId: b.sid, kind: "fee", provider: "lenco", phone: "260971234567", amount: 400, currency: "USD", invoiceId: ib.id, token: M.newToken(), outsideId: "SB" }); await M.settle(db, mb.id, { paid: true });
+  assert.equal((await db.select().from(s.platformCommissions).where(eq(s.platformCommissions.schoolId, b.sid)))[0].test, true);
+
+  await assert.rejects(St.issueStatement(db, { schoolId: a.sid, month: now.slice(0, 7), currency: "USD", dueOn: due, by: owner }), /once it has ended/);
+  await assert.rejects(St.issueStatement(db, { schoolId: a.sid, month: m0, currency: "USD", dueOn: "2020-01-01", by: owner }), /due date/);
+  let run = await St.issueMonth(db, { month: m0, schoolId: null, dueOn: due, by: owner }); // other tests' schools are in this database too
+  assert.equal(run.made.filter((x) => x.schoolId === a.sid).length, 1); assert.equal(run.made.filter((x) => x.schoolId === b.sid).length, 0, "school b has nothing to bill");
+  const A = run.made.find((x) => x.schoolId === a.sid)!; assert.deepEqual([A.schoolId, A.charges, A.total, A.payments, A.status, A.number], [a.sid, 32, 32, 2, "issued", "STM-0001"]);
+  assert.deepEqual([(await rec(p1)).billed, (await rec(p2)).billed, (await rec(p1)).statementId], [21, 11, A.id]);
+  assert.ok((await db.select().from(s.alerts).where(and(eq(s.alerts.schoolId, a.sid), eq(s.alerts.kind, "statement")))).length > 0, "the school is told");
+  run = await St.issueMonth(db, { month: m0, schoolId: a.sid, dueOn: due, by: owner }); assert.deepEqual([run.made.length, run.skipped.length], [0, 0], "nothing new to bill");
+  await assert.rejects(St.issueStatement(db, { schoolId: a.sid, month: m0, currency: "USD", dueOn: due, by: owner }), /already has a statement for/);
+  assert.equal(await St.statementView(db, A.id, b.sid), null, "another school can't open it");
+
+  // Paying: the owner records part, the school reports the rest, and money confirmed online settles it. Reported money that also came is credit.
+  await assert.rejects(St.recordPayment(db, { statementId: A.id, amount: 33, method: "bank", reference: null, paidOn: now, by: owner }), /At most USD 32/);
+  let st = await St.recordPayment(db, { statementId: A.id, amount: 12, method: "bank", reference: "BNK1", paidOn: now, by: owner }); assert.deepEqual([st.paid, st.status], [12, "issued"]);
+  assert.equal((await rec(p1)).status, "owed", "not settled until paid in full");
+  await assert.rejects(St.reportPayment(db, { schoolId: a.sid, statementId: A.id, amount: 20, method: "mobile", reference: " ", paidOn: now, by: a.user }), /transaction or slip number/);
+  await assert.rejects(St.reportPayment(db, { schoolId: b.sid, statementId: A.id, amount: 20, method: "mobile", reference: "X", paidOn: now, by: b.user }), /no longer exists/);
+  const told = await St.reportPayment(db, { schoolId: a.sid, statementId: A.id, amount: 20, method: "mobile", reference: "MTN9", paidOn: now, by: a.user });
+  assert.equal((await St.statementView(db, A.id))!.st.paid, 12, "a reported payment doesn't count until checked");
+  const [mo] = await db.insert(s.momoPayments).values({ schoolId: a.sid, kind: "statement", provider: "practice", phone: "260971234567", amount: 20, currency: "USD", statementId: A.id, token: M.newToken(), outsideId: "PR1" }).returning();
+  await Promise.all([M.settle(db, mo.id, { paid: true }), M.settle(db, mo.id, { paid: true })]);
+  st = (await St.statementView(db, A.id))!.st; assert.deepEqual([st.paid, st.status], [32, "settled"], "paid once, however often it is answered");
+  assert.deepEqual([(await rec(p1)).status, (await rec(p2)).status], ["settled", "settled"]); assert.ok((await rec(p1)).settledAt);
+  await assert.rejects(St.decidePayment(db, { paymentId: told.id, approve: false, note: "", by: owner }), /Say why/);
+  const r = await St.decidePayment(db, { paymentId: told.id, approve: true, note: "", by: owner }); assert.deepEqual([r.st.paid, St.leftCents(r.st)], [52, -2000], "20 more than was asked: credit");
+  await assert.rejects(St.decidePayment(db, { paymentId: told.id, approve: true, note: "", by: owner }), /already answered/);
+  const fl = { ...R.readFilters({ from: day(m0, 1), to: St.monthEnd(m0), currency: "USD" }), school: a.sid }; let t = await R.summary(db, fl); assert.deepEqual([t.settled, t.owed], [32, 0], "the revenue page shows it settled");
+
+  // After it was settled: half of the 1000 is refunded, and the 500 receipt is cancelled. Last month: a new payment of 300 (7).
+  await Rf.recordRefund(a, { paymentId: p1, amount: 500, method: "mobile", reference: null, refundedOn: T, reason: "Left the school", token: M.newToken() });
+  await F.voidReceipt(a, p2, "Paid by mistake"); assert.equal((await rec(p2)).status, "reversed", "a settled record is reversed too");
+  const p3 = await back(await paid((await invoice(300)).id, 300), day(m1, 3));
+  const both = await Promise.allSettled([St.issueStatement(db, { schoolId: a.sid, month: m1, currency: "USD", dueOn: due, by: owner }), St.issueStatement(db, { schoolId: a.sid, month: m1, currency: "USD", dueOn: due, by: owner })]);
+  assert.equal(both.filter((x) => x.status === "fulfilled").length, 1, "two at once make one"); const B = (both.find((x) => x.status === "fulfilled") as PromiseFulfilledResult<any>).value;
+  assert.deepEqual([B.charges, B.adjustments, B.credit, B.total, B.status, B.payments], [7, -21.5, -20, -34.5, "settled", 1], "7 new; 10.50 and 11 given back; 20 credit");
+  const lines = (await St.statementView(db, B.id))!.lines; assert.deepEqual(lines.map((l) => [l.kind, l.amount]), [["charge", 7], ["adjustment", -10.5], ["adjustment", -11], ["credit", -20]]);
+  assert.deepEqual([(await rec(p1)).billed, (await rec(p2)).billed, (await rec(p3)).status], [10.5, 0, "settled"]);
+  assert.equal((await St.statementView(db, A.id))!.st.carriedTo, B.id);
+  await assert.rejects(St.issueStatement(db, { schoolId: a.sid, month: m0, currency: "USD", dueOn: due, by: owner }), /already has a statement/);
+
+  // Cancelling: not the earlier one while the later one stands, nor a payment whose credit was taken; the later one puts everything back as it was.
+  await assert.rejects(St.cancelStatement(db, { statementId: A.id, why: "x", by: owner }), /Payments were recorded/);
+  const ownerPay = (await St.statementView(db, A.id))!.pays.find((p) => p.source === "owner")!;
+  await assert.rejects(St.cancelPayment(db, { paymentId: ownerPay.id, why: "Typed twice", by: owner }), /already taken to STM-0002/);
+  await assert.rejects(St.cancelStatement(db, { statementId: B.id, why: "", by: owner }), /Say why/);
+  await St.cancelStatement(db, { statementId: B.id, why: "Wrong month", by: owner });
+  assert.deepEqual([(await rec(p1)).billed, (await rec(p2)).billed, (await rec(p3)).statementId, (await rec(p3)).status, (await St.statementView(db, A.id))!.st.carriedTo], [21, 11, null, "owed", null]);
+  const B2 = await St.issueStatement(db, { schoolId: a.sid, month: m1, currency: "USD", dueOn: due, by: owner }); assert.deepEqual([B2!.total, B2!.number], [-34.5, "STM-0003"], "made again, the same");
+  t = await R.summary(db, { ...fl, from: day(m0, 1), to: St.monthEnd(m1) }); assert.deepEqual([t.settled, t.owed, t.net], [17.5, 0, 17.5], "10.50 kept on the 1000, 7 on the 300");
+  assert.equal((await St.statementList(db, { schoolId: b.sid })).length, 0); assert.equal((await St.openBalances(db, a.sid)).length, 0, "nothing open");
+  void inv; void inArray;
+});

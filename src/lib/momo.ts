@@ -12,6 +12,7 @@ import { tellFamily } from "@/lib/family";
 import { designName } from "@/lib/papers";
 import { fromCents, toCents } from "@/lib/cents";
 import { chargeCommission } from "@/lib/commission";
+import { recordOnline } from "@/lib/statements";
 
 /** The page where a school buys this item, and sees it once it is paid. */
 export const purchasePage = (item: string) => (item.startsWith("sms-") ? "/app/sms" : item === "stamp" ? "/app/date-stamp" : "/app/certificates");
@@ -392,6 +393,7 @@ async function tell(db: DB, m: typeof s.momoPayments.$inferSelect, outcome: { pa
   const [school] = await db.select({ name: s.schools.name }).from(s.schools).where(eq(s.schools.id, m.schoolId));
   const title = m.kind === "purchase" && m.item ? `${designName(m.item)}, ${money}` : money;
   if (m.kind === "purchase" && m.item) await notifyRoles(db, { schoolId: m.schoolId, kind: "payYes", title, from: "" }, ["admin"], purchasePage(m.item));
+  if (m.kind === "statement" && m.statementId) { await notifyRoles(db, { schoolId: m.schoolId, kind: "payYes", title, from: "" }, ["admin"], `/app/statements/${m.statementId}`); return notifyOwners(db, { schoolId: m.schoolId, kind: "paid", title, from: school?.name ?? "" }, `/platform/statements/${m.statementId}`); }
   return notifyOwners(db, { schoolId: m.schoolId, kind: "paid", title, from: school?.name ?? "" }, "/platform/payments");
 }
 async function settleOnce(db: DB, id: string, outcome: { paid: boolean; receipt?: string | null; message?: string | null; by?: { id: string; name: string }; how?: string; fee?: number }) {
@@ -423,6 +425,11 @@ async function settleOnce(db: DB, id: string, outcome: { paid: boolean; receipt?
       const [bp] = await t.insert(s.designPurchases).values({ schoolId: m.schoolId, item: m.item!, amount: m.amount, currency: m.currency, method: how, reference, status: "approved", decidedAt: new Date(), userName: m.userName, note: card ? "Paid by card" : "Paid by mobile money" }).returning();
       await log(card ? "Paid by card" : "Paid by mobile money", `${designName(m.item!)}, ${m.currency} ${m.amount}`);
       const [r] = await t.update(s.momoPayments).set({ ...done, status: "paid", purchaseId: bp.id }).where(eq(s.momoPayments.id, id)).returning(); fresh.add(r); return r;
+    }
+    if (m.kind === "statement") { // the platform's monthly commission statement
+      const { st, p } = await recordOnline(t, m, { method: how, reference, by: outcome.by });
+      await log(card ? "Paid a statement by card" : "Paid a statement by mobile money", `${st.number}, ${m.currency} ${m.amount}${p ? "" : " (it was already recorded)"}`);
+      const [r] = await t.update(s.momoPayments).set({ ...done, status: "paid" }).where(eq(s.momoPayments.id, id)).returning(); fresh.add(r); return r;
     }
     const [plan] = m.planId ? await t.select().from(s.plans).where(eq(s.plans.id, m.planId)) : [];
     const period = await periodFor(t, school, m.planId, m.cycle as Cycle);

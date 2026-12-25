@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, count, desc, eq, gt, gte, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { s, type DB } from "@/db";
 import { UserError } from "@/lib/core";
 import { CHARGE_KEYS, CHARGE_TYPES, chargeType } from "@/lib/charges";
@@ -145,10 +145,11 @@ export async function chargeCommission(db: DB, p: Payment, o: { momo?: MomoRow |
   return row ?? null;
 }
 
-/** A cancelled receipt owes nothing: its commission is reversed. The record stays, so the history shows what happened. */
+/** A cancelled receipt owes nothing: its commission is reversed. The record stays, so the history shows what happened.
+    One already settled on a statement is reversed too: the next statement gives it back as an adjustment. */
 export async function reverseCommission(db: DB, paymentId: string, why: string) {
   const [r] = await db.update(s.platformCommissions).set({ status: "reversed", reversedAt: new Date(), reverseReason: why.slice(0, 300) })
-    .where(and(eq(s.platformCommissions.paymentId, paymentId), eq(s.platformCommissions.status, "owed"))).returning(); return r ?? null;
+    .where(and(eq(s.platformCommissions.paymentId, paymentId), inArray(s.platformCommissions.status, ["owed", "settled"]))).returning(); return r ?? null;
 }
 
 /** Works out the commission on older receipts that have no record yet, under the agreement that was in force on each one's day.

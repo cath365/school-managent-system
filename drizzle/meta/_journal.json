@@ -141,6 +141,13 @@
       "when": 1798203300966,
       "tag": "0020_proprietor_finance",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798203624222,
+      "tag": "0021_monthly_statements",
+      "breakpoints": true
     }
   ]
 }
