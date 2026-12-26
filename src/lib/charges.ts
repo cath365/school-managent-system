@@ -4,6 +4,7 @@ export const CHARGE_TYPES: Record<string, string> = {
   registration: "Registration and admission",
   exam: "Examination fees",
   transport: "Transport",
+  boarding: "Boarding (hostel)",
   uniform: "Uniforms",
   event: "School events",
   service: "Other school services",

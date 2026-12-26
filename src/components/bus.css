@@ -1,0 +1,13 @@
+/* Where is the bus: the map and its markers (components/bus-map.tsx). */
+.bm { width: 100%; border-radius: var(--r); border: 1px solid var(--line); overflow: hidden; background: var(--soft); z-index: 0; }
+.bm-pin { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 2px 8px rgb(0 0 0 / .35); color: #fff; }
+.bm-pin svg { width: 19px; height: 19px; }
+.bm-bus { background: var(--brand); }
+.bm-spot { background: var(--coral); }
+.bm-dim { filter: grayscale(1); opacity: .7; }
+.bus-trips { display: grid; gap: .6rem; }
+.bus-trip { display: flex; gap: .8rem; align-items: center; flex-wrap: wrap; }
+.bus-trip b { font-size: 1.05rem; }
+.bus-big { font-size: 1.15rem; }
+.bus-riders { display: grid; gap: .5rem; }
+.bus-rider { display: flex; gap: .6rem; align-items: center; justify-content: space-between; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: .5rem; }

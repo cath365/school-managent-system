@@ -1,5 +1,5 @@
 import {
-  pgTable, uuid, text, integer, boolean, date, time, timestamp, numeric, jsonb,
+  pgTable, uuid, text, integer, boolean, date, time, timestamp, numeric, jsonb, doublePrecision,
   uniqueIndex, index, check, customType, type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
@@ -557,6 +557,7 @@ export const hostelAllocations = pgTable("hostel_allocations", {
 export const vehicles = pgTable("vehicles", {
   ...base(), plate: text("plate").notNull(), model: text("model"), seats: integer("seats").notNull(),
   driverName: text("driver_name"), driverPhone: text("driver_phone"), licenseNo: text("license_no"),
+  driverId: uuid("driver_id").references(() => staff.id, { onDelete: "set null" }), // the driver's login, who shares where the bus is
 }, bySchool("vehicles"));
 export const routes = pgTable("routes", {
   ...base(), name: text("name").notNull(), stops: text("stops"), fare: money("fare"),
@@ -566,7 +567,20 @@ export const transportAllocations = pgTable("transport_allocations", {
   ...base(), studentId: studentRef(),
   routeId: uuid("route_id").notNull().references(() => routes.id, { onDelete: "cascade" }),
   stop: text("stop"), fromDay: date("from_day").notNull(), toDay: date("to_day"),
+  lat: doublePrecision("lat"), lng: doublePrecision("lng"), // the pick-up point on the map, for "the bus is near": lib/bus.ts
 }, bySchool("transport_allocations"));
+/** A bus on the road: the driver's phone sends where it is, parents and the school watch it. lib/bus.ts */
+export const busTrips = pgTable("bus_trips", {
+  ...base(), routeId: uuid("route_id").notNull().references(() => routes.id, { onDelete: "cascade" }),
+  vehicleId: uuid("vehicle_id").references(() => vehicles.id, { onDelete: "set null" }),
+  driverUserId: uuid("driver_user_id").references(() => users.id, { onDelete: "set null" }), driverName: text("driver_name").notNull(),
+  kind: text("kind").notNull().default("pickup"), // pickup (to school) | dropoff (back home)
+  endedAt: timestamp("ended_at", { withTimezone: true }),
+  lat: doublePrecision("lat"), lng: doublePrecision("lng"), accuracy: doublePrecision("accuracy"), speed: doublePrecision("speed"), // metres a second
+  at: timestamp("at", { withTimezone: true }), // when the last position came
+  trail: jsonb("trail").$type<[number, number][]>().notNull().default([]), // where it went, the last few hundred points
+  told: jsonb("told").$type<string[]>().notNull().default([]), // transport places whose family heard "the bus is near" on this trip
+}, (t) => [index("bus_trips_open_idx").on(t.schoolId, t.endedAt)]);
 export const assets = pgTable("assets", {
   ...base(), name: text("name").notNull(), category: text("category"), quantity: integer("quantity").notNull().default(1),
   unitCost: money("unit_cost"), location: text("location"), condition: text("condition").notNull().default("good"),

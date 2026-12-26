@@ -11,6 +11,7 @@ import { METHODS } from "@/lib/resources";
 import { dueText, tellFamily } from "@/lib/family";
 import { cancelInvoiceRecord, recordReceipt, voidReceipt } from "@/lib/fees";
 import { chargeType } from "@/lib/charges";
+import { countExtras, termExtras } from "@/lib/extras";
 import { fmtMoney, isDay, isUuid, round2 } from "@/lib/format";
 
 const amount = (raw: string, what: string) => {
@@ -44,19 +45,38 @@ export const billClass = action(async (f) => {
   const fees = await ctx.db.select({ amount: s.feeStructures.amount, label: s.feeTypes.name, category: s.feeTypes.category }).from(s.feeStructures).innerJoin(s.feeTypes, eq(s.feeTypes.id, s.feeStructures.feeTypeId))
     .where(and(eq(s.feeStructures.schoolId, ctx.sid), eq(s.feeStructures.termId, termId), eq(s.feeStructures.classId, classId)));
   if (!fees.length) throw new UserError("No fees are set for this class and term. Add them under Fee structure first.");
+  const [term] = await ctx.db.select().from(s.terms).where(and(eq(s.terms.id, termId), eq(s.terms.schoolId, ctx.sid))); if (!term) throw new UserError("Choose the term and the class.");
+  // Boarding and bus fares too, unless the class's fees already have a line of that kind
+  const extras = f.get("extras") === "on"; const has = new Set(fees.map((x) => x.category));
   const [made, skipped] = await ctx.db.transaction(async (tx) => {
     const db = tx as unknown as DB; await lockSchool(db, ctx.sid);
     const students = await db.select({ id: s.students.id }).from(s.students).where(and(eq(s.students.schoolId, ctx.sid), eq(s.students.classId, classId), eq(s.students.status, "active")));
     const done = new Set((await db.select({ id: s.invoices.studentId }).from(s.invoices)
       .where(and(eq(s.invoices.schoolId, ctx.sid), eq(s.invoices.termId, termId), eq(s.invoices.title, title), eq(s.invoices.cancelled, false)))).map((r) => r.id));
-    const todo = students.filter((x) => !done.has(x.id));
-    const made: (typeof s.invoices.$inferSelect)[] = []; for (const x of todo) made.push(await makeInvoice(ctx, db, { studentId: x.id, title, termId, dueOn, discount: 0, items: fees })); await billed(ctx, db, made);
+    const todo = students.filter((x) => !done.has(x.id)); const more = extras && todo.length ? await termExtras(db, ctx.school, term, todo.map((x) => x.id)) : new Map();
+    const made: (typeof s.invoices.$inferSelect)[] = []; for (const x of todo) made.push(await makeInvoice(ctx, db, { studentId: x.id, title, termId, dueOn, discount: 0, items: [...fees, ...(more.get(x.id) ?? []).filter((e: { category: string }) => !has.has(e.category))] })); await billed(ctx, db, made);
     if (todo.length) await audit({ ...ctx, db }, "Created invoices", `${title}: ${todo.length}`);
     return [todo.length, students.length - todo.length];
   });
   finish();
   if (!made) throw new UserError(skipped ? "Every student in this class already has this invoice." : "No active students in this class yet.");
   return { ok: `${made} invoices created.${skipped ? ` ${skipped} students already had one.` : ""}` };
+});
+
+/** Bills boarding and bus fares on their own, for students who board or ride this term and have no line of that kind yet:
+    those who started later, or classes billed without them. Running it twice is safe. */
+export const billExtras = action(async (f) => {
+  const ctx = await requireSchool(guard("invoices/new")); const termId = str(f, "term", 40); const title = str(f, "title", 120); const dueOn = day(str(f, "due", 10), "Due date");
+  const [term] = isUuid(termId) ? await ctx.db.select().from(s.terms).where(and(eq(s.terms.id, termId), eq(s.terms.schoolId, ctx.sid))) : []; if (!term) throw new UserError("Choose the term.");
+  if (!title) throw new UserError("Give the invoices a title.");
+  const n = await ctx.db.transaction(async (tx) => {
+    const db = tx as unknown as DB; await lockSchool(db, ctx.sid); const todo = await termExtras(db, ctx.school, term); const c = countExtras(todo);
+    const made: (typeof s.invoices.$inferSelect)[] = []; for (const [studentId, items] of todo) made.push(await makeInvoice(ctx, db, { studentId, title, termId: term.id, dueOn, discount: 0, items }));
+    await billed(ctx, db, made); if (made.length) await audit({ ...ctx, db }, "Billed boarding and bus fares", `${title}: ${made.length}`); return c;
+  });
+  finish();
+  if (!n.students) throw new UserError("Everyone who boards or rides the bus this term is already billed for it.");
+  return { ok: `${n.students} ${ctx.t(n.students === 1 ? "invoice created" : "invoices created")}: ${n.boarding} ${ctx.t("for boarding")}, ${n.transport} ${ctx.t("for bus fares")}.` };
 });
 
 export const billStudent = action(async (f) => {

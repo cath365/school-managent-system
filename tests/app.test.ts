@@ -1173,3 +1173,82 @@ test("follow-up texts: each group holds the right families, once per phone, with
   for (const lang of ["en", "fr", "sw"]) for (const x of P.PROSPECT_IDEAS) { const text = translator(lang)(x.text); assert.ok(lang === "en" || text !== x.text, `translated: ${lang}`);
     assert.equal(smsParts(`Greenhill Primary School: ${fillSms(text, { parent: "Agnes", child: "Faraja", balance: "", school: "" })}`), 1, `a message to start from costs one SMS: ${lang} ${x.label}`); }
 });
+test("boarding and bus fares: billed once a term for who boards or rides in it, from the room's cost and the route's fare", async () => {
+  const { db, s, eq, a, b } = await world("kappa", "lambda"); const X = await import("../src/lib/extras"); const { CHARGE_TYPES } = await import("../src/lib/charges");
+  assert.equal(CHARGE_TYPES.boarding, "Boarding (hostel)");
+  const one = async (ctx: any, tag: string) => {
+    const [y] = await db.insert(s.years).values({ schoolId: ctx.sid, name: "2026", startsOn: "2026-01-10", endsOn: "2026-12-10", isCurrent: true }).returning();
+    const [term] = await db.insert(s.terms).values({ schoolId: ctx.sid, yearId: y.id, name: "Term 2", startsOn: "2026-05-01", endsOn: "2026-08-07", isCurrent: true } as any).returning();
+    const [cls] = await db.insert(s.classes).values({ schoolId: ctx.sid, name: "C", level: 1 }).returning();
+    const kids = await db.insert(s.students).values(["Ann", "Ben", "Cat", "Dan", "Eve"].map((n, i) => ({ schoolId: ctx.sid, admissionNo: `${tag}${i}`, firstName: n, lastName: tag, classId: cls.id, status: i === 4 ? "left" : "active", admittedOn: "2026-01-10" } as any))).returning();
+    const [h] = await db.insert(s.hostels).values({ schoolId: ctx.sid, name: "Lake House" }).returning();
+    const [r1, r2] = await db.insert(s.hostelRooms).values([{ schoolId: ctx.sid, hostelId: h.id, name: "Room 1", beds: 4, cost: 90 }, { schoolId: ctx.sid, hostelId: h.id, name: "Room 2", beds: 4, cost: 120 }]).returning();
+    const [north, free] = await db.insert(s.routes).values([{ schoolId: ctx.sid, name: "North road", fare: 40 }, { schoolId: ctx.sid, name: "Walk", fare: 0 }]).returning();
+    await db.insert(s.hostelAllocations).values([
+      { schoolId: ctx.sid, studentId: kids[0].id, roomId: r1.id, fromDay: "2026-01-10", toDay: "2026-05-20" }, { schoolId: ctx.sid, studentId: kids[0].id, roomId: r2.id, fromDay: "2026-05-21" }, // moved rooms: the latest is billed
+      { schoolId: ctx.sid, studentId: kids[1].id, roomId: r1.id, fromDay: "2026-01-10", toDay: "2026-04-30" }, // left before the term
+      { schoolId: ctx.sid, studentId: kids[4].id, roomId: r1.id, fromDay: "2026-01-10" }, // not an active student
+    ]);
+    await db.insert(s.transportAllocations).values([{ schoolId: ctx.sid, studentId: kids[0].id, routeId: north.id, fromDay: "2026-06-15" }, { schoolId: ctx.sid, studentId: kids[2].id, routeId: north.id, fromDay: "2026-08-01", toDay: "2026-09-30" }, { schoolId: ctx.sid, studentId: kids[3].id, routeId: free.id, fromDay: "2026-01-10" }]);
+    return { term, kids };
+  };
+  const A = await one(a, "K"); await one(b, "L"); const school = { id: a.sid, lang: "en" };
+  let m = await X.termExtras(db, school, A.term);
+  assert.deepEqual([...m.keys()].sort(), [A.kids[0].id, A.kids[2].id].sort(), "the boarder, and the riders who ride in the term at a fare; nobody of the other school");
+  assert.deepEqual(m.get(A.kids[0].id), [{ label: "Boarding: Lake House, Room 2", amount: 120, category: "boarding" }, { label: "Bus fare: North road", amount: 40, category: "transport" }]);
+  assert.deepEqual(X.countExtras(m), { boarding: 1, transport: 2, students: 2 });
+  assert.deepEqual([...(await X.termExtras(db, school, A.term, [A.kids[2].id])).keys()], [A.kids[2].id], "only the students asked about");
+  const [inv] = await db.insert(s.invoices).values({ schoolId: a.sid, studentId: A.kids[0].id, number: "INV-K1", title: "Fees", termId: A.term.id, issuedOn: "2026-05-02", dueOn: "2026-06-01", total: 120 }).returning();
+  await db.insert(s.invoiceItems).values({ invoiceId: inv.id, label: "Boarding", amount: 120, category: "boarding" });
+  m = await X.termExtras(db, school, A.term); assert.deepEqual(m.get(A.kids[0].id)?.map((x) => x.category), ["transport"], "boarding already billed this term; the bus fare not yet");
+  await db.update(s.invoices).set({ cancelled: true }).where(eq(s.invoices.id, inv.id)); m = await X.termExtras(db, school, A.term); assert.equal(m.get(A.kids[0].id)?.length, 2, "a cancelled invoice doesn't count");
+  // Existing commission agreements that covered every kind of charge now cover boarding too (migration 0023)
+  const { describeTypes } = await import("../src/lib/commission"); assert.equal(describeTypes([...Object.keys(CHARGE_TYPES)]), "Every kind of charge"); assert.notEqual(describeTypes(["fees", "registration", "exam", "transport", "uniform", "event", "service", "other"]), "Every kind of charge");
+  const { PAGES } = await import("../src/lib/nav"); assert.deepEqual(PAGES["invoices/new"].roles, ["admin", "accountant"], "billing stays with the money people");
+  const { readFileSync } = await import("node:fs"); const { sql } = await import("drizzle-orm"); const up = readFileSync("drizzle/0023_bus_fees_gps.sql", "utf8").split("--> statement-breakpoint").find((x) => x.includes(`UPDATE "commission_agreements"`))!.replace(/^\s*--.*$/gm, "");
+  const old = ["fees", "registration", "exam", "transport", "uniform", "event", "service", "other"]; const ag = (types: string[]) => ({ schoolId: a.sid, model: "percent", percent: 1, currency: "USD", types, startsOn: "2026-01-01" } as any);
+  const [every, some] = await db.insert(s.commissionAgreements).values([ag(old), ag(["fees", "transport"])]).returning(); await db.execute(sql.raw(up)); await db.execute(sql.raw(up));
+  const [e2] = await db.select().from(s.commissionAgreements).where(eq(s.commissionAgreements.id, every.id)); const [s2] = await db.select().from(s.commissionAgreements).where(eq(s.commissionAgreements.id, some.id));
+  assert.deepEqual(e2.types, [...old, "boarding"], "every kind still means every kind, added once"); assert.deepEqual(s2.types, ["fees", "transport"], "a chosen list is left as it was");
+});
+test("where is the bus: distances, when a family is told, and who may see which bus", async () => {
+  const B = await import("../src/lib/bus"); const L = await import("../src/lib/bus-live");
+  const market = { lat: -15.3875, lng: 28.3228 }, hospital = { lat: -15.4012, lng: 28.3391 };
+  const d = B.metres(market, hospital); assert.ok(d > 2200 && d < 2400, `about 2.3 km: ${d}`); assert.equal(B.metres(market, market), 0);
+  assert.equal(B.minutesAway(2300, null), 7, "25 km/h on roads 1.3 times longer"); assert.equal(B.minutesAway(2300, 15), 3); assert.equal(B.minutesAway(10, 0), 1, "never 0 minutes");
+  for (const [lat, lng, ok] of [[-15.4, 28.3, true], [0, 0, false], [91, 0, false], [NaN, 1, false], ["1", 2, false]] as const) assert.equal(B.isPoint(lat, lng), ok, `${lat},${lng}`);
+  let trail: [number, number][] = []; trail = B.addToTrail(trail, market); trail = B.addToTrail(trail, { lat: market.lat + 0.00005, lng: market.lng }); assert.equal(trail.length, 1, "standing still adds nothing");
+  for (let i = 0; i < B.TRAIL_MAX + 20; i++) trail = B.addToTrail(trail, { lat: market.lat + i * 0.001, lng: market.lng }); assert.equal(trail.length, B.TRAIL_MAX);
+  const spots = [{ id: "m", ...market }, { id: "h", ...hospital }, { id: "x", lat: null, lng: null }];
+  const near = { lat: market.lat + 0.005, lng: market.lng }; // about 550 m from the market
+  assert.deepEqual(B.nearNow(near, spots, []).map((x) => x.id), ["m"]); assert.deepEqual(B.nearNow(near, spots, ["m"]), [], "told once a trip");
+  assert.deepEqual(B.nearNow({ ...near, accuracy: 900 }, spots, []), [], "a position this unsure tells nobody");
+  const at = new Date(); assert.ok(B.onRoad({ endedAt: null, at, createdAt: at })); assert.ok(!B.onRoad({ endedAt: null, at: new Date(Date.now() - B.OFF_ROAD_MS - 1000), createdAt: at }), "forgotten trips end by themselves"); assert.ok(!B.onRoad({ endedAt: at, at, createdAt: at }));
+  assert.equal(B.kindAt(6), "pickup"); assert.equal(B.kindAt(15), "dropoff"); assert.equal(B.busKind("dropoff"), "dropoff"); assert.equal(B.busKind("other"), "pickup");
+  const { PAGES } = await import("../src/lib/nav"); for (const r of ["teacher", "accountant", "librarian", "driver"]) assert.ok(!PAGES.bus.roles.includes(r), `${r} doesn't watch every family's bus`);
+  assert.deepEqual(PAGES["bus/drive"].roles, B.DRIVE_ROLES); const { ALERT_KINDS } = await import("../src/lib/alerts"); assert.ok("bus" in ALERT_KINDS);
+
+  // On the road: the driver's phone moves the bus; the family on the route is told once; others see nothing.
+  const { db, s, eq, a, b } = await world("mu", "nu"); const [cls] = await db.insert(s.classes).values({ schoolId: a.sid, name: "C", level: 1 }).returning();
+  const [pu] = await db.insert(s.users).values({ schoolId: a.sid, login: "parent@mu.test", name: "Grace", role: "parent", passwordHash: "x" } as any).returning();
+  const [par] = await db.insert(s.parents).values({ schoolId: a.sid, name: "Grace Banda", userId: pu.id, phone: "0971000001" }).returning();
+  const kids = await db.insert(s.students).values(["Chanda", "Mwila"].map((n, i) => ({ schoolId: a.sid, admissionNo: `M${i}`, firstName: n, lastName: "Banda", classId: cls.id, parentId: i === 0 ? par.id : null, status: "active", admittedOn: "2026-01-10" } as any))).returning();
+  const [north, south] = await db.insert(s.routes).values([{ schoolId: a.sid, name: "North road" }, { schoolId: a.sid, name: "South road" }]).returning();
+  const [place] = await db.insert(s.transportAllocations).values([{ schoolId: a.sid, studentId: kids[0].id, routeId: north.id, fromDay: "2026-05-01", ...market }, { schoolId: a.sid, studentId: kids[1].id, routeId: south.id, fromDay: "2026-05-01", ...hospital }]).returning();
+  const [trip] = await db.insert(s.busTrips).values({ schoolId: a.sid, routeId: north.id, driverUserId: a.user.id, driverName: "Moses", kind: "pickup" }).returning();
+  const [tripB] = await db.insert(s.busTrips).values({ schoolId: b.sid, routeId: (await db.insert(s.routes).values({ schoolId: b.sid, name: "B road" }).returning())[0].id, driverUserId: b.user.id, driverName: "Other", kind: "pickup", lat: 1, lng: 1, at: new Date() }).returning();
+  const driver = { ...a, role: "driver" }; const parent = { ...a, role: "parent", user: pu, children: [kids[0]], isStaff: false };
+  assert.deepEqual(await L.recordPosition(driver, tripB.id, { ...market, accuracy: 10, speed: null }), { ok: false, why: "not yours" }, "another school's trip");
+  assert.equal((await L.recordPosition(driver, trip.id, { lat: 0, lng: 0, accuracy: 10, speed: null })).ok, false, "0,0 is refused");
+  let r = await L.recordPosition(driver, trip.id, { lat: market.lat - 0.03, lng: market.lng, accuracy: 15, speed: 8 }); assert.deepEqual(r, { ok: true, told: 0 }, "3 km away: not yet");
+  let live = await L.liveFor(parent); assert.deepEqual(live.trips.map((x) => x.id), [trip.id], "the parent sees the bus of their child's route only");
+  assert.equal(live.spots.length, 1); assert.ok(live.spots[0].metres! > 3000 && live.spots[0].minutes! >= 5, JSON.stringify(live.spots[0]));
+  r = await L.recordPosition(driver, trip.id, { ...near, accuracy: 15, speed: 8 }); assert.deepEqual(r, { ok: true, told: 1 });
+  r = await L.recordPosition(driver, trip.id, { lat: near.lat - 0.002, lng: near.lng, accuracy: 15, speed: 8 }); assert.deepEqual(r, { ok: true, told: 0 }, "told once a trip");
+  const said = await db.select().from(s.alerts).where(eq(s.alerts.userId, pu.id)); assert.equal(said.length, 1); assert.equal(said[0].kind, "bus"); assert.match(said[0].title, /^The bus is about \d+ minutes from Chanda's pick-up point\.$/); assert.equal(said[0].href, "/app/bus");
+  const [row] = await db.select().from(s.busTrips).where(eq(s.busTrips.id, trip.id)); assert.deepEqual(row.told, [place.id]); assert.equal(row.trail.length, 3);
+  const all = await L.liveFor(a); assert.deepEqual(all.trips.map((x) => x.id), [trip.id], "the school sees its own buses, not another school's"); assert.equal(all.spots.length, 0, "and no family's pick-up point");
+  const other = await L.liveFor({ ...parent, children: [kids[1]] }); assert.deepEqual(other.trips, [], "a family on another route sees no bus");
+  await db.update(s.busTrips).set({ endedAt: new Date() }).where(eq(s.busTrips.id, trip.id)); assert.deepEqual(await L.recordPosition(driver, trip.id, { ...market, accuracy: 10, speed: null }), { ok: false, ended: true });
+  assert.deepEqual((await L.liveFor(parent)).trips, [], "an ended trip is off the map");
+});

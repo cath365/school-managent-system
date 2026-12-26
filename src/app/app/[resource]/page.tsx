@@ -7,6 +7,7 @@ import { FieldValue } from "@/components/fields";
 import { canWrite, formOptions, listRows, openResource, selfOnly, visibleFields } from "@/lib/engine";
 import { REFS } from "@/lib/resources";
 import { mayFollowUp } from "@/lib/prospects";
+import { PAGES } from "@/lib/nav";
 import { s } from "@/db";
 
 type P = { params: Promise<{ resource: string }>; searchParams: Promise<Record<string, string | undefined>> };
@@ -27,6 +28,8 @@ export default async function List({ params, searchParams }: P) {
       {ctx.isStaff && total > 0 && <a className="btn" href={`/app/${res.key}/export${url({})}`}><Download size={17} /> {t("Export")}</a>}
       {isStudents && writable && <Link className="btn" href="/app/student-import">{t("Import")}</Link>}
       {(res.key === "enquiries" || res.key === "applications") && mayFollowUp(ctx) && !ctx.supportBy && <Link className="btn" href={`/app/sms?to=p:${res.key === "enquiries" ? "enquired-new" : "applied"}`}><MessageSquareText size={17} /> {t("Text them")}</Link>}
+      {(res.key === "hostel-allocations" || res.key === "transport-allocations") && ctx.has("finance") && PAGES["invoices/new"].roles.includes(ctx.role) && <Link className="btn" href="/app/invoices/new#extras">{t("Bill fees")}</Link>}
+      {res.key === "transport-allocations" && PAGES.bus.roles.includes(ctx.role) && ctx.isStaff && <Link className="btn" href="/app/bus">{t("Where is the bus")}</Link>}
       {writable && res.key !== "alumni" && <Link className="btn primary" href={`/app/${res.key}/new`}><Plus size={17} /> {t("Add")}: {t(res.one)}</Link>}
     </Head>
     {res.intro && <p className="muted">{t(res.intro)}</p>}

@@ -1,0 +1,59 @@
+/* Where the school bus is. The driver's phone sends its position while a trip is on (Drive the bus); parents of the
+   children on the route, and the school, watch it on a map (Where is the bus). When the bus comes near a child's
+   pick-up point the family is told once a trip. Pure rules here, so they can be tested; the database part is bus-live.ts. */
+
+export type Point = { lat: number; lng: number };
+export const BUS_KINDS = { pickup: "Morning pick-up", dropoff: "Afternoon drop-off" } as const;
+export type BusKind = keyof typeof BUS_KINDS;
+export const busKind = (x: unknown): BusKind => (x === "dropoff" ? "dropoff" : "pickup");
+
+/** Who may share where the bus is, and who watches every bus of the school. Families watch only their children's buses. */
+export const DRIVE_ROLES = ["driver", "admin", "receptionist"];
+export const WATCH_ALL_ROLES = ["admin", "receptionist", "proprietor"];
+
+export const NEAR_METRES = 1000; // "the bus is near" this far from the pick-up point, as the crow flies
+export const ROAD = 1.3; // roads are longer than a straight line
+export const SLOW = 25 / 3.6; // metres a second, when the phone gives no speed or the bus is stopped
+export const STALE_MS = 3 * 60_000; // no position for this long: shown as "last seen ... ago"
+export const OFF_ROAD_MS = 2 * 3600_000; // no position for this long: the trip is over, even if nobody ended it
+export const BAD_FIX = 300; // metres: a position this unsure moves the bus on the map but tells nobody
+export const TRAIL_MAX = 400;
+
+const rad = (d: number) => (d * Math.PI) / 180;
+/** Metres between two points on the earth. */
+export function metres(a: Point, b: Point) {
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+  return 2 * 6_371_000 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+/** About how many minutes the bus needs to drive this far. */
+export const minutesAway = (m: number, speed?: number | null) => Math.max(1, Math.round((m * ROAD) / (speed && speed > 2 ? speed : SLOW) / 60));
+/** A real place: numbers in range, and not the 0,0 that broken phones send. */
+export const isPoint = (lat: unknown, lng: unknown): boolean =>
+  typeof lat === "number" && typeof lng === "number" && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(Math.abs(lat) < 1e-6 && Math.abs(lng) < 1e-6);
+/** The way the bus went: a new point only when it moved, the last TRAIL_MAX kept. */
+export function addToTrail(trail: [number, number][], p: Point): [number, number][] {
+  const last = trail.at(-1); if (last && metres({ lat: last[0], lng: last[1] }, p) < 15) return trail;
+  return [...trail, [Math.round(p.lat * 1e6) / 1e6, Math.round(p.lng * 1e6) / 1e6] as [number, number]].slice(-TRAIL_MAX);
+}
+/** The pick-up points the bus has just come near, whose family wasn't told on this trip. */
+export function nearNow<T extends { id: string; lat: number | null; lng: number | null }>(bus: Point & { accuracy?: number | null }, spots: T[], told: string[]) {
+  if ((bus.accuracy ?? 0) > BAD_FIX) return [];
+  return spots.flatMap((p) => { if (p.lat === null || p.lng === null || told.includes(p.id)) return []; const m = metres(bus, { lat: p.lat, lng: p.lng }); return m <= NEAR_METRES ? [{ ...p, metres: m }] : []; });
+}
+/** Is a trip still on the road at this time? */
+export const onRoad = (trip: { endedAt: Date | null; at: Date | null; createdAt: Date }, now = Date.now()) => !trip.endedAt && now - (trip.at ?? trip.createdAt).getTime() < OFF_ROAD_MS;
+/** The morning trip before noon, the afternoon one after. */
+export const kindAt = (hour: number): BusKind => (hour < 12 ? "pickup" : "dropoff");
+/** The words the bus screens show, in the reader's language. */
+export const busWords = (t: (x: string) => string) => ({
+  pickup: t(BUS_KINDS.pickup), dropoff: t(BUS_KINDS.dropoff), map: t("Map of the bus"), spot: t("pick-up point"), driver: t("Driver"), seen: t("Seen"), justNow: t("just now"), minAgo: t("min ago"),
+  waiting: t("Waiting for the first position from the driver's phone."), none: t("No bus is on the road now. The bus shows here while the driver shares it."), offline: t("The newest position can't be fetched. Check the internet connection."),
+  noSpot: t("No pick-up point on the map yet, so you can't be told when the bus is near."), notOn: t("The bus isn't on the road now."), about: t("The bus is about"), minutes: t("minutes away"),
+  here: t("You are here"), finding: t("Finding where the phone is…"), sharing: t("Sharing where the bus is."), sent: t("Positions sent:"), told: t("Families told:"),
+  denied: t("The phone doesn't allow this page to know where it is. Allow location for this site in the browser's settings."), noGps: t("This phone or browser can't tell where it is."),
+  noNet: t("No internet just now. The position is sent again when it's back."), ended: t("This trip has ended."),
+  keepOpen: t("Keep this page open with the screen on while you drive. If you close it or lock the phone, parents stop seeing the bus."), accuracy: t("Accurate to about"),
+  end: t("End the trip"), endSure: t("End the trip? Parents stop seeing the bus."), riders: t("Children on this route"), ridersHint: t("At a child's pick-up point, press the button to save it, so the family is told when the bus is near."),
+  noSpotYet: t("No pick-up point yet"), spotSet: t("Pick-up point saved"), saveHere: t("Save this spot as the pick-up point"), moveSure: t("This child already has a pick-up point. Move it to where the bus is now?"),
+  tap: t("Tap the map where the bus picks the child up, or use where this phone is now."), useHere: t("Use where I am now"), save: t("Save the pick-up point"), remove: t("Remove"), removeSure: t("Remove this pick-up point?"),
+});
