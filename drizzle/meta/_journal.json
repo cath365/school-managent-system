@@ -169,6 +169,13 @@
       "when": 1798463400000,
       "tag": "0024_payroll_tax",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798549800000,
+      "tag": "0025_fee_plans",
+      "breakpoints": true
     }
   ]
 }

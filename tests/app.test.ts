@@ -1360,3 +1360,93 @@ test("where is the bus: distances, when a family is told, and who may see which 
   await db.update(s.busTrips).set({ endedAt: new Date() }).where(eq(s.busTrips.id, trip.id)); assert.deepEqual(await L.recordPosition(driver, trip.id, { ...market, accuracy: 10, speed: null }), { ok: false, ended: true });
   assert.deepEqual((await L.liveFor(parent)).trips, [], "an ended trip is off the map");
 });
+
+test("bursaries and sibling discounts: what comes off which lines, and never more than the lines", async () => {
+  const D = await import("../src/lib/discounts");
+  const lines = [{ category: "fees", amount: 1000 }, { category: "boarding", amount: 500 }];
+  const half = { id: "a1", name: "CDF bursary", kind: "percent" as const, value: 50, covers: "fees" as const, used: 0 };
+  assert.deepEqual(D.discountsFor(lines, { awards: [half], sibling: null, together: false }), [{ kind: "bursary", name: "CDF bursary", awardId: "a1", percent: 50, amount: 500, byType: { fees: 500 } }], "a fees-only bursary leaves boarding alone");
+  const sib = { percent: 10, place: 2, covers: "all" as const };
+  assert.deepEqual(D.discountsFor(lines, { awards: [], sibling: sib, together: false }), [{ kind: "sibling", percent: 10, place: 2, amount: 150, byType: { fees: 100, boarding: 50 } }]);
+  assert.deepEqual(D.discountsFor(lines, { awards: [half], sibling: sib, together: false }).map((d) => [d.kind, d.amount]), [["bursary", 500]], "only the larger of the two");
+  assert.deepEqual(D.discountsFor(lines, { awards: [{ ...half, value: 5 }], sibling: sib, together: false }).map((d) => [d.kind, d.amount]), [["sibling", 150]]);
+  assert.deepEqual(D.discountsFor(lines, { awards: [half], sibling: sib, together: true }).map((d) => [d.kind, d.amount]), [["bursary", 500], ["sibling", 100]], "together, the sibling discount is taken from what is left");
+  const fixed = { id: "a2", name: "Staff child", kind: "amount" as const, value: 800, covers: "fees" as const, used: 0 };
+  assert.equal(D.discountsFor(lines, { awards: [fixed], sibling: null, together: false })[0].amount, 800);
+  assert.equal(D.discountsFor(lines, { awards: [{ ...fixed, used: 600 }], sibling: null, together: false })[0].amount, 200, "a fixed amount once a term");
+  assert.deepEqual(D.discountsFor(lines, { awards: [{ ...fixed, used: 800 }], sibling: null, together: false }), [], "used up");
+  assert.equal(D.discountsFor(lines, { awards: [{ ...fixed, value: 5000 }, { ...half, id: "a3" }], sibling: null, together: true }).reduce((n, d) => n + d.amount, 0), 1000, "never more than the fees");
+  assert.deepEqual(D.discountsFor([{ category: "uniform", amount: 300 }], { awards: [half], sibling: null, together: false }), [], "nothing to take it from");
+  const third = D.discountsFor([{ category: "fees", amount: 100 }, { category: "fees", amount: 33.33 }], { awards: [], sibling: { percent: 15, place: 3, covers: "fees" }, together: false })[0];
+  assert.equal(third.amount, 20, "rounded to the cent: 15% of 133.33"); assert.equal(third.byType!.fees, 20);
+  // Sibling rules and order
+  const r = D.feeRules({ sibling: [10, 15, 20] }); assert.deepEqual([1, 2, 3, 4, 6].map((p) => D.siblingPercent(r, p)), [0, 10, 15, 20, 20]);
+  assert.deepEqual(D.feeRules({ sibling: [150, -3, "x"] as any, siblingCovers: "odd" as any }), { sibling: [100, 0, 0], siblingCovers: "fees", together: false });
+  assert.equal(D.siblingsOn(D.feeRules({})), false); assert.equal(D.siblingPercent(D.feeRules({ sibling: [10] }), 5), 10, "one rule covers every younger child");
+  const kids = [{ id: "y", level: 1, birthDate: "2019-01-01", admissionNo: "3" }, { id: "o", level: 5, birthDate: "2015-01-01", admissionNo: "1" }, { id: "t2", level: 1, birthDate: "2018-06-01", admissionNo: "2" }];
+  assert.deepEqual(D.familyOrder(kids).map((k) => k.id), ["o", "t2", "y"], "highest class first, then the older child");
+  assert.ok(D.awardCovers({ fromDay: "2026-05-01", untilDay: null }, "2026-01-10", "2026-04-10") === false && D.awardCovers({ fromDay: "2026-03-01", untilDay: "2026-03-02" }, "2026-01-10", "2026-04-10"));
+  // Commission is worked out on what was really charged
+  const net = D.netLines(lines, [{ kind: "bursary", amount: 500, byType: { fees: 500 } }, { kind: "manual", amount: 30 }]);
+  assert.deepEqual(net, { lines: [{ category: "fees", amount: 500 }, { category: "boarding", amount: 500 }], spread: 30 });
+});
+
+test("payment plans: parts, what is paid and missed, and when families are reminded", async () => {
+  const D = await import("../src/lib/discounts");
+  const parts = D.splitPlan(1000, 3, "2026-01-31");
+  assert.deepEqual(parts, [{ n: 1, dueOn: "2026-01-31", amount: 333.33 }, { n: 2, dueOn: "2026-02-28", amount: 333.33 }, { n: 3, dueOn: "2026-03-31", amount: 333.34 }], "a month apart, the cents on the last part");
+  assert.equal(D.checkPlan(parts, 1000, "2026-01-01"), null);
+  assert.match(D.checkPlan(parts, 999, "2026-01-01")!, /add up/); assert.match(D.checkPlan([parts[0]], 333.33, "2026-01-01")!, /at least two/);
+  assert.match(D.checkPlan([parts[1], parts[0]], 666.66, "2026-01-01")!, /after the one before/); assert.match(D.checkPlan(parts, 1000, "2026-02-01")!, /before the invoice/);
+  const st = D.planState(parts, 400, "2026-03-01");
+  assert.deepEqual(st.map((p) => [p.state, p.paid]), [["paid", 333.33], ["missed", 66.67], ["due", 0]]);
+  assert.equal(D.behind(st, "2026-03-01"), 266.66);
+  assert.deepEqual(D.planState(parts, 100, "2026-01-10").map((p) => p.state), ["part", "due", "due"]);
+  assert.deepEqual(D.planState(parts, 5000, "2026-06-01").map((p) => p.state), ["paid", "paid", "paid"]);
+  const told = (p: any, b: string | null = null, l: string | null = null) => ({ ...p, toldBefore: b, toldLate: l });
+  const now = D.planState(parts, 333.33, "2026-02-26");
+  assert.deepEqual(D.toRemind(now.map((p) => told(p)), "2026-02-26", "2026-03-01"), [{ n: 2, late: false }], "3 days before; the paid part is left alone; the far one waits");
+  assert.deepEqual(D.toRemind(now.map((p) => told(p, "2026-02-26")), "2026-02-26", "2026-03-01"), [], "once");
+  const late = D.planState(parts, 0, "2026-02-02");
+  assert.deepEqual(D.toRemind(late.map((p) => told(p, "2026-01-28")), "2026-02-02", "2026-02-05"), [{ n: 1, late: true }], "a missed part, once more");
+  assert.equal(D.addMonthsDay("2026-12-31", 2), "2027-02-28");
+});
+
+test("billing takes off bursaries and sibling discounts, and plan reminders go out once", async () => {
+  const { db, s, eq, a, b } = await world("plana", "planb"); const { discountMaker, remindPlans } = await import("../src/lib/plans");
+  const [c1] = await db.insert(s.classes).values({ schoolId: a.sid, name: "G1", level: 1 }).returning(); const [c5] = await db.insert(s.classes).values({ schoolId: a.sid, name: "G5", level: 5 }).returning();
+  const [mum] = await db.insert(s.parents).values({ schoolId: a.sid, name: "Mum", phone: "+260971000001" }).returning();
+  const kid = async (name: string, classId: string, born: string, status = "active", sid = a.sid, parentId: string | null = mum.id) => (await db.insert(s.students).values({ schoolId: sid, admissionNo: name, firstName: name, lastName: "B", classId, birthDate: born, parentId, status }).returning())[0];
+  const big = await kid("Big", c5.id, "2015-01-01"), mid = await kid("Mid", c1.id, "2018-01-01"), small = await kid("Small", c1.id, "2019-01-01"); await kid("Gone", c5.id, "2012-01-01", "left");
+  const [term] = await db.insert(s.terms).values({ schoolId: a.sid, yearId: (await db.select().from(s.years).where(eq(s.years.schoolId, a.sid)))[0]?.id ?? (await db.insert(s.years).values({ schoolId: a.sid, name: "2026", startsOn: "2026-01-01", endsOn: "2026-12-31" }).returning())[0].id, name: "T9", startsOn: "2026-05-01", endsOn: "2026-08-01" }).returning();
+  const fees = [{ category: "fees", amount: 1000 }];
+  let off = await discountMaker(db, { id: a.sid, feeRules: {} }, term, [big.id, mid.id, small.id], "2026-06-01");
+  assert.deepEqual(off(mid.id, fees), [], "no rules, no discount");
+  await db.insert(s.bursaries).values([{ schoolId: a.sid, studentId: small.id, name: "Staff child", kind: "amount", value: 600, covers: "fees", fromDay: "2026-01-01" }, { schoolId: a.sid, studentId: big.id, name: "Old", kind: "percent", value: 90, fromDay: "2025-01-01", untilDay: "2025-12-31" }]);
+  off = await discountMaker(db, { id: a.sid, feeRules: { sibling: [10, 25] } }, term, [big.id, mid.id, small.id], "2026-06-01");
+  assert.deepEqual(off(big.id, fees), [], "the eldest at school pays in full; the one who left doesn't count; an ended bursary is left out");
+  assert.deepEqual(off(mid.id, fees).map((d) => [d.kind, d.place, d.amount]), [["sibling", 2, 100]]);
+  assert.deepEqual(off(small.id, fees).map((d) => [d.kind, d.amount]), [["bursary", 600]], "the larger: K600 against 25%");
+  assert.deepEqual(off(small.id, fees).map((d) => [d.kind, d.amount]), [["sibling", 250]], "a second invoice in the term: the bursary is used up, so the sibling discount is larger");
+  const [inv] = await db.insert(s.invoices).values({ schoolId: a.sid, studentId: small.id, number: "INV-B1", title: "Fees", termId: term.id, issuedOn: "2026-05-02", dueOn: "2026-06-01", total: 400, discount: 600, discounts: [{ kind: "bursary", awardId: (await db.select().from(s.bursaries).where(eq(s.bursaries.studentId, small.id)))[0].id, amount: 600, byType: { fees: 600 } }] }).returning();
+  off = await discountMaker(db, { id: a.sid, feeRules: {} }, term, [small.id], "2026-06-01"); assert.deepEqual(off(small.id, fees), [], "what earlier invoices of the term took is counted");
+  await db.update(s.invoices).set({ cancelled: true }).where(eq(s.invoices.id, inv.id));
+  off = await discountMaker(db, { id: a.sid, feeRules: {} }, term, [small.id], "2026-06-01"); assert.equal(off(small.id, fees)[0]?.amount, 600, "a cancelled invoice gives it back");
+  off = await discountMaker(db, { id: a.sid, feeRules: {} }, null, [small.id], "2026-06-01"); assert.deepEqual(off(small.id, fees), [], "no term: only percentage bursaries");
+  const other = await kid("Other", (await db.insert(s.classes).values({ schoolId: b.sid, name: "B1", level: 1 }).returning())[0].id, "2017-01-01", "active", b.sid, null);
+  off = await discountMaker(db, { id: a.sid, feeRules: { sibling: [10] } }, term, [other.id], "2026-06-01"); assert.deepEqual(off(other.id, fees), [], "another school's student gets nothing here");
+
+  // A plan whose first part is missed and second is near
+  const today = (await import("../src/lib/format")).today("UTC"); const { addDays } = await import("../src/lib/format");
+  const [i2] = await db.insert(s.invoices).values({ schoolId: a.sid, studentId: mid.id, number: "INV-B2", title: "Fees", termId: term.id, issuedOn: addDays(today, -40), dueOn: addDays(today, 30), total: 900, paid: 0 }).returning();
+  const [plan] = await db.insert(s.paymentPlans).values({ schoolId: a.sid, invoiceId: i2.id, paidBefore: 0, dueBefore: addDays(today, -10) }).returning();
+  await db.insert(s.planParts).values([{ schoolId: a.sid, planId: plan.id, n: 1, dueOn: addDays(today, -5), amount: 300 }, { schoolId: a.sid, planId: plan.id, n: 2, dueOn: addDays(today, 2), amount: 300 }, { schoolId: a.sid, planId: plan.id, n: 3, dueOn: addDays(today, 30), amount: 300 }]);
+  const [pu] = await db.insert(s.users).values({ schoolId: a.sid, login: "mum@plan.test", name: "Mum", role: "parent", passwordHash: "x" }).returning(); await db.update(s.parents).set({ userId: pu.id }).where(eq(s.parents.id, mum.id));
+  assert.equal(await remindPlans(db, a.sid), 2, "the missed part and the one due in 2 days");
+  const parts = await db.select().from(s.planParts).where(eq(s.planParts.planId, plan.id)).orderBy(s.planParts.n);
+  assert.deepEqual(parts.map((p) => [!!p.toldBefore, !!p.toldLate]), [[false, true], [true, false], [false, false]]);
+  assert.equal(await remindPlans(db, a.sid), 0, "not again within the hour"); assert.equal(await remindPlans(db, a.sid, true), 0, "and nothing twice when forced");
+  const told = await db.select().from(s.alerts).where(eq(s.alerts.userId, pu.id)); assert.equal(told.length, 2, "the parent is told in the app"); assert.ok(told.every((n) => n.href === `/app/invoices/${i2.id}`));
+  assert.equal((await db.select().from(s.alerts).where(eq(s.alerts.userId, a.user.id))).filter((n) => n.kind === "plan").length, 1, "the school is told a part was missed");
+  assert.equal(await remindPlans(db, b.sid, true), 0, "another school has none");
+});

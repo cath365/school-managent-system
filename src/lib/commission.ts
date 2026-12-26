@@ -5,6 +5,7 @@ import { UserError } from "@/lib/core";
 import { CHARGE_KEYS, CHARGE_TYPES, chargeType } from "@/lib/charges";
 import { fromCents, percentOf, shareOut, toCents } from "@/lib/cents";
 import { addDays, fmtMoney, isDay, isUuid } from "@/lib/format";
+import { netLines } from "@/lib/discounts";
 
 /* The platform's commission on payments schools receive.
    The school's money goes straight to the school's own account. Each payment that earns a commission gets one record here, made in the
@@ -23,7 +24,8 @@ export const CHANNEL: Record<string, string> = { lenco: "Lenco", bila: "Bila", m
 
 /* ------------------------------------------------------------- the arithmetic */
 
-/** Splits the part of a payment that went to the invoice over its lines, by kind of charge, in cents. A discount lowers every line alike. */
+/** Splits the part of a payment that went to the invoice over its lines, by kind of charge, in cents. Give the lines after their discounts (netLines):
+    a bursary or sibling discount lowers the lines it covers, and an amount typed in lowers every line alike. */
 export function allocate(items: { category: string; amount: number }[], cents: number) {
   const lines = items.length ? items : [{ category: "fees", amount: 1 }];
   const parts = shareOut(cents, lines.map((l) => Math.max(0, toCents(l.amount)))); const by = new Map<string, number>();
@@ -131,7 +133,8 @@ export async function chargeCommission(db: DB, p: Payment, o: { momo?: MomoRow |
   if (!online && !ag?.includeManual) return null;
   const [school] = await db.select({ currency: s.schools.currency }).from(s.schools).where(eq(s.schools.id, p.schoolId)); const currency = momo?.currency ?? school.currency;
   const items = await db.select({ category: s.invoiceItems.category, amount: s.invoiceItems.amount }).from(s.invoiceItems).where(eq(s.invoiceItems.invoiceId, p.invoiceId));
-  const r = calcCommission(ag, allocate(items, Math.max(0, toCents(p.amount) - toCents(p.excess))), currency);
+  const [inv] = await db.select({ discounts: s.invoices.discounts }).from(s.invoices).where(eq(s.invoices.id, p.invoiceId));
+  const r = calcCommission(ag, allocate(netLines(items, inv?.discounts ?? []).lines, Math.max(0, toCents(p.amount) - toCents(p.excess))), currency);
   const fee = momo && online ? toCents(momo.fee) : 0; // Lenco and Flutterwave say their fee: the payer paid it on top, so the school still got the whole amount
   const [row] = await db.insert(s.platformCommissions).values({
     schoolId: p.schoolId, paymentId: p.id, momoPaymentId: momo?.id ?? null, invoiceId: p.invoiceId, paidOn: p.paidOn, currency,

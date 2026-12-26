@@ -12,7 +12,7 @@ import { translator } from "@/lib/i18n";
 export const ALERT_KINDS = {
   message: "New message", homework: "New homework", exam: "New online exam", class: "You were given a class",
   marked: "Homework marked", absent: "Absent from school", late: "Late to school", results: "Exam results are out", live: "New live class", material: "New study material",
-  invoice: "New school fees invoice", paid: "Payment received", behaviour: "Behaviour note", health: "Health visit", book: "Book borrowed", place: "Hostel or transport place", bus: "The bus is near",
+  invoice: "New school fees invoice", paid: "Payment received", behaviour: "Behaviour note", health: "Health visit", book: "Book borrowed", place: "Hostel or transport place", bus: "The bus is near", plan: "School fees payment plan",
   leave: "Leave request to answer", leaveYes: "Your leave was approved", leaveNo: "Your leave was turned down",
   pay: "Payment to check", payYes: "Your payment was confirmed", payNo: "Your payment was turned down",
   support: "Support message", school: "New school signed up", statement: "New platform statement",

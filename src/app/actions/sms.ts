@@ -36,6 +36,6 @@ async function followUp(ctx: Ctx, f: FormData, group: string, text: string) {
   return { ok: `${n} ${t(n === 1 ? "message is on its way." : "messages are on their way.")}${mark.length ? ` ${mark.length} ${t(mark.length === 1 ? "enquiry is marked as contacted." : "enquiries are marked as contacted.")}` : ""}` };
 }
 export const saveSmsAuto = action(async (f) => {
-  const ctx = await requireSchool({ roles: ["admin"] }); await ctx.db.update(s.schools).set({ sms: { absence: f.get("absence") === "on", receipts: f.get("receipts") === "on", bus: f.get("bus") === "on" } }).where(eq(s.schools.id, ctx.sid));
+  const ctx = await requireSchool({ roles: ["admin"] }); await ctx.db.update(s.schools).set({ sms: { absence: f.get("absence") === "on", receipts: f.get("receipts") === "on", bus: f.get("bus") === "on", plans: f.get("plans") === "on" } }).where(eq(s.schools.id, ctx.sid));
   await audit(ctx, "Changed automatic SMS"); revalidatePath("/app/sms"); return { ok: "Saved." };
 });

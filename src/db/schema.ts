@@ -4,6 +4,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import type { TaxYears } from "../lib/paye";
+import type { Discount, FeeRules } from "../lib/discounts";
 
 const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({ dataType: () => "bytea" });
 const money = (name: string) => numeric(name, { precision: 14, scale: 2, mode: "number" });
@@ -60,6 +61,8 @@ export const schools = pgTable("schools", {
   reportStyle: jsonb("report_style").$type<{ template?: string; color?: string; parts?: Record<string, boolean>; markLook?: string; markSize?: string }>().notNull().default({}), // how report cards look: lib/papers.ts
   sms: jsonb("sms").$type<Record<string, unknown>>().notNull().default({}), // messages that go out by themselves: lib/sms.ts smsAuto
   stamp: jsonb("stamp").$type<Record<string, unknown>>().notNull().default({}), // the date stamp: lib/stamp.ts
+  feeRules: jsonb("fee_rules").$type<FeeRules>().notNull().default({}), // sibling discounts: lib/discounts.ts feeRules
+  remindersAt: timestamp("reminders_at", { withTimezone: true }), // when payment plan reminders were last looked for: lib/plans.ts
   payrollTax: text("payroll_tax").notNull().default("auto"), // auto | on | off: whether payslips take off PAYE, NAPSA and NHIMA, lib/paye.ts taxOn
   site: jsonb("site").$type<Record<string, unknown>>().notNull().default({}), // the school's own website: lib/site.ts
   emailParents: boolean("email_parents").notNull().default(true), // news about their children
@@ -417,9 +420,29 @@ export const invoices = pgTable("invoices", {
   termId: uuid("term_id").references(() => terms.id, { onDelete: "set null" }),
   issuedOn: date("issued_on").notNull(), dueOn: date("due_on").notNull(),
   discount: money("discount").notNull().default(0), total: money("total").notNull(), // after discount
+  discounts: jsonb("discounts").$type<Discount[]>().notNull().default([]), // what the discount is made of: bursaries, sibling, typed in; older invoices have none
   paid: money("paid").notNull().default(0),
   cancelled: boolean("cancelled").notNull().default(false),
 }, (t) => [uniqueIndex("invoice_no_uq").on(t.schoolId, t.number), index("invoice_student_idx").on(t.studentId)]);
+/** A student's standing discount: a bursary, scholarship or staff child's place. Applied to invoices when they are made. */
+export const bursaries = pgTable("bursaries", {
+  ...base(), studentId: uuid("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+  name: text("name").notNull(), sponsor: text("sponsor"),
+  kind: text("kind").notNull().default("percent"), // percent | amount (each term)
+  value: money("value").notNull(), covers: text("covers").notNull().default("fees"), // fees | all
+  fromDay: date("from_day").notNull(), untilDay: date("until_day"), note: text("note"),
+}, (t) => [index("bursaries_student_idx").on(t.studentId), index("bursaries_school_idx").on(t.schoolId)]);
+/** An invoice paid in parts. paidBefore is what was already paid when the plan was made; later payments pay the parts in order. */
+export const paymentPlans = pgTable("payment_plans", {
+  ...base(), invoiceId: uuid("invoice_id").notNull().references(() => invoices.id, { onDelete: "cascade" }),
+  paidBefore: money("paid_before").notNull().default(0), note: text("note"), madeBy: text("made_by"),
+  dueBefore: date("due_before"), // the invoice's own due date, given back if the plan ends
+}, (t) => [uniqueIndex("payment_plan_uq").on(t.invoiceId), index("payment_plans_school_idx").on(t.schoolId)]);
+export const planParts = pgTable("plan_parts", {
+  id: id(), schoolId: schoolId(), planId: uuid("plan_id").notNull().references(() => paymentPlans.id, { onDelete: "cascade" }),
+  n: integer("n").notNull(), dueOn: date("due_on").notNull(), amount: money("amount").notNull(),
+  toldBefore: date("told_before"), toldLate: date("told_late"), // when the family was reminded, so it happens once
+}, (t) => [uniqueIndex("plan_part_uq").on(t.planId, t.n), index("plan_parts_due_idx").on(t.schoolId, t.dueOn)]);
 export const invoiceItems = pgTable("invoice_items", {
   id: id(), invoiceId: uuid("invoice_id").notNull().references(() => invoices.id, { onDelete: "cascade" }),
   label: text("label").notNull(), amount: money("amount").notNull(),

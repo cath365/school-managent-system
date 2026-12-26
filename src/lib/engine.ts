@@ -262,6 +262,7 @@ async function beforeSave(ctx: Ctx, db: DB, res: Resource, v: Record<string, any
     case s.exams: case s.events: ordered(v.startsOn, v.endsOn); break;
     case s.quizzes: ordered(v.opensOn, v.closesOn, "The closing date"); break;
     case s.leaves: ordered(v.fromDay, v.toDay); break;
+    case s.bursaries: ordered(v.fromDay, v.untilDay); if (v.kind === "percent" && v.value > 100) throw new UserError("A percentage can't be more than 100."); if (!(v.value > 0)) throw new UserError("Enter a percentage or amount above 0."); break;
     case s.students: {
       if (res.key === "alumni") break;
       if (!v.admissionNo) v.admissionNo = old?.admissionNo ?? (await freeNumber(ctx, db, "student", "", s.students, "admissionNo"));

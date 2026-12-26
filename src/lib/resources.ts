@@ -30,6 +30,9 @@ export type Resource = {
   removeHint?: string;
 };
 
+/** Bursary kinds and what a discount comes off: lib/discounts.ts */
+export const BURSARY_KINDS = { percent: "Percentage of the fees", amount: "Fixed amount each term" };
+export const COVERS = { fees: "School fees only", all: "Every charge, boarding and bus fares too" };
 const MGMT = ["admin"];
 const STAFF = ["admin", "teacher", "accountant", "librarian", "receptionist", "hostel_manager"];
 const TEACH = ["admin", "teacher"];
@@ -186,6 +189,10 @@ const list: Resource[] = [
   { key: "budgets", table: s.budgets, one: "Budget", many: "Budgets", module: "finance", intro: "What the school means to spend on a category or a department between two dates. Spending is counted from paid expenses under Purchasing.", read: MONEY_VIEW, write: MONEY, title: (r) => r.name, search: ["name"], order: [{ by: "startsOn", desc: true }],
     fields: [f("name", "Name", "text", RL), ref("categoryId", "Category", "expenseCategories", { list: true, filter: true, hint: "Leave empty to count every category" }), ref("departmentId", "Department", "departments", { list: true, filter: true, hint: "Leave empty to count every department" }), f("startsOn", "From", "date", RL), f("endsOn", "To", "date", RL), f("amount", "Amount", "money", { ...RL, min: 0 }), f("notes", "Notes", "long")] },
   { key: "expense-categories", table: s.expenseCategories, one: "Expense category", many: "Expense categories", module: "finance", read: MONEY_VIEW, write: MONEY, title: (r) => r.name, search: ["name"], order: byName, fields: nameOnly },
+  { key: "bursaries", table: s.bursaries, one: "Bursary", many: "Bursaries", intro: "A student's standing discount: a bursary, scholarship or staff child's place. It comes off their invoices when they are made, if the box is ticked.", module: "finance", read: MONEY_VIEW, write: MONEY, title: (r) => r.name, search: ["name", "sponsor"], order: [{ by: "fromDay", desc: true }],
+    fields: [ref("studentId", "Student", "students", RL), f("name", "Name", "text", { ...RL, hint: "For example CDF bursary, Staff child or Church scholarship" }), f("sponsor", "Paid by", "text", { list: true, hint: "Who pays the rest, if anyone" }),
+      sel("kind", "Kind", BURSARY_KINDS, { ...RL, def: "percent" }), f("value", "Percentage, or amount each term", "money", { ...RL, min: 0, hint: "50 means 50% for a percentage, or 50 each term for a fixed amount" }),
+      sel("covers", "Comes off", COVERS, { ...RL, def: "fees" }), f("fromDay", "From", "date", { ...RL, def: "today" }), f("untilDay", "Until", "date", { list: true, hint: "Leave empty while it lasts" }), f("note", "Note", "long")] },
   { key: "other-income", table: s.otherIncome, one: "Other income", many: "Other income", intro: "Money that isn't school fees: donations, hall hire, uniform sales.", module: "finance", read: MONEY_VIEW, write: MONEY, title: (r) => r.title, search: ["title", "source"], order: [{ by: "receivedOn", desc: true }],
     fields: [f("title", "Title", "text", RL), f("source", "Received from", "text", L), f("amount", "Amount", "money", { ...RL, min: 0 }), f("receivedOn", "Date", "date", { ...RL, def: "today" }), f("reference", "Reference", "text"), f("notes", "Notes", "long")] },
 

@@ -2,7 +2,9 @@ import { getDb } from "@/db";
 import { getLang, getSession } from "@/lib/core";
 import { markSeen, pushHostOk, pushKeys, removePush, savePush, unseen } from "@/lib/alerts";
 import { isUuid } from "@/lib/format";
+import { after } from "next/server";
 import { nudgeQueue } from "@/lib/mail";
+import { remindPlans } from "@/lib/plans";
 
 const none = { n: 0, items: [] };
 const word = (v: unknown, max: number) => (typeof v === "string" && v.length <= max ? v : "");
@@ -25,5 +27,6 @@ export async function POST(req: Request) {
   if (b.all === true) await markSeen(db, me.user.id, { all: true }); else if (ids.length) await markSeen(db, me.user.id, { ids });
   const at = word(b.at, 300); if (at.startsWith(me.user.schoolId ? "/app/" : "/platform/")) await markSeen(db, me.user.id, { href: at }); // the page is already open
   nudgeQueue(); // emails that could not be sent before get another try
+  const sid = me.user.schoolId; if (sid) after(() => remindPlans(db, sid).catch((e) => console.error("plan reminders", e))); // at most once an hour a school
   return Response.json(await unseen(db, me.user.id, lang));
 }
