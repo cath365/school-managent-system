@@ -222,6 +222,7 @@ export const staff = pgTable("staff", {
   allowances: money("allowances").notNull().default(0),
   deductions: money("deductions").notNull().default(0),
   bankName: text("bank_name"), bankAccount: text("bank_account"),
+  momoNumber: text("momo_number"), // where salary can be sent by mobile money, written +260971234567: lib/wallet.ts
   photoId: uuid("photo_id"),
   status: text("status").notNull().default("active"), // active | left
 }, (t) => [uniqueIndex("staff_no_uq").on(t.schoolId, t.staffNo)]);

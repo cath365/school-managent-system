@@ -10,6 +10,7 @@ import { fmtDay, isDay, isUuid, round2 } from "./format";
 import { deleteFiles } from "./storage";
 import { expenseBeforeDelete, expenseBeforeSave } from "./approvals";
 import { recordFormChange } from "./finance-audit";
+import { walletNumber } from "./wallet";
 
 /* The shared list, form, save and delete used by every simple record type in resources.ts.
    Tenant safety lives here: every query is tied to ctx.sid, and links to other records are checked too. */
@@ -158,6 +159,7 @@ export async function parseFields(ctx: Ctx, fields: Field[], form: FormData, exi
       v[f.name] = (f.type === "money" || f.type === "int") && typeof f.def === "number" ? f.def : null;
       continue;
     }
+    if (f.wallet) { const w = walletNumber(text, ctx.school.country); if ("error" in w) throw bad(w.error); v[f.name] = w.number; continue; }
     switch (f.type) {
       case "int": case "money": {
         if (!(f.type === "int" ? /^-?\d{1,9}$/ : /^-?\d{1,11}(\.\d{1,2})?$/).test(text)) throw bad(f.type === "int" ? "enter a whole number." : "enter an amount such as 1500 or 1500.50.");

@@ -111,6 +111,30 @@ test("every worker has a department and a position from their own school", async
   await db.delete(s.schools).where(eq(s.schools.id, a.sid)); assert.equal((await db.select().from(s.positions).where(eq(s.positions.schoolId, a.sid))).length, 0, "a school can still be deleted whole");
 });
 
+test("a worker's mobile money number is checked, and the yearly pay summary adds up only what was paid", async () => {
+  const { walletNumber, zambiaNetwork } = await import("../src/lib/wallet");
+  assert.deepEqual(walletNumber("0971 234 567"), { number: "+260971234567" }); assert.deepEqual(walletNumber("+260 76 123 4567"), { number: "+260761234567" }); assert.equal(zambiaNetwork("+260761234567"), "mtn");
+  assert.ok("error" in walletNumber("0211 234 567"), "a landline can't take mobile money"); assert.ok("error" in walletNumber("0971 23"), "too short");
+  assert.deepEqual(walletNumber("0712 345 678", "Kenya"), { number: "+254712345678" }, "other countries keep their own numbers");
+
+  const { db, s, eq, a, b } = await world("payee", "payer"); const { saveRecord } = await import("../src/lib/engine"); const { RESOURCES: R } = await import("../src/lib/resources"); const P = await import("../src/lib/pay-summary");
+  const d = (await db.select().from(s.departments).where(eq(s.departments.schoolId, a.sid)))[0]; const job = (await db.select().from(s.positions).where(eq(s.positions.departmentId, d.id)))[0];
+  const worker = (o: Record<string, string>) => saveRecord(a, R.staff, null, form({ role: "support", status: "active", departmentId: d.id, positionId: job.id, ...o }));
+  const ann = await worker({ firstName: "Ann", lastName: "Banda", momoNumber: "097 111 2223" }); assert.equal(ann.momoNumber, "+260971112223", "written the one way");
+  await assert.rejects(worker({ firstName: "Bad", lastName: "Number", momoNumber: "0211 234 567" }), /Airtel, MTN or Zamtel/);
+  const ben = await worker({ firstName: "Ben", lastName: "Phiri" }); assert.equal(ben.momoNumber, null, "the number can be left empty");
+
+  const slip = (staffId: string, month: string, net: number, paidOn: string | null) => ({ schoolId: a.sid, staffId, month, basic: net + 100, allowances: 50, deductions: 100, loanRepayment: 50, net, paidOn, method: paidOn ? "mobile" : null });
+  await db.insert(s.payslips).values([slip(ann.id, "2025-12", 1000, "2026-01-02"), slip(ann.id, "2026-01", 1000, "2026-01-30"), slip(ann.id, "2026-02", 1200, "2026-02-27"), slip(ann.id, "2026-03", 1200, null), slip(ben.id, "2026-01", 800, "2026-01-30")]);
+  const { workers, total } = await P.yearPay(a, 2026);
+  assert.deepEqual(workers.map((w) => [w.name, w.months, w.net, w.unpaidMonths, w.unpaid]), [["Ann Banda", 2, 2200, 1, 1200], ["Ben Phiri", 1, 800, 0, 0]], "December 2025 belongs to 2025, even though it was paid in January");
+  assert.deepEqual([total.months, total.net, total.gross, total.basic, total.allowances, total.deductions, total.loanRepayment, total.unpaid], [3, 3000, 3450, 3300, 150, 300, 150, 1200]);
+  assert.equal(workers.find((w) => w.name === "Ben Phiri")!.momoNumber, null, "the summary knows who has no number yet");
+  assert.deepEqual(await P.payYears(a), [2026, 2025]);
+  assert.deepEqual((await P.workerYear(a, ann.id, 2025)).total.net, 1000);
+  assert.equal((await P.yearPay(b, 2026)).workers.length, 0, "another school sees none of it"); assert.equal((await P.workerYear(b, ann.id, 2026)).slips.length, 0);
+});
+
 test("a teacher works only with their own classes", async () => {
   const { db, s, eq, a } = await world("epsilon", "zeta"); const { saveRecord, deleteRecord, getRow } = await import("../src/lib/engine"); const { RESOURCES: R } = await import("../src/lib/resources");
   const [mine, other] = await db.insert(s.classes).values([{ schoolId: a.sid, name: "Mine", level: 1 }, { schoolId: a.sid, name: "Other", level: 2 }]).returning();
@@ -836,6 +860,7 @@ test("a proprietor login is the school's own, and sees money but no pupil, staff
   const [u] = await db.select().from(s.users).where(eq(s.users.id, prop.user.id)); assert.equal(u.schoolId, a.sid); assert.equal(u.role, "proprietor");
   for (const k of ["expenses", "other-income", "expense-categories", "fee-structure", "suppliers", "budgets"]) { assert.ok(canRead(prop, R[k]), k); assert.ok(!canWrite(prop, R[k]), `${k}: sees, doesn't change`); }
   for (const k of ["students", "staff", "parents", "teachers", "marks", "health", "behaviour", "payroll", "loans", "users"].filter((k) => R[k])) assert.ok(!canRead(prop, R[k]), k);
+  for (const k of ["payroll", "pay-summary"]) assert.ok(!PAGES[k].roles.includes("proprietor"), `${k}: the proprietor sees salary totals in the reports, not what each worker earns`);
   for (const k of ["proprietor", "approvals", "purchasing", "finance-reports", "finance-activity", "finance-settings"]) assert.ok(PAGES[k].roles.includes("proprietor") && PAGES[k].module === "finance", k);
   for (const k of ["invoices/new", "payments", "students" in PAGES ? "students" : "promotion", "users", "settings", "marks"]) if (PAGES[k]) assert.ok(!PAGES[k].roles.includes("proprietor"), k);
   // Teachers and other staff get none of it

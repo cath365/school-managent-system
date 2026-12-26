@@ -148,6 +148,13 @@
       "when": 1798203624222,
       "tag": "0021_monthly_statements",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798290599825,
+      "tag": "0022_staff_mobile_money",
+      "breakpoints": true
     }
   ]
 }

@@ -13,6 +13,7 @@ export type Field = {
   managerOnly?: boolean;       // hidden when someone fills in their own record
   readOnly?: boolean;          // shown, but set by the system rather than typed in
   confidential?: boolean;      // shown only to people who can edit
+  wallet?: boolean;            // a mobile money number, checked and written +260971234567: lib/wallet.ts
 };
 export type Resource = {
   key: string; table: PgTable & Record<string, any>; one: string; many: string; intro?: string; module?: Module;
@@ -92,6 +93,7 @@ const staffFields = (withRole: boolean): Field[] => [
   f("basicSalary", "Basic salary (monthly)", "money", { def: 0, min: 0, confidential: true }), f("allowances", "Allowances (monthly)", "money", { def: 0, min: 0, confidential: true }),
   f("deductions", "Deductions (monthly)", "money", { def: 0, min: 0, confidential: true }),
   f("bankName", "Bank", "text", { confidential: true }), f("bankAccount", "Account number", "text", { confidential: true }),
+  f("momoNumber", "Mobile money number", "tel", { confidential: true, wallet: true, hint: "Salary can be sent to this number. Airtel, MTN or Zamtel." }),
   f("photoId", "Photo", "image"), sel("status", "Status", { active: "Active", left: "Left" }, { ...RL, def: "active", filter: true }),
 ];
 const staffResource = (key: string, one: string, many: string, role?: string): Resource => ({

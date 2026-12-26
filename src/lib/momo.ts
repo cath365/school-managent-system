@@ -13,6 +13,7 @@ import { designName } from "@/lib/papers";
 import { fromCents, toCents } from "@/lib/cents";
 import { chargeCommission } from "@/lib/commission";
 import { recordOnline } from "@/lib/statements";
+import { zambiaNetwork } from "@/lib/wallet";
 
 /** The page where a school buys this item, and sees it once it is paid. */
 export const purchasePage = (item: string) => (item.startsWith("sms-") ? "/app/sms" : item === "stamp" ? "/app/date-stamp" : "/app/certificates");
@@ -190,8 +191,8 @@ export async function testAccount(a: Account) {
   if (a.provider === "lenco") { const r = await call(`${base(a)}/collections?page=1`, { headers: { Authorization: `Bearer ${a.settings.apiToken}` } }); if (r.status === 401 || r.status === 403) throw new UserError(`Lenco did not accept this token. Make sure it is a ${a.live ? "live" : "sandbox (test)"} token, or change Real payments.`); if (r.status >= 300) throw refused(a, r.body?.message); return; }
   if (a.provider !== "practice") await token(a);
 }
-/** Which network a Zambian number belongs to, for Lenco: 096/076 MTN, 097/077 Airtel, 095/075 Zamtel. */
-export function zambiaNetwork(intl: string) { const p = intl.replace(/^260/, "").slice(0, 2); return ({ 96: "mtn", 76: "mtn", 97: "airtel", 77: "airtel", 95: "zamtel", 75: "zamtel" } as Record<string, string>)[p] ?? null; }
+/** Which network a Zambian number belongs to, for Lenco: 096/076 MTN, 097/077 Airtel, 095/075 Zamtel. It lives in lib/wallet.ts. */
+export { zambiaNetwork };
 
 const kenyaNow = () => new Date(Date.now() + 3 * 3_600_000).toISOString().replace(/\D/g, "").slice(0, 14);
 const mpesaPassword = (a: Account, ts: string) => b64(`${a.settings.shortcode}${a.settings.passkey}${ts}`);
