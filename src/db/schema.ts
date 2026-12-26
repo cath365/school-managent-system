@@ -3,6 +3,7 @@ import {
   uniqueIndex, index, check, customType, type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import type { TaxYears } from "../lib/paye";
 
 const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({ dataType: () => "bytea" });
 const money = (name: string) => numeric(name, { precision: 14, scale: 2, mode: "number" });
@@ -22,6 +23,7 @@ export const platformSettings = pgTable("platform_settings", {
   paymentInstructions: text("payment_instructions"),
   signupsOpen: boolean("signups_open").notNull().default(true),
   designPrices: jsonb("design_prices").$type<{ prices?: Record<string, number>; pack?: number; stamp?: number; sms?: Record<string, number> }>().notNull().default({}), // lib/papers.ts designPrices
+  payrollTax: jsonb("payroll_tax").$type<TaxYears>().notNull().default({}), // the owner's corrections to PAYE, NAPSA and NHIMA rates, by year: lib/paye.ts rulesFor
 });
 
 export const plans = pgTable("plans", {
@@ -58,6 +60,7 @@ export const schools = pgTable("schools", {
   reportStyle: jsonb("report_style").$type<{ template?: string; color?: string; parts?: Record<string, boolean>; markLook?: string; markSize?: string }>().notNull().default({}), // how report cards look: lib/papers.ts
   sms: jsonb("sms").$type<Record<string, unknown>>().notNull().default({}), // messages that go out by themselves: lib/sms.ts smsAuto
   stamp: jsonb("stamp").$type<Record<string, unknown>>().notNull().default({}), // the date stamp: lib/stamp.ts
+  payrollTax: text("payroll_tax").notNull().default("auto"), // auto | on | off: whether payslips take off PAYE, NAPSA and NHIMA, lib/paye.ts taxOn
   site: jsonb("site").$type<Record<string, unknown>>().notNull().default({}), // the school's own website: lib/site.ts
   emailParents: boolean("email_parents").notNull().default(true), // news about their children
   trialEndsAt: timestamp("trial_ends_at", { withTimezone: true }).notNull(),
@@ -223,6 +226,8 @@ export const staff = pgTable("staff", {
   deductions: money("deductions").notNull().default(0),
   bankName: text("bank_name"), bankAccount: text("bank_account"),
   momoNumber: text("momo_number"), // where salary can be sent by mobile money, written +260971234567: lib/wallet.ts
+  nrc: text("nrc"), tpin: text("tpin"), napsaNo: text("napsa_no"), nhimaNo: text("nhima_no"), // for the monthly returns to ZRA, NAPSA and NHIMA
+  paysPaye: boolean("pays_paye").notNull().default(true), paysNapsa: boolean("pays_napsa").notNull().default(true), paysNhima: boolean("pays_nhima").notNull().default(true),
   photoId: uuid("photo_id"),
   status: text("status").notNull().default("active"), // active | left
 }, (t) => [uniqueIndex("staff_no_uq").on(t.schoolId, t.staffNo)]);
@@ -514,6 +519,9 @@ export const payslips = pgTable("payslips", {
   ...base(), staffId: uuid("staff_id").notNull().references(() => staff.id, { onDelete: "no action" }), month: text("month").notNull(), // YYYY-MM
   basic: money("basic").notNull(), allowances: money("allowances").notNull(),
   deductions: money("deductions").notNull(), loanRepayment: money("loan_repayment").notNull().default(0),
+  // Taken off for ZRA, NAPSA and NHIMA; the school's own NAPSA and NHIMA share is paid on top and is not taken from the worker
+  paye: money("paye").notNull().default(0), napsa: money("napsa").notNull().default(0), nhima: money("nhima").notNull().default(0),
+  napsaEmployer: money("napsa_employer").notNull().default(0), nhimaEmployer: money("nhima_employer").notNull().default(0),
   loanId: uuid("loan_id").references(() => loans.id, { onDelete: "set null" }),
   net: money("net").notNull(), paidOn: date("paid_on"), method: text("method"),
 }, (t) => [uniqueIndex("payslip_uq").on(t.staffId, t.month)]);

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { ALL_MODULES, addMonths, modulesFor, movedTime, nextPeriod, rentState } from "../src/lib/access";
 import { gradeOf, rank, subjectPercents } from "../src/lib/grades";
 import { invoiceState, payslipFor } from "../src/lib/money";
+import { TAX_DEFAULTS, checkRules, dueDays, payeOn, remitTotals, rulesFor, statutory, taxOn } from "../src/lib/paye";
 import { parseCsv, toCsv } from "../src/lib/csv";
 import { translateMessage, translator } from "../src/lib/i18n";
 
@@ -44,6 +45,38 @@ test("grades, weights and shared places", () => {
   const p = subjectPercents([m("a", "mid", 25, 50), m("a", "end", 100), m("b", "end", 80), m("c", "end", 40)], { mid: 40, end: 60 });
   assert.equal(Math.round(p.get("a")!.get("maths")!), 80); assert.equal(Math.round(p.get("b")!.get("maths")!), 80);
   const r = rank(p); assert.equal(r.get("a")!.place, 1); assert.equal(r.get("b")!.place, 1); assert.equal(r.get("c")!.place, 3);
+});
+test("PAYE, NAPSA and NHIMA follow the Zambian rates of each year", () => {
+  const y26 = rulesFor("2026-12").rules, y27 = rulesFor("2027-01").rules, all = { paysPaye: true, paysNapsa: true, paysNhima: true };
+  assert.equal(rulesFor("2025-06").year, "2026", "months before the first known year use it"); assert.equal(rulesFor("2031-03").year, "2027");
+  // 2026: K10,000 basic and K2,000 allowances. PAYE: nothing on the first K5,100, then 20% of 2,000, 30% of 2,100 and 37% of 2,800
+  assert.deepEqual(statutory(10000, 2000, y26, all), { paye: 2066, napsa: 600, nhima: 100, napsaEmployer: 600, nhimaEmployer: 100 });
+  const slip = payslipFor({ basicSalary: 10000, allowances: 2000, deductions: 150 }, null, y26);
+  assert.deepEqual([slip.paye, slip.napsa, slip.nhima, slip.deductions, slip.net], [2066, 600, 100, 150, 9084]);
+  // 2027 adds 39.5% above K37,000; NAPSA stops at the ceiling
+  assert.deepEqual(statutory(40000, 0, y27, all), { paye: 12501, napsa: 1861.8, nhima: 400, napsaEmployer: 1861.8, nhimaEmployer: 400 });
+  assert.equal(payeOn(40000, y26.bands), 12426, "the same pay in 2026 has no 39.5% band");
+  assert.equal(payeOn(5100, y26.bands), 0); assert.equal(payeOn(5101, y26.bands), 0.2); assert.equal(payeOn(0, y26.bands), 0);
+  assert.deepEqual(statutory(3000, 500, y26, { paysPaye: true, paysNapsa: false, paysNhima: true }), { paye: 0, napsa: 0, nhima: 30, napsaEmployer: 0, nhimaEmployer: 30 }, "a worker NAPSA does not cover");
+  // Without rules nothing changes, so schools outside Zambia keep their payslips as they were
+  assert.deepEqual(payslipFor({ basicSalary: 10000, allowances: 2000, deductions: 150 }, null), { basic: 10000, allowances: 2000, deductions: 150, paye: 0, napsa: 0, nhima: 0, napsaEmployer: 0, nhimaEmployer: 0, loanRepayment: 0, net: 11850 });
+  // A loan repayment only takes what is left after taxes
+  assert.equal(payslipFor({ basicSalary: 6000, allowances: 0, deductions: 0 }, { amount: 9000, repaid: 0, monthlyRepayment: 9000 }, y26).net, 0);
+  // The owner can correct a year, or add one
+  const own = { "2027": { ...TAX_DEFAULTS["2027"], ceiling: 40000 }, "2029": { bands: [[6000, 0], [null, 30]] as [number | null, number][], napsa: 5, ceiling: 45000, nhima: 1 } };
+  assert.equal(rulesFor("2027-05", own).rules.ceiling, 40000); assert.equal(rulesFor("2028-05", own).year, "2027"); assert.equal(rulesFor("2029-01", own).year, "2029");
+  assert.equal(TAX_DEFAULTS["2027"].ceiling, 37236, "the built-in rates are not changed by a correction");
+  assert.equal(checkRules(TAX_DEFAULTS["2027"]), null);
+  assert.match(checkRules({ ...y26, bands: [[5100, 0], [5000, 20], [null, 30]] }) ?? "", /above the one before/);
+  assert.match(checkRules({ ...y26, bands: [[5100, 0], [7100, 20]] }) ?? "", /last band/);
+  assert.match(checkRules({ ...y26, bands: [[null, 0], [7100, 20]] }) ?? "", /last band/);
+  assert.match(checkRules({ ...y26, bands: [[null, 120]] }) ?? "", /between 0 and 100/);
+  assert.match(checkRules({ ...y26, ceiling: 0 }) ?? "", /ceiling/);
+  // Which schools take them off, what to send, and by when
+  assert.deepEqual([taxOn({ payrollTax: "auto", currency: "ZMW" }), taxOn({ payrollTax: "auto", currency: "USD" }), taxOn({ payrollTax: "on", currency: "USD" }), taxOn({ payrollTax: "off", currency: "ZMW" })], [true, false, true, false]);
+  const z = remitTotals([statutory(10000, 2000, y26, all), statutory(3000, 0, y26, all), { paye: 0, napsa: 0, nhima: 0, napsaEmployer: 0, nhimaEmployer: 0 }]);
+  assert.deepEqual(z, { paye: 2066, napsa: 750, napsaEmployer: 750, nhima: 130, nhimaEmployer: 130, workers: 2 });
+  assert.deepEqual(dueDays("2026-12"), { paye: "2027-01-14", napsa: "2027-01-10", nhima: "2027-01-10" }); assert.equal(dueDays("2026-03").paye, "2026-04-14");
 });
 test("payslips and invoices add up", () => {
   const p = payslipFor({ basicSalary: 1000, allowances: 100, deductions: 50 }, { amount: 300, repaid: 280, monthlyRepayment: 50 });

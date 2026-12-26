@@ -7,6 +7,7 @@ import { s, type DB } from "@/db";
 import { UserError, action, audit, nextNumber, requireSchool, str, type Ctx } from "@/lib/core";
 import { guard } from "@/lib/nav";
 import { payslipFor } from "@/lib/money";
+import { PAYROLL_TAX, rulesFor, taxOn } from "@/lib/paye";
 import { METHODS } from "@/lib/resources";
 import { dueText, tellFamily } from "@/lib/family";
 import { cancelInvoiceRecord, recordReceipt, voidReceipt } from "@/lib/fees";
@@ -136,12 +137,12 @@ export const runPayroll = action(async (f) => {
     // Unpaid payslips are worked out again, so salary changes are picked up
     await db.delete(s.payslips).where(and(eq(s.payslips.schoolId, ctx.sid), eq(s.payslips.month, month), isNull(s.payslips.paidOn)));
     const paid = new Set((await db.select({ id: s.payslips.staffId }).from(s.payslips).where(and(eq(s.payslips.schoolId, ctx.sid), eq(s.payslips.month, month)))).map((r) => r.id));
-    let made = 0;
+    let made = 0; const tax = taxOn(ctx.school) ? rulesFor(month, ctx.platform.payrollTax).rules : null;
     for (const st of await db.select().from(s.staff).where(and(eq(s.staff.schoolId, ctx.sid), eq(s.staff.status, "active")))) {
       if (paid.has(st.id) || st.basicSalary + st.allowances <= 0) continue;
       const [loan] = await db.select().from(s.loans).where(and(eq(s.loans.schoolId, ctx.sid), eq(s.loans.staffId, st.id), eq(s.loans.status, "active"))).orderBy(s.loans.issuedOn).limit(1);
-      const slip = payslipFor(st, loan ?? null);
-      if (slip.net < 0) throw new UserError(`${st.firstName} ${st.lastName}: deductions are more than the pay. Correct the staff record first.`);
+      const slip = payslipFor(st, loan ?? null, tax);
+      if (slip.net < 0) throw new UserError(`${st.firstName} ${st.lastName}: deductions and taxes are more than the pay. Correct the staff record first.`);
       await db.insert(s.payslips).values({ schoolId: ctx.sid, staffId: st.id, month, ...slip, loanId: slip.loanRepayment ? loan.id : null });
       made++;
     }
@@ -170,4 +171,13 @@ export const payPayslips = action(async (f) => {
     return rows.length;
   });
   finish(); return { ok: `${n} payslips marked as paid.` };
+});
+
+/** Whether payslips take off PAYE, NAPSA and NHIMA. Payslips already prepared change only when they are worked out again. */
+export const savePayrollTax = action(async (f) => {
+  const ctx = await requireSchool(guard("payroll")); const v = str(f, "payrollTax", 4);
+  if (!(v in PAYROLL_TAX)) throw new UserError("Choose whether payslips take off PAYE, NAPSA and NHIMA.");
+  await ctx.db.update(s.schools).set({ payrollTax: v }).where(eq(s.schools.id, ctx.sid));
+  await audit(ctx, "Changed payroll taxes", v); finish();
+  return { ok: "Saved. Unpaid payslips change when you work them out again." };
 });

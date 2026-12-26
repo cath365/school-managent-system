@@ -10,6 +10,7 @@ import { CURRENCIES } from "@/lib/currencies";
 import { isDay, isUuid, round2 } from "@/lib/format";
 import { removeObjects, storedPathsOf } from "@/lib/storage";
 import { notify, notifyRoles } from "@/lib/alerts";
+import { TAX_DEFAULTS, checkRules, type Band, type TaxRules } from "@/lib/paye";
 
 /* Actions of the platform owner. Each one starts with requireOwner(). */
 const done = () => revalidatePath("/platform", "layout");
@@ -88,4 +89,24 @@ export const answerTicket = action(async (f) => {
   if (body) await db.insert(s.ticketReplies).values({ ticketId: id, fromPlatform: true, authorName: user.name, body }); await db.update(s.tickets).set({ status: close ? "closed" : "answered", updatedAt: new Date() }).where(eq(s.tickets.id, id));
   if (body) { const [k] = await db.select().from(s.tickets).where(eq(s.tickets.id, id)); if (k) await notify(db, { schoolId: k.schoolId, kind: "support", title: k.subject, from: platform.name }, [{ userId: k.userId, href: `/app/support?open=${id}` }]).catch((e) => console.error("notify", e)); }
   done(); return { ok: close ? "Closed." : "Sent." };
+});
+
+/** The owner corrects a year's PAYE bands, NAPSA and NHIMA, or adds a new year when the budget changes them. Schools use them from the next payroll they prepare. */
+export const saveTaxRates = action(async (f) => {
+  const { db, user, platform } = await requireOwner(); const year = str(f, "year", 4); if (!/^20\d\d$/.test(year)) throw new UserError("Enter the year these rates start, such as 2027.");
+  const own = { ...platform.payrollTax };
+  if (str(f, "reset", 2) === "1") {
+    delete own[year]; await db.update(s.platformSettings).set({ payrollTax: own }).where(eq(s.platformSettings.id, 1));
+    await audit({ db, user }, "Reset payroll tax rates", year); done(); redirect(`/platform/payroll-tax?reset=${year}`);
+  }
+  const pct = (raw: string, what: string) => { if (!/^\d{1,3}(\.\d{1,2})?$/.test(raw)) throw new UserError(`${what}: enter a percentage, such as 37 or 39.5.`); return Number(raw); };
+  const bands: Band[] = [];
+  for (let i = 0; i < 8; i++) {
+    const upTo = str(f, `upTo${i}`, 14).replace(/,/g, ""); const p = str(f, `percent${i}`, 6); if (!upTo && !p) continue;
+    bands.push([upTo ? round2(num(upTo, `Band ${i + 1}`)) : null, pct(p, `Band ${i + 1}`)]);
+  }
+  const rules: TaxRules = { bands, napsa: pct(str(f, "napsa", 6), "NAPSA"), ceiling: round2(num(str(f, "ceiling", 14).replace(/,/g, ""), "NAPSA ceiling")), nhima: pct(str(f, "nhima", 6), "NHIMA") };
+  const bad = checkRules(rules); if (bad) throw new UserError(bad);
+  own[year] = rules; await db.update(s.platformSettings).set({ payrollTax: own }).where(eq(s.platformSettings.id, 1));
+  await audit({ db, user }, "Changed payroll tax rates", year); done(); return { ok: `Rates for ${year} saved. Schools use them from the next payroll they prepare.` };
 });

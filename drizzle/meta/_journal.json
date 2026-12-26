@@ -162,6 +162,13 @@
       "when": 1798377000000,
       "tag": "0023_bus_fees_gps",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798463400000,
+      "tag": "0024_payroll_tax",
+      "breakpoints": true
     }
   ]
 }

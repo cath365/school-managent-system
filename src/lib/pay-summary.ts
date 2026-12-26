@@ -5,17 +5,18 @@ import type { Ctx } from "./core";
 import { round2 } from "./format";
 
 /** One payslip, as the yearly summary needs it. */
-export type Slip = { month: string; basic: number; allowances: number; deductions: number; loanRepayment: number; net: number; paidOn: string | null; method: string | null };
-export type YearTotals = { months: number; basic: number; allowances: number; gross: number; deductions: number; loanRepayment: number; net: number; unpaidMonths: number; unpaid: number };
+export type Slip = { month: string; basic: number; allowances: number; deductions: number; loanRepayment: number; net: number; paidOn: string | null; method: string | null; paye: number; napsa: number; nhima: number; napsaEmployer: number; nhimaEmployer: number };
+export type YearTotals = { months: number; basic: number; allowances: number; gross: number; paye: number; napsa: number; nhima: number; napsaEmployer: number; nhimaEmployer: number; deductions: number; loanRepayment: number; net: number; unpaidMonths: number; unpaid: number };
+const SUMS = ["basic", "allowances", "paye", "napsa", "nhima", "napsaEmployer", "nhimaEmployer", "deductions", "loanRepayment", "net"] as const;
 
 /** What a worker earned in a year: only paid payslips count as paid; ones prepared but not paid yet are shown on their own. */
 export function sumSlips(slips: Slip[]): YearTotals {
-  const z: YearTotals = { months: 0, basic: 0, allowances: 0, gross: 0, deductions: 0, loanRepayment: 0, net: 0, unpaidMonths: 0, unpaid: 0 };
+  const z: YearTotals = { months: 0, basic: 0, allowances: 0, gross: 0, paye: 0, napsa: 0, nhima: 0, napsaEmployer: 0, nhimaEmployer: 0, deductions: 0, loanRepayment: 0, net: 0, unpaidMonths: 0, unpaid: 0 };
   for (const p of slips) {
     if (!p.paidOn) { z.unpaidMonths++; z.unpaid += p.net; continue; }
-    z.months++; z.basic += p.basic; z.allowances += p.allowances; z.deductions += p.deductions; z.loanRepayment += p.loanRepayment; z.net += p.net;
+    z.months++; for (const k of SUMS) z[k] += p[k];
   }
-  for (const k of ["basic", "allowances", "deductions", "loanRepayment", "net", "unpaid"] as const) z[k] = round2(z[k]);
+  for (const k of [...SUMS, "unpaid"] as const) z[k] = round2(z[k]);
   z.gross = round2(z.basic + z.allowances); return z;
 }
 

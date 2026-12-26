@@ -94,6 +94,10 @@ const staffFields = (withRole: boolean): Field[] => [
   f("deductions", "Deductions (monthly)", "money", { def: 0, min: 0, confidential: true }),
   f("bankName", "Bank", "text", { confidential: true }), f("bankAccount", "Account number", "text", { confidential: true }),
   f("momoNumber", "Mobile money number", "tel", { confidential: true, wallet: true, hint: "Salary can be sent to this number. Airtel, MTN or Zamtel." }),
+  f("nrc", "NRC number", "text", { confidential: true, hint: "National registration card, for the monthly returns" }), f("tpin", "TPIN", "text", { confidential: true, hint: "Their ZRA taxpayer number" }),
+  f("napsaNo", "NAPSA number", "text", { confidential: true }), f("nhimaNo", "NHIMA number", "text", { confidential: true }),
+  f("paysPaye", "Pays PAYE", "bool", { def: true, confidential: true, hint: "Untick only if ZRA has exempted them" }), f("paysNapsa", "Pays NAPSA", "bool", { def: true, confidential: true, hint: "Untick for workers NAPSA does not cover, such as those past retirement age" }),
+  f("paysNhima", "Pays NHIMA", "bool", { def: true, confidential: true }),
   f("photoId", "Photo", "image"), sel("status", "Status", { active: "Active", left: "Left" }, { ...RL, def: "active", filter: true }),
 ];
 const staffResource = (key: string, one: string, many: string, role?: string): Resource => ({
