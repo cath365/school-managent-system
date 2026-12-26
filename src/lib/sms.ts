@@ -1,11 +1,12 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { after } from "next/server";
-import { and, eq, inArray, like, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, like, ne, sql } from "drizzle-orm";
 import { s, type DB } from "@/db";
 import { UserError } from "./core";
 import { smsNumber, smsParts } from "./sms-count";
 import { freeTrial, rentState } from "./access";
+import type { Prospect } from "./prospects";
 
 /* Text messages to parents and staff, sent through Zambox (zambox.zambrite.com), which reaches MTN, Airtel and Zamtel.
    The owner has one Zambox account (ZAMBOX_API_KEY, and ZAMBOX_SENDER once a sender name is approved). Schools buy
@@ -89,6 +90,13 @@ export async function smsFamilies(ctx: Ctx) {
   return [...out.values()];
 }
 export const staffPhones = (ctx: Ctx) => ctx.db.select({ name: s.staff.firstName, phone: s.staff.phone }).from(s.staff).where(and(eq(s.staff.schoolId, ctx.sid), eq(s.staff.status, "active")));
+/** People who enquired or applied for a place, newest first, applications before enquiries so a parent who did both is named with the child. */
+export async function smsProspects(ctx: Ctx): Promise<Prospect[]> {
+  const [apps, asks] = await Promise.all([
+    ctx.db.select({ id: s.applications.id, name: s.applications.parentName, child: s.applications.firstName, phone: s.applications.parentPhone, status: s.applications.status, at: s.applications.createdAt }).from(s.applications).where(eq(s.applications.schoolId, ctx.sid)).orderBy(desc(s.applications.createdAt)),
+    ctx.db.select({ id: s.enquiries.id, name: s.enquiries.name, phone: s.enquiries.phone, status: s.enquiries.status, at: s.enquiries.createdAt }).from(s.enquiries).where(eq(s.enquiries.schoolId, ctx.sid)).orderBy(desc(s.enquiries.createdAt))]);
+  return [...apps.map((x) => ({ ...x, kind: "application" as const })), ...asks.map((x) => ({ ...x, child: "", kind: "enquiry" as const }))];
+}
 
 /* -------------------------------------------------------- messages that go by themselves */
 import { fmtDay, fmtMoney } from "./format";

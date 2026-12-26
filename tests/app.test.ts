@@ -1120,3 +1120,31 @@ test("poster designs: at least 150, each complete, and the wording filled in", a
   assert.ok(!P.POSTERS.some((x) => P.fillWording(x.w, { year: 2026, school: "S" }).join(" ").includes("{")), "no placeholder is left unfilled");
   const { PAGES } = await import("../src/lib/nav"); assert.deepEqual(PAGES.posters.roles, ["admin", "receptionist"], "only the administrator and the receptionist make posters");
 });
+test("follow-up texts: each group holds the right families, once per phone, within the days chosen", async () => {
+  const P = await import("../src/lib/prospects"); const now = at("2026-06-30"); const ago = (d: number) => new Date(now.getTime() - d * 86_400_000);
+  const p = (kind: "enquiry" | "application", id: string, status: string, phone: string | null, days: number, child = "") => ({ kind, id, name: `Parent ${id}`, child, phone, status, at: ago(days) });
+  const list = [
+    p("application", "a1", "new", "+260 971 000 001", 5, "Faraja"), p("application", "a2", "admitted", "0972000002", 10, "Mwila"), p("application", "a3", "rejected", "0973000003", 3, "Bupe"),
+    p("application", "a4", "interview", "0974000004", 200, "Chola"),
+    p("enquiry", "e1", "new", "0971000001", 6), p("enquiry", "e2", "contacted", "0975000005", 40), p("enquiry", "e3", "closed", "0976000006", 2),
+    p("enquiry", "e4", "new", null, 1), p("enquiry", "e5", "new", "12", 1), p("enquiry", "e6", "new", "+260975000005", 50),
+  ];
+  const ids = (g: Parameters<typeof P.prospectsIn>[1], d: number) => P.prospectsIn(list, g, d, now).map((x) => x.id);
+  assert.deepEqual(ids("applied", 0), ["a1", "a4"], "new and interview applications; turned down ones never");
+  assert.deepEqual(ids("applied", 90), ["a1"], "only those who asked within the days chosen");
+  assert.deepEqual(ids("admitted", 90), ["a2"]);
+  assert.deepEqual(ids("enquired-new", 90), ["e1", "e6"], "no phone or a too short number is left out");
+  assert.deepEqual(ids("enquired", 90), ["e1", "e2"], "the same phone written two ways is texted once, closed enquiries never");
+  assert.deepEqual(ids("enquired", 30), ["e1"]);
+  assert.equal(P.phoneKey("+260 971 000 001"), P.phoneKey("0971000001"));
+  assert.equal(P.prospectDays("365"), 365); assert.equal(P.prospectDays("0"), 0); assert.equal(P.prospectDays("7"), 90, "an unknown choice falls back to 3 months"); assert.equal(P.prospectDays(null), 90);
+  assert.ok(P.isProspectGroup("admitted")); assert.ok(!P.isProspectGroup("toString"), "only real groups, not inherited names");
+  const has = (on: boolean) => () => on;
+  assert.ok(P.mayFollowUp({ role: "receptionist", has: has(true) })); assert.ok(!P.mayFollowUp({ role: "accountant", has: has(true) }), "accountants text parents about fees, not enquiries");
+  assert.ok(!P.mayFollowUp({ role: "admin", has: has(false) }), "only on plans with the front office");
+  for (const g of Object.keys(P.PROSPECT_GROUPS) as (keyof typeof P.PROSPECT_GROUPS)[]) assert.ok(P.PROSPECT_IDEAS.some((x) => x.for.includes(g)), `every group has a message to start from: ${g}`);
+  assert.ok(!P.PROSPECT_IDEAS.some((x) => x.text.includes("{child}") && x.for.some((g) => g.startsWith("enquired"))), "enquiries have no child's name, so their messages don't use it");
+  const { fillSms, smsParts } = await import("../src/lib/sms-count");
+  for (const lang of ["en", "fr", "sw"]) for (const x of P.PROSPECT_IDEAS) { const text = translator(lang)(x.text); assert.ok(lang === "en" || text !== x.text, `translated: ${lang}`);
+    assert.equal(smsParts(`Greenhill Primary School: ${fillSms(text, { parent: "Agnes", child: "Faraja", balance: "", school: "" })}`), 1, `a message to start from costs one SMS: ${lang} ${x.label}`); }
+});
