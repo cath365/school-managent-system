@@ -63,6 +63,10 @@ Then open http://localhost:3000. Press Ctrl+C in the terminal to stop it.
 
 The backups hold personal details and login data, so keep the folder private.
 
+## Social media posters
+
+The administrator and the receptionist make posters for Facebook, WhatsApp and Instagram under **Communication → Social media posters**. There are 208 ready designs: 52 occasions (admissions, open day, exams, results, graduation, sports, PTA meetings, fees reminders, Christmas, Independence Day and more), each in four looks from 18 designs, 14 colour sets and 5 letter styles. The school changes the words, the design, the colours (or its own colour), the letters, the size (square, tall or WhatsApp status) and adds a photo. The school's name, logo, phone, email and website address are filled in. The picture is drawn in the browser and downloaded as a PNG, or shared straight to WhatsApp or Facebook on a phone; photos never leave the device and nothing is saved on the server. The designs are in `src/lib/posters.ts` and the drawing in `src/components/poster-draw.ts`. Test: `node tests/posters.mjs <url>`.
+
 ## School websites
 
 Every school has its own website at `/s/<school>`. The administrator fills it in under **School website**: colour, photos, headline, facilities, programmes, numbers, comments from parents and contact details. Parts left empty are not shown, and student numbers appear only after the school agrees. News comes from notices marked "Everyone and the school's website"; the photo section shows gallery items ticked for the website. Photos are made smaller in the browser before they are sent.

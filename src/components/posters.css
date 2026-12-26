@@ -1,0 +1,38 @@
+@import "@fontsource/great-vibes";
+@import "@fontsource/unifrakturcook/700.css";
+@import "@fontsource-variable/cinzel";
+@import "@fontsource-variable/playfair-display";
+@import "@fontsource-variable/playfair-display/wght-italic.css";
+@import "@fontsource-variable/eb-garamond";
+@import "@fontsource-variable/eb-garamond/wght-italic.css";
+@import "@fontsource-variable/baloo-2";
+@import "@fontsource-variable/dancing-script";
+
+.pz-bar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.pz-bar input[type=search] { max-width: 18rem; }
+.pz-chips { display: flex; flex-wrap: wrap; gap: .4rem; }
+.pz-chips button { border: 1px solid #c5cedb; background: #fff; border-radius: 99px; padding: .35rem .85rem; font: inherit; font-size: .9rem; font-weight: 550; cursor: pointer; color: var(--ink); min-height: 36px; }
+.pz-chips button[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.pz-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12.5rem), 1fr)); }
+.pz-card { display: grid; gap: .45rem; padding: 0; border: 0; background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.pz-card canvas, .pz-card .pz-wait { width: 100%; height: auto; display: block; border-radius: 8px; box-shadow: 0 1px 2px rgba(16,24,40,.12), 0 4px 14px rgba(16,24,40,.08); background: #eef1f5; transition: transform .15s, box-shadow .15s; }
+.pz-card:hover canvas, .pz-card:focus-visible canvas { transform: translateY(-2px); box-shadow: 0 2px 4px rgba(16,24,40,.14), 0 10px 24px rgba(16,24,40,.14); }
+.pz-card:focus-visible { outline: none; } .pz-card:focus-visible canvas { outline: 3px solid var(--brand); outline-offset: 2px; }
+.pz-card b { font-weight: 600; font-size: .92rem; line-height: 1.25; } .pz-card span { color: var(--muted); font-size: .82rem; }
+.pz-edit { display: grid; gap: 1.2rem; grid-template-columns: minmax(19rem, 5fr) 7fr; align-items: start; }
+.pz-edit > .pz-view { position: sticky; top: calc(60px + 1rem); display: grid; gap: .8rem; }
+.pz-view canvas { width: 100%; height: auto; max-height: calc(100dvh - 60px - 9rem); object-fit: contain; display: block; border-radius: 8px; box-shadow: 0 2px 6px rgba(16,24,40,.12), 0 12px 32px rgba(16,24,40,.12); background: #eef1f5; }
+.pz-sizes { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+.pz-sizes label { margin: 0; border: 1px solid #c5cedb; border-radius: 8px; padding: .5rem .6rem; cursor: pointer; display: grid; gap: .1rem; font-weight: 600; background: #fff; }
+.pz-sizes label:has(input:checked) { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.pz-sizes input { position: absolute; opacity: 0; width: 1px; height: 1px; } .pz-sizes small { font-weight: 400; color: var(--muted); font-size: .78rem; line-height: 1.25; }
+.pz-sizes label:has(input:focus-visible) { outline: 3px solid var(--brand); outline-offset: 2px; }
+.pz-icons { display: grid; grid-template-columns: repeat(auto-fill, 42px); gap: .35rem; }
+.pz-icons button { width: 42px; height: 42px; display: grid; place-items: center; border: 1px solid #c5cedb; border-radius: 8px; background: #fff; cursor: pointer; color: var(--ink); padding: 0; }
+.pz-icons button[aria-pressed=true] { background: var(--ink); color: #fff; border-color: var(--ink); }
+.pz-own { display: flex; gap: .5rem; align-items: center; font-weight: 500; margin: .4rem 0 0; }
+.pz-own input { width: 46px; height: 38px; padding: 2px; min-height: 0; }
+.pz-photo { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
+.pz-photo img { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; }
+.pz-range { display: grid; grid-template-columns: 8rem 1fr; gap: .4rem .8rem; align-items: center; } .pz-range label { margin: 0; font-weight: 500; } .pz-range input { min-height: 0; padding: 0; }
+@media (max-width: 900px) { .pz-edit { grid-template-columns: minmax(0, 1fr); } .pz-edit > .pz-view { position: static; order: -1; } .pz-view canvas { max-height: 60vh; } }

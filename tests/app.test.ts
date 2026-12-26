@@ -1104,3 +1104,19 @@ test("monthly statements bill each payment once, carry later changes and credit 
   assert.equal((await St.statementList(db, { schoolId: b.sid })).length, 0); assert.equal((await St.openBalances(db, a.sid)).length, 0, "nothing open");
   void inv; void inArray;
 });
+
+test("poster designs: at least 150, each complete, and the wording filled in", async () => {
+  const P = await import("../src/lib/posters"); const { POSTER_ICONS } = await import("../src/lib/poster-icons");
+  assert.ok(P.POSTERS.length >= 150, `${P.POSTERS.length} designs`); assert.equal(new Set(P.POSTERS.map((x) => x.id)).size, P.POSTERS.length, "every design has its own id");
+  assert.equal(new Set(P.POSTERS.map((x) => `${x.occasion} ${x.layout} ${x.palette} ${x.type}`)).size, P.POSTERS.length, "no two designs of an occasion look the same");
+  for (const x of P.POSTERS) {
+    assert.ok(P.POSTER_LAYOUTS[x.layout] && P.POSTER_PALETTES[x.palette] && P.POSTER_TYPES[x.type] && POSTER_ICONS[x.icon], `${x.id} uses only known choices`);
+    assert.equal(x.w.length, 7); assert.ok(x.w[1].trim(), `${x.id} has a headline`); assert.ok(P.POSTER_GROUPS[P.occasionOf(x.occasion)!.group]);
+  }
+  for (const k of Object.keys(P.POSTER_LAYOUTS)) assert.ok(P.POSTERS.some((x) => x.layout === k), `design ${k} is used`);
+  for (const p of Object.values(P.POSTER_PALETTES)) for (const c of [p.main, p.deep, p.gold, p.paper, p.ink, ...p.more]) assert.match(c, /^#[0-9a-f]{6}$/, p.label);
+  assert.equal(new Set(P.OCCASIONS.map((o) => o.key)).size, P.OCCASIONS.length);
+  const w = P.fillWording(["{year}", "Enrol for {next}", "{school}", "", "", "", ""], { year: 2026, school: "Hill School" }); assert.deepEqual(w.slice(0, 3), ["2026", "Enrol for 2027", "Hill School"]);
+  assert.ok(!P.POSTERS.some((x) => P.fillWording(x.w, { year: 2026, school: "S" }).join(" ").includes("{")), "no placeholder is left unfilled");
+  const { PAGES } = await import("../src/lib/nav"); assert.deepEqual(PAGES.posters.roles, ["admin", "receptionist"], "only the administrator and the receptionist make posters");
+});
