@@ -91,6 +91,18 @@ Each school can paste its own Flutterwave secret key under **Online payments**. 
 
 A school can choose **Lenco** in its mobile money settings and paste its Lenco Pay API token (a sandbox token while testing, a live one with **Real payments** ticked). The parent types an MTN, Airtel or Zamtel number on the invoice and approves the request on the phone. Lenco's fee is added on top for the parent, so the school gets the whole amount, and the fee is shown next to the payment. The money goes to the school's Lenco account; the owner sees each school's monthly total and the commission owed under **Payments** (see Platform commission below). Payments are checked with Lenco itself; the optional webhook (`/momo/lenco`) only says which payment to check. Tests: `node tests/lenco-stub.mjs 54700`, start the app with `MOMO_TEST_URL=http://127.0.0.1:54700`, then `node tests/lenco.mjs <url>`.
 
+## Payments through Bila
+
+**Bila** (usebila.com) works like Lenco: MTN, Airtel and Zamtel in Kwacha, a request to the payer's phone, and Bila's fee added on top for the payer.
+- **The owner** can use it for subscriptions and extras, under Platform → Settings → Mobile money.
+- **A school** can use its own Bila account for fees.
+
+The settings are the secret API key (`sk_test_` with Real payments unticked, `sk_live_` with it ticked), the wallet ID, and the webhook signing secret.
+
+Bila only takes calls from addresses on the account's IP allowlist, so the calls go through the payment relay (`scripts/bila-relay.mjs`) on a server with a fixed address. Set `BILA_RELAY_URL` and `BILA_RELAY_KEY` on Vercel; setup is in [docs/bila-relay.md](docs/bila-relay.md).
+
+Bila's webhook (`/momo/bila`, one per Bila account) is checked against the signing secret, and the payment is then checked with Bila itself before it is recorded.
+
 ### Platform commission
 
 School money always goes straight to the school's own account. The platform never holds it. The owner sets the platform's commission under **Commission** in the owner area: one agreement for every school, and any school can have its own. An agreement is a percentage, a fixed amount a payment, or both, with an optional smallest and largest amount a payment, for chosen kinds of charge (school fees, exams, transport and so on, set on each fee type and invoice line). An agreement starts on a day and stays in force until a newer one starts or it is ended.

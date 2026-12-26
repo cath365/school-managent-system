@@ -487,7 +487,7 @@ export const platformCommissions = pgTable("platform_commissions", {
   paymentId: uuid("payment_id").notNull().references(() => payments.id, { onDelete: "no action" }), // the receipt; one record each, never two
   momoPaymentId: uuid("momo_payment_id"), invoiceId: uuid("invoice_id").notNull(),
   paidOn: date("paid_on").notNull(), currency: text("currency").notNull(),
-  online: boolean("online").notNull(), channel: text("channel").notNull(), // lenco | mtn | airtel | mpesa | stripe | flutterwave, or by hand: reported | cash | bank | mobile | card | cheque
+  online: boolean("online").notNull(), channel: text("channel").notNull(), // lenco | bila | mtn | airtel | mpesa | stripe | flutterwave, or by hand: reported | cash | bank | mobile | card | cheque
   gross: money("gross").notNull(), excess: money("excess").notNull().default(0), // what was paid, and the part beyond what the invoice owed
   providerFee: money("provider_fee").notNull().default(0), feePaidBy: text("fee_paid_by"), // payer | school | null when the service didn't say
   base: money("base").notNull(), commission: money("commission").notNull(), schoolNet: money("school_net").notNull(), // base: the part the agreement covers
@@ -671,7 +671,7 @@ export const designPurchases = pgTable("design_purchases", {
 export const momoAccounts = pgTable("momo_accounts", {
   id: id(),
   schoolId: uuid("school_id").references(() => schools.id, { onDelete: "cascade" }), // null = the platform owner
-  provider: text("provider").notNull().default("off"), // off | practice | lenco | mpesa | mtn | airtel
+  provider: text("provider").notNull().default("off"), // off | practice | lenco | bila | mpesa | mtn | airtel
   live: boolean("live").notNull().default(false), // false = the provider's test system
   settings: jsonb("settings").$type<Record<string, string>>().notNull().default({}),
   numbers: text("numbers"), // numbers payers can send money to by themselves
@@ -684,7 +684,7 @@ export const momoAccounts = pgTable("momo_accounts", {
 export const momoPayments = pgTable("momo_payments", {
   ...base(),
   kind: text("kind").notNull(), // fee | rent | purchase (a design, the date stamp or SMS, bought from the owner) | statement (the platform's monthly commission statement)
-  provider: text("provider").notNull(), // practice | lenco | mpesa | mtn | airtel | manual | stripe (card) | flutterwave
+  provider: text("provider").notNull(), // practice | lenco | bila | mpesa | mtn | airtel | manual | stripe (card) | flutterwave
   status: text("status").notNull().default("waiting"), // waiting | paid | failed
   phone: text("phone").notNull(),
   amount: money("amount").notNull(),

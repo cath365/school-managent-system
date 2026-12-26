@@ -8,7 +8,7 @@ import { METHODS } from "@/lib/resources";
 import { KINDS, lastRuns, openCounts } from "@/lib/reconcile";
 
 /** How a receipt came in, for reconciliation: a payment service, a code a parent reported, or by hand with a way of paying. */
-export const HOW: Record<string, string> = { reported: "Code reported by a parent", lenco: "Lenco", flutterwave: "Flutterwave", stripe: "Card (Stripe)", mtn: "MTN Mobile Money", airtel: "Airtel Money", mpesa: "M-Pesa" };
+export const HOW: Record<string, string> = { reported: "Code reported by a parent", lenco: "Lenco", bila: "Bila", flutterwave: "Flutterwave", stripe: "Card (Stripe)", mtn: "MTN Mobile Money", airtel: "Airtel Money", mpesa: "M-Pesa" };
 export const howLabel = (h: string, t: (x: string) => string) => h.startsWith("hand:") ? `${t("Recorded by hand")}: ${t(METHODS[h.slice(5)] ?? h.slice(5))}` : t(HOW[h] ?? h);
 
 /* The school's money as its proprietor sees it: the dashboard, its alerts, the financial activity timeline and the financial reports.

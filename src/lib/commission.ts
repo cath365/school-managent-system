@@ -18,8 +18,8 @@ export type Rule = Pick<Agreement, "model" | "percent" | "fixed" | "minimum" | "
 
 export const MODELS: Record<string, string> = { percent: "A percentage", fixed: "A fixed amount", both: "A percentage plus a fixed amount" };
 /** Payments that went through a payment service. Practice payments move no money, so they earn nothing. */
-export const ONLINE = ["lenco", "mtn", "airtel", "mpesa", "stripe", "flutterwave"];
-export const CHANNEL: Record<string, string> = { lenco: "Lenco", mtn: "MTN", airtel: "Airtel", mpesa: "M-Pesa", stripe: "Card (Stripe)", flutterwave: "Flutterwave", reported: "Code reported by a parent", cash: "Cash", bank: "Bank transfer", mobile: "Mobile money, by hand", card: "Card, by hand", cheque: "Cheque" };
+export const ONLINE = ["lenco", "bila", "mtn", "airtel", "mpesa", "stripe", "flutterwave"];
+export const CHANNEL: Record<string, string> = { lenco: "Lenco", bila: "Bila", mtn: "MTN", airtel: "Airtel", mpesa: "M-Pesa", stripe: "Card (Stripe)", flutterwave: "Flutterwave", reported: "Code reported by a parent", cash: "Cash", bank: "Bank transfer", mobile: "Mobile money, by hand", card: "Card, by hand", cheque: "Cheque" };
 
 /* ------------------------------------------------------------- the arithmetic */
 

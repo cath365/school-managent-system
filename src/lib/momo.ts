@@ -1,5 +1,5 @@
 import "server-only";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import Stripe from "stripe";
 import { and, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import { s, type DB } from "@/db";
@@ -23,7 +23,7 @@ export const purchasePage = (item: string) => (item.startsWith("sms-") ? "/app/s
 
 export type Account = typeof s.momoAccounts.$inferSelect;
 export type MomoRow = typeof s.momoPayments.$inferSelect;
-export type Provider = "practice" | "lenco" | "mpesa" | "mtn" | "airtel";
+export type Provider = "practice" | "lenco" | "bila" | "mpesa" | "mtn" | "airtel";
 type Setting = { key: string; label: string; hint?: string; secret?: boolean; optional?: boolean };
 
 export const PROVIDERS: Record<Provider, { label: string; note: string; settings: Setting[] }> = {
@@ -31,6 +31,14 @@ export const PROVIDERS: Record<Provider, { label: string; note: string; settings
   lenco: {
     label: "Lenco: MTN, Airtel and Zamtel (Zambia)", note: "The easiest way in Zambia. Open a Lenco business account, then create an API token in the Lenco Pay part of your Lenco dashboard. Lenco's fee is added on top for the payer, so the school receives the whole amount. Kwacha only.",
     settings: [{ key: "apiToken", label: "API token", secret: true }],
+  },
+  bila: {
+    label: "Bila: MTN, Airtel and Zamtel (Zambia)", note: "Open a Bila merchant account and get it verified. In the Bila dashboard, make a secret API key and copy your wallet ID. Then add the webhook address shown here and copy its signing secret, and add the payment relay's address to the IP allowlist: Bila takes calls only from addresses on that list. Bila's fee is added on top for the payer, so you receive the whole amount. Kwacha only.",
+    settings: [
+      { key: "apiKey", label: "Secret API key", secret: true, hint: "Starts with sk_test_ for testing, or sk_live_ for real payments" },
+      { key: "walletId", label: "Wallet ID", hint: "The Bila account the money goes into. It is listed in your Bila dashboard." },
+      { key: "webhookSecret", label: "Webhook signing secret", secret: true, optional: true, hint: "Shown once when you add the webhook address in Bila. With it, notices that weren't signed by Bila are turned away." },
+    ],
   },
   mpesa: {
     label: "M-Pesa (Safaricom)", note: "Needs an M-Pesa paybill or till number and an app on Safaricom's Daraja website. Amounts are in KES.",
@@ -83,7 +91,17 @@ function readKeys(f: FormData, provider: Provider, old: Account | null) {
     if (!/^\d{1,4}$/.test(settings.countryCode)) throw new UserError("Country dialling code: digits only, such as 260.");
   }
   if (provider === "airtel") { settings.country = settings.country.toUpperCase(); if (!/^[A-Z]{2}$/.test(settings.country)) throw new UserError("Country: use the two-letter code, such as ZM."); }
+  if (provider === "bila") bilaKeys(settings, f.get("live") === "on");
   return settings;
+}
+/** Bila's keys work only on their own side: a test key on Bila's test system, a live key on real payments. */
+function bilaKeys(x: Record<string, string>, live: boolean) {
+  if (!/^sk_(test|live)_\S{8,}$/.test(x.apiKey)) throw new UserError("Secret API key: copy the whole key from your Bila dashboard. It starts with sk_test_ or sk_live_.");
+  const test = x.apiKey.startsWith("sk_test_");
+  if (test && live) throw new UserError("This is a test key (sk_test_). Untick Real payments, or use your live key (sk_live_).");
+  if (!test && !live) throw new UserError("This is a live key (sk_live_). Tick Real payments, or use your test key (sk_test_).");
+  if (!/^[a-z0-9]{20,40}$/i.test(x.walletId)) throw new UserError("Wallet ID: copy it from your Bila dashboard, such as cmrurfctf0002qci31ixsb3xg.");
+  if (x.webhookSecret && x.webhookSecret.length < 16) throw new UserError("Webhook signing secret: copy the whole secret Bila showed you.");
 }
 
 /** Saves the settings. */
@@ -97,10 +115,10 @@ export async function saveAccount(db: DB, schoolId: string | null, f: FormData) 
 
 /* The platform owner can use several services side by side: one account for each, all without a school.
    An account may hold only the number schools send money to, or also the keys for automatic requests. */
-export const OWNER_SERVICES = ["lenco", "mtn", "airtel", "mpesa"] as const;
+export const OWNER_SERVICES = ["lenco", "bila", "mtn", "airtel", "mpesa"] as const;
 export type OwnerService = (typeof OWNER_SERVICES)[number];
 /** Filled in for the owner to start with. These alone don't count as keys. */
-export const STARTING: Record<OwnerService, Record<string, string>> = { lenco: {}, mtn: { environment: "mtnzambia", currency: "ZMW", countryCode: "260" }, airtel: { country: "ZM", currency: "ZMW", countryCode: "260" }, mpesa: {} };
+export const STARTING: Record<OwnerService, Record<string, string>> = { lenco: {}, bila: {}, mtn: { environment: "mtnzambia", currency: "ZMW", countryCode: "260" }, airtel: { country: "ZM", currency: "ZMW", countryCode: "260" }, mpesa: {} };
 /** What the owner pays for: rent and purchases go to the owner's accounts, school fees to the school's own. */
 export const toOwner = (kind: string) => kind !== "fee";
 /** Pretend payments are only for trying the system out on your own computer. Online they would give schools free time. */
@@ -135,7 +153,7 @@ export async function savePractice(db: DB, on: boolean) {
 /** The currency the account takes, or null when any currency works. */
 export function accountCurrency(a: Account) {
   if (a.provider === "mpesa") return "KES";
-  if (a.provider === "lenco") return "ZMW";
+  if (a.provider === "lenco" || a.provider === "bila") return "ZMW";
   if ((a.provider === "mtn" || a.provider === "airtel") && !(a.provider === "mtn" && !a.live)) return a.settings.currency; // MTN's sandbox takes EUR only, so it isn't checked
   return null;
 }
@@ -146,11 +164,11 @@ export function intlPhone(raw: string, code: string) {
   if (d.startsWith("+")) d = d.slice(1); else if (d.startsWith("00")) d = d.slice(2); else if (d.startsWith("0")) d = code + d.slice(1); else if (!(d.startsWith(code) && d.length >= code.length + 8)) d = code + d;
   return /^\d{10,15}$/.test(d) ? d : null;
 }
-const dialCode = (a: Account) => (a.provider === "mpesa" ? "254" : a.provider === "lenco" ? "260" : a.settings.countryCode || "");
+const dialCode = (a: Account) => (a.provider === "mpesa" ? "254" : a.provider === "lenco" || a.provider === "bila" ? "260" : a.settings.countryCode || "");
 export function payerPhone(a: Account, raw: string) {
   const code = dialCode(a); const p = code ? intlPhone(raw, code) : (raw.replace(/[^\d]/g, "").length >= 7 ? raw.replace(/[^\d+]/g, "") : null);
   if (!p || (a.provider === "mpesa" && !/^254\d{9}$/.test(p)) || (code && !p.startsWith(code))) throw new UserError("Enter a valid mobile money number, such as 0712 345 678.");
-  if (a.provider === "lenco" && (!/^260\d{9}$/.test(p) || !zambiaNetwork(p))) throw new UserError("Enter an MTN, Airtel or Zamtel number, such as 097 123 4567.");
+  if ((a.provider === "lenco" || a.provider === "bila") && (!/^260\d{9}$/.test(p) || !zambiaNetwork(p))) throw new UserError("Enter an MTN, Airtel or Zamtel number, such as 097 123 4567.");
   return p;
 }
 
@@ -161,10 +179,31 @@ const BASE: Record<Exclude<Provider, "practice">, [string, string]> = {
   mtn: ["https://sandbox.momodeveloper.mtn.com", "https://proxy.momoapi.mtn.com"],
   airtel: ["https://openapiuat.airtel.africa", "https://openapi.airtel.africa"],
   lenco: ["https://sandbox.lenco.co/access/v2", "https://api.lenco.co/access/v2"],
+  bila: ["https://sandbox.usebila.com/api/v1", "https://api.usebila.com/api/v1"],
 };
 // MOMO_TEST_URL is only for the automatic tests, which answer in place of the real services.
-const base = (a: Account) => process.env.MOMO_TEST_URL || BASE[a.provider as Exclude<Provider, "practice">][a.live ? 1 : 0];
-const NAME: Record<string, string> = { mpesa: "M-Pesa", mtn: "MTN Mobile Money", airtel: "Airtel Money", lenco: "Lenco" };
+const base = (a: Account) => process.env.MOMO_TEST_URL || (a.provider === "bila" && relay() ? `${relay()}/${a.live ? "live" : "sandbox"}/api/v1` : BASE[a.provider as Exclude<Provider, "practice">][a.live ? 1 : 0]);
+const NAME: Record<string, string> = { mpesa: "M-Pesa", mtn: "MTN Mobile Money", airtel: "Airtel Money", lenco: "Lenco", bila: "Bila" };
+
+/* Bila takes calls only from addresses on the account's IP allowlist, and Vercel has no fixed address. So the calls can go through the payment
+   relay (scripts/bila-relay.mjs), a small server with a fixed address: BILA_RELAY_URL is its https address, BILA_RELAY_KEY the secret it asks for. */
+const relay = () => process.env.BILA_RELAY_URL?.trim().replace(/\/+$/, "") || null;
+const bilaHeaders = (a: Account) => ({ "x-api-key": a.settings.apiKey, "Content-Type": "application/json", Accept: "application/json", ...(relay() && process.env.BILA_RELAY_KEY ? { "x-relay-key": process.env.BILA_RELAY_KEY.trim() } : {}) });
+/** What Bila says when it refuses, in words the owner or school can act on. */
+function bilaRefused(a: Account, r: { status: number; body: any }) {
+  const said = String(r.body?.message ?? "").slice(0, 200);
+  if (r.body?.relay) return new UserError(r.status === 401 ? "The payment relay turned the call away. Check that BILA_RELAY_KEY is the same on Vercel and on the relay server." : `The payment relay could not reach Bila: ${said || `error ${r.status}`}`);
+  if (r.status === 401) return new UserError(`Bila did not accept this API key. Make sure it is your ${a.live ? "live (sk_live_)" : "test (sk_test_)"} key, copied whole.`);
+  if (r.status === 403 && /cannot be processed/i.test(said)) return new UserError("Bila turned the call away because it didn't come from an address on your IP allowlist. Add the payment relay's address to the allowlist in your Bila dashboard.");
+  if (r.status === 403 && /kyc/i.test(said)) return new UserError("Bila says the account must be verified first. Finish the verification in your Bila dashboard.");
+  return refused(a, said || `error ${r.status}`);
+}
+/** True when Bila's webhook signature fits the body: HMAC-SHA256 of "<timestamp>.<raw body>" with the signing secret, at most five minutes old. */
+export function bilaSigned(secret: string, raw: string, h: { signature: string | null; timestamp: string | null }, now = Date.now()) {
+  const ts = Number(h.timestamp); if (!h.signature || !Number.isInteger(ts) || Math.abs(now / 1000 - ts) > 300) return false;
+  const want = Buffer.from(`sha256=${createHmac("sha256", secret).update(`${ts}.${raw}`).digest("hex")}`), got = Buffer.from(h.signature.trim());
+  return want.length === got.length && timingSafeEqual(want, got);
+}
 
 async function call(url: string, init: RequestInit) {
   let res: Response;
@@ -180,6 +219,7 @@ async function token(a: Account) {
   const key = `${a.id}:${a.updatedAt.getTime()}`; const hit = tokens.get(key); if (hit && hit.until > Date.now()) return hit.token;
   const x = a.settings; let r;
   if (a.provider === "lenco") return x.apiToken; // Lenco gives a lasting token instead of keys to swap
+  if (a.provider === "bila") return x.apiKey; // so does Bila, sent in x-api-key
   if (a.provider === "mpesa") r = await call(`${base(a)}/oauth/v1/generate?grant_type=client_credentials`, { headers: { Authorization: `Basic ${b64(`${x.consumerKey}:${x.consumerSecret}`)}` } });
   else if (a.provider === "mtn") r = await call(`${base(a)}/collection/token/`, { method: "POST", headers: { Authorization: `Basic ${b64(`${x.apiUser}:${x.apiKey}`)}`, "Ocp-Apim-Subscription-Key": x.subscriptionKey } });
   else r = await call(`${base(a)}/auth/oauth2/token`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "*/*" }, body: JSON.stringify({ client_id: x.clientId, client_secret: x.clientSecret, grant_type: "client_credentials" }) });
@@ -188,6 +228,14 @@ async function token(a: Account) {
 }
 /** Checks that the keys work. */
 export async function testAccount(a: Account) {
+  if (a.provider === "bila") {
+    const r = await call(`${base(a)}/bila/accounts?perPage=100`, { headers: bilaHeaders(a) }); if (r.status >= 300) throw bilaRefused(a, r);
+    const w = (Array.isArray(r.body?.data?.data) ? r.body.data.data : []).find((x: any) => x?.id === a.settings.walletId);
+    if (!w) throw new UserError("Bila accepted the key, but this wallet ID is not one of the account's wallets. Copy it again from your Bila dashboard.");
+    if (w.status && w.status !== "active") throw new UserError(`Bila says this wallet is ${w.status}. Choose an active wallet.`);
+    if (w.currency && String(w.currency).toUpperCase() !== "ZMW") throw new UserError(`This wallet takes ${w.currency}. Choose a Kwacha (ZMW) wallet.`);
+    return;
+  }
   if (a.provider === "lenco") { const r = await call(`${base(a)}/collections?page=1`, { headers: { Authorization: `Bearer ${a.settings.apiToken}` } }); if (r.status === 401 || r.status === 403) throw new UserError(`Lenco did not accept this token. Make sure it is a ${a.live ? "live" : "sandbox (test)"} token, or change Real payments.`); if (r.status >= 300) throw refused(a, r.body?.message); return; }
   if (a.provider !== "practice") await token(a);
 }
@@ -206,6 +254,14 @@ export async function startRequest(a: Account, v: { phone: string; amount: numbe
     const r = await call(`${base(a)}/collections/mobile-money`, { method: "POST", headers: { Authorization: `Bearer ${x.apiToken}`, "Content-Type": "application/json" }, body: JSON.stringify({ amount: v.amount, reference: id, phone: `0${v.phone.slice(3)}`, operator, country: "zm", bearer: "customer" }) });
     if (r.status >= 300 || r.body?.status !== true || r.body?.data?.status === "failed") throw refused(a, r.body?.data?.reasonForFailure ?? r.body?.message);
     return id;
+  }
+  if (a.provider === "bila") {
+    const id = randomUUID(); const operator = zambiaNetwork(v.phone); if (!operator) throw new UserError("Enter an MTN, Airtel or Zamtel number, such as 097 123 4567.");
+    if (v.amount < 1) throw new UserError("Bila takes payments of at least K1.");
+    const r = await call(`${base(a)}/bila/collections/mobile-money`, { method: "POST", headers: bilaHeaders(a), body: JSON.stringify({ amount: Math.round(v.amount * 100) / 100, reference: id, phone: `0${v.phone.slice(3)}`, operator, country: "zm", walletId: x.walletId, bearer: "customer", narration: v.about.slice(0, 100) }) });
+    if (r.status >= 300 || r.body?.status !== true) throw bilaRefused(a, r);
+    if (r.body?.data?.status === "failed") throw refused(a, r.body?.data?.message ?? "the payment was turned down");
+    return id; // Bila is asked about it by this reference
   }
   const auth = `Bearer ${await token(a)}`;
   if (a.provider === "mpesa") {
@@ -234,6 +290,17 @@ export async function startRequest(a: Account, v: { phone: string; amount: numbe
 type Result = { status: "waiting" | "paid" | "failed"; receipt?: string | null; message?: string | null; fee?: number; amount?: number; currency?: string }; // amount, currency: what the service says was paid, when it says
 /** Asks the service how the request went. */
 export async function checkRequest(a: Account, outsideId: string, want?: { amount: number; currency: string }): Promise<Result> {
+  if (a.provider === "bila") {
+    const r = await call(`${base(a)}/bila/collections/status/${encodeURIComponent(outsideId)}`, { headers: bilaHeaders(a) }); const d = r.body?.data;
+    if (r.status >= 300 || r.body?.status !== true || !d) return { status: "waiting" }; // not there yet, or Bila is busy: asked again later
+    if (d.status === "successful") {
+      const said = { amount: Number(d.amount), currency: String(d.currency ?? "ZMW").toUpperCase() };
+      if (want && (said.currency !== want.currency || !(said.amount + 0.005 >= want.amount))) return { status: "failed", ...said, message: `Bila says ${said.currency} ${d.amount} was paid, not ${want.currency} ${want.amount}. Look at your Bila dashboard.` };
+      const fee = Number(d.fee); return { status: "paid", ...said, receipt: d.id ?? null, ...(d.feeBearer === "customer" && Number.isFinite(fee) && fee > 0 ? { fee } : {}) };
+    }
+    if (d.status === "failed") return { status: "failed", message: d.message ?? d.reasonForFailure ?? null };
+    return { status: "waiting" }; // pending, otp-required, pay-offline: the payer still has to finish it
+  }
   const x = a.settings; const auth = `Bearer ${await token(a)}`;
   if (a.provider === "lenco") {
     const r = await call(`${base(a)}/collections/status/${encodeURIComponent(outsideId)}`, { headers: { Authorization: auth } }); const d = r.body?.data;

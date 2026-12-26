@@ -313,6 +313,81 @@ test("card payments open Stripe's page, and a paid page becomes a receipt once",
   delete process.env.MOMO_TEST_URL;
 });
 
+test("Bila: calls go through the payment relay, its signed notice settles a payment only once Bila itself says it was paid", async (t) => {
+  const http = await import("node:http"); const { createHmac } = await import("node:crypto");
+  const GOOD = "sk_test_good1234567890", BLOCKED = "sk_test_blockedip12345", WALLET = "cmrurfctf0002qci31ixsb3xg", SECRET = "whsec_0123456789abcdef0123";
+  const sent: Record<string, any> = {}; const paid = new Map<string, number>(); const made = new Set<string>(); let upstreamHits = 0;
+  const bila = http.createServer((req, res) => {
+    let raw = ""; req.on("data", (c) => (raw += c)); req.on("end", () => {
+      upstreamHits++; const send = (code: number, x: unknown) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(x)); }; const u = req.url ?? "";
+      assert.equal(req.headers["x-relay-key"], undefined, "the relay key stays with the relay");
+      if (req.headers["x-api-key"] === BLOCKED) return send(403, { status: false, statusCode: 403, message: "Request cannot be processed" });
+      if (req.headers["x-api-key"] !== GOOD) return send(401, { status: false, statusCode: 401, message: "Invalid API key" });
+      if (u.startsWith("/api/v1/bila/accounts")) return send(200, { status: true, data: { data: [{ id: WALLET, name: "Main", type: "main", status: "active", currency: "ZMW" }], meta: { total: 1 } } });
+      if (req.method === "POST" && u === "/api/v1/bila/collections/mobile-money") { const b = JSON.parse(raw); sent.collect = b; made.add(b.reference); return send(201, { status: true, message: "Mobile money collection initiated successfully", data: { id: "cmrv2k8qa0004qci3h7d1z9ne", reference: b.reference, status: "pending", amount: b.amount, currency: "ZMW" } }); }
+      const st = /^\/api\/v1\/bila\/collections\/status\/(.+)$/.exec(u);
+      if (st) { const ref = decodeURIComponent(st[1]); if (!made.has(ref)) return send(404, { status: false, statusCode: 404, message: "Collection not found" }); const amt = paid.get(ref);
+        return send(200, { status: true, data: { id: "cmrv2k8qa0004qci3h7d1z9ne", reference: ref, status: amt === undefined ? "pending" : "successful", amount: amt ?? sent.collect.amount, currency: "ZMW", completedAt: amt === undefined ? null : new Date().toISOString() } }); }
+      send(404, { status: false, statusCode: 404, message: "no" });
+    });
+  });
+  await new Promise<void>((ok) => bila.listen(0, "127.0.0.1", ok)); t.after(() => bila.close());
+  const up = `http://127.0.0.1:${(bila.address() as any).port}`; const RK = "relay-key-0123456789abcdef";
+  const { startRelay } = await import("../scripts/bila-relay.mjs"); const relay = await startRelay({ key: RK, port: 0, upstream: { live: up, sandbox: up }, log: () => {} }); t.after(() => relay.close());
+  const relayUrl = `http://127.0.0.1:${(relay.address() as any).port}`;
+  delete process.env.MOMO_TEST_URL; process.env.BILA_RELAY_URL = relayUrl; process.env.BILA_RELAY_KEY = RK;
+  t.after(() => { delete process.env.BILA_RELAY_URL; delete process.env.BILA_RELAY_KEY; });
+
+  // The relay itself: only Bila's paths, only with its key.
+  assert.equal(await (await fetch(`${relayUrl}/health`)).text(), "ok");
+  assert.equal((await fetch(`${relayUrl}/live/api/v1/bila/accounts`, { headers: { "x-api-key": GOOD } })).status, 401, "no relay key, no call");
+  assert.equal((await fetch(`${relayUrl}/live/etc/passwd`, { headers: { "x-relay-key": RK } })).status, 404, "nothing but Bila's own paths");
+  assert.equal(await new Promise<number>((ok) => http.get(`${relayUrl}/live/api/v1/bila/../../admin`, { headers: { "x-relay-key": RK } }, (r) => { r.resume(); ok(r.statusCode!); })), 404, "no stepping out of them");
+  assert.throws(() => startRelay({ key: "short" }), /at least 24/);
+
+  const { db, s, eq, a } = await world("bilaone", "bilatwo"); const M = await import("../src/lib/momo"); const { POST } = await import("../src/app/momo/bila/route"); const { smsLeft } = await import("../src/lib/sms");
+  const form = (o: Record<string, string>) => { const f = new FormData(); for (const [k, v] of Object.entries(o)) f.set(k, v); return f; };
+  const keys = { provider: "bila", set_apiKey: GOOD, set_walletId: WALLET, set_webhookSecret: SECRET };
+  await assert.rejects(M.saveOwnerAccount(db, form({ ...keys, live: "on" })), /test key/, "a test key can't take real payments");
+  await assert.rejects(M.saveOwnerAccount(db, form({ ...keys, set_apiKey: "sk_live_abcdefghijk" })), /live key/);
+  await assert.rejects(M.saveOwnerAccount(db, form({ ...keys, set_walletId: "my wallet" })), /Wallet ID/);
+  const own = await M.saveOwnerAccount(db, form(keys)); assert.ok(M.hasKeys(own)); assert.equal(M.accountCurrency(own), "ZMW");
+  await M.testAccount(own);
+  await assert.rejects(M.testAccount({ ...own, settings: { ...own.settings, walletId: "cmrurfctf0002qci31ixsb3xz" } }), /not one of the account's wallets/);
+  await assert.rejects(M.testAccount({ ...own, settings: { ...own.settings, apiKey: BLOCKED } }), /IP allowlist/, "Bila's allowlist refusal is explained");
+  await assert.rejects(M.testAccount({ ...own, settings: { ...own.settings, apiKey: "sk_test_wrong12345678" } }), /did not accept this API key/);
+  process.env.BILA_RELAY_KEY = "not-the-relay-key-000000"; await assert.rejects(M.testAccount(own), /relay turned the call away/); process.env.BILA_RELAY_KEY = RK;
+
+  // An SMS bundle bought from the owner: the request reaches the phone through the relay.
+  const phone = M.payerPhone(own, "097 123 4567"); assert.equal(phone, "260971234567"); assert.throws(() => M.payerPhone(own, "0211 234 567"), /MTN, Airtel or Zamtel/);
+  await assert.rejects(M.startRequest(own, { phone, amount: 0.5, currency: "ZMW", reference: "x", about: "SMS", callback: "" }), /at least K1/);
+  const ref = await M.startRequest(own, { phone, amount: 350, currency: "ZMW", reference: "bilaone", about: "SMS bundle: 1000 messages", callback: "" });
+  assert.match(ref, /^[0-9a-f-]{36}$/); assert.deepEqual(sent.collect, { amount: 350, reference: ref, phone: "0971234567", operator: "airtel", country: "zm", walletId: WALLET, bearer: "customer", narration: "SMS bundle: 1000 messages" });
+  const [m] = await db.insert(s.momoPayments).values({ schoolId: a.sid, kind: "purchase", item: "sms-1000", provider: "bila", phone, amount: 350, currency: "ZMW", outsideId: ref, token: M.newToken() }).returning();
+  const before = await smsLeft(db, a.sid);
+
+  // Bila's notice: unsigned, wrongly signed or old ones are turned away; a signed one only makes SchoolDesk ask Bila.
+  const notice = (body: object, o: { secret?: string; ts?: number; sig?: string } = {}) => { const raw = JSON.stringify(body); const ts = o.ts ?? Math.floor(Date.now() / 1000);
+    const sig = o.sig ?? `sha256=${createHmac("sha256", o.secret ?? SECRET).update(`${ts}.${raw}`).digest("hex")}`;
+    return POST(new Request("https://x.test/momo/bila", { method: "POST", body: raw, headers: { "Content-Type": "application/json", "X-Bila-Event": "payment.completed", "X-Bila-Delivery": "d1", "X-Bila-Timestamp": String(ts), "X-Bila-Signature": sig } })); };
+  const done = { id: "cmrv2k8qa0004qci3h7d1z9ne", transactionId: "t1", reference: ref, status: "COMPLETED", amount: 350 };
+  assert.equal((await notice(done, { secret: "someone-elses-secret-123" })).status, 401);
+  assert.equal((await notice(done, { ts: Math.floor(Date.now() / 1000) - 600 })).status, 401, "a notice older than five minutes");
+  assert.equal((await notice(done, { sig: "" })).status, 401, "unsigned");
+  assert.equal((await notice(done)).status, 200); assert.equal((await db.select().from(s.momoPayments).where(eq(s.momoPayments.id, m.id)))[0].status, "waiting", "the notice alone proves nothing: Bila still says pending");
+  paid.set(ref, 350); assert.equal((await notice(done)).status, 200);
+  const after = (await db.select().from(s.momoPayments).where(eq(s.momoPayments.id, m.id)))[0]; assert.equal(after.status, "paid"); assert.equal(after.receipt, "cmrv2k8qa0004qci3h7d1z9ne");
+  assert.equal(await smsLeft(db, a.sid), before + 1000, "the bundle opens by itself");
+  assert.equal((await notice(done)).status, 200, "the same notice again"); assert.equal(await smsLeft(db, a.sid), before + 1000, "and the bundle is still added once");
+  assert.equal((await notice({ id: "x", amount: 5, status: "COMPLETED" })).status, 200, "payouts and other events are answered and left alone");
+
+  // Bila says less was paid than asked: not recorded as paid.
+  const ref2 = await M.startRequest(own, { phone: "260961234567", amount: 80, currency: "ZMW", reference: "bilaone", about: "SMS bundle: 200 messages", callback: "" }); assert.equal(sent.collect.operator, "mtn");
+  paid.set(ref2, 8); const r2 = await M.checkRequest(own, ref2, { amount: 80, currency: "ZMW" }); assert.equal(r2.status, "failed"); assert.match(r2.message!, /Bila says ZMW 8 was paid, not ZMW 80/);
+  assert.deepEqual(await M.checkRequest(own, "00000000-0000-0000-0000-000000000000"), { status: "waiting" }, "not at Bila yet");
+  assert.ok(upstreamHits > 5, "every call went through the relay");
+});
+
 /* ----------------------------------------------------------------- notifications */
 test("homework, exams, classes and leave notify the right people, and only them", async () => {
   const { db, s, eq, a, b } = await world("nu", "xi"); const { saveRecord } = await import("../src/lib/engine"); const { RESOURCES: R } = await import("../src/lib/resources"); const A = await import("../src/lib/alerts");

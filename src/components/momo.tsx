@@ -26,7 +26,7 @@ export function MomoSetup({ account, action, t }: { account: Account | null; act
 }
 
 /** The platform owner's services, side by side: a number schools send money to, and keys for automatic requests. */
-export function OwnerMomo({ accounts, currency, action, practice }: { accounts: Account[]; currency: string; action: Action; practice: Action }) {
+export function OwnerMomo({ accounts, currency, action, practice, site }: { accounts: Account[]; currency: string; action: Action; practice: Action; site?: string }) {
   const one = (p: OwnerService) => {
     const a = accounts.find((x) => x.provider === p) ?? null; const set = PROVIDERS[p]; const auto = hasKeys(a); const takes = auto ? accountCurrency(a) : null;
     const state = auto && a.live ? "Automatic payments on" : a?.numbers ? "Number shown to schools" : auto ? "Keys saved, not in use" : "Not set up";
@@ -36,6 +36,7 @@ export function OwnerMomo({ accounts, currency, action, practice }: { accounts: 
         <div className="fields"><Input label="Number schools send money to" name="number" id={`${p}-number`} type="tel" defaultValue={a?.numbers ?? ""} autoComplete="off" hint="Your phone, till or merchant number" /><Input label="Name on the account" name="receiveName" id={`${p}-name`} defaultValue={a?.settings.receiveName ?? ""} autoComplete="off" hint="So schools can check they are paying the right person" /></div>
         <details open={auto || undefined}><summary>Automatic payments (needs a merchant account)</summary><div className="stack" style={{ marginTop: ".9rem" }}><p className="muted small">{p === "lenco" ? "The easiest way in Zambia. Open a Lenco business account, then create an API token in the Lenco Pay part of your Lenco dashboard. Lenco's fee is added on top for the school, so you receive the whole amount. Kwacha only." : set.note} A request then comes to the school's phone, they enter their PIN, and what they paid for opens by itself: their time, a certificate design, the date stamp or SMS.</p>
           <div className="fields">{set.settings.map((x) => { const kept = !!x.secret && !!a?.settings[x.key]; return <Input key={x.key} label={x.label} name={`set_${x.key}`} id={`${p}-${x.key}`} type={x.secret ? "password" : "text"} autoComplete="off" defaultValue={x.secret ? "" : a?.settings[x.key] ?? STARTING[p][x.key] ?? ""} placeholder={kept ? "Saved. Leave empty to keep it." : undefined} hint={x.hint} />; })}</div>
+          {p === "bila" && site && <p className="hint">Webhook address to add in your Bila dashboard: <code>{`${site}/momo/bila`}</code>. Then paste its signing secret above. The calls to Bila go through the payment relay when BILA_RELAY_URL is set on Vercel.</p>}
           <label className="check"><input type="checkbox" name="live" defaultChecked={!!a?.live} /> Real payments <span className="muted small">Leave unticked while you test. Schools see automatic payments only when this is ticked.</span></label>
           {auto && <label className="check"><input type="checkbox" name="clear" /> Remove the saved keys</label>}</div></details>
         <div><Submit>{`Save ${set.label}`}</Submit></div></ActionForm></section>;
