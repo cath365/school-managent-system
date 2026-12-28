@@ -1371,6 +1371,95 @@ test("where is the bus: distances, when a family is told, and who may see which 
   assert.deepEqual((await L.liveFor(parent)).trips, [], "an ended trip is off the map");
 });
 
+test("GPS trackers and road times: what a tracker sends, trips that start and end by themselves, minutes by road", async () => {
+  const K = await import("../src/lib/tracker"); const R = await import("../src/lib/routing"); const L = await import("../src/lib/bus-live");
+  const now = new Date(); const sec = Math.floor(now.getTime() / 1000) - 5;
+  // What comes in: the OsmAnd way (speed in knots), a form, Traccar Client's JSON, Traccar's forwarding JSON. Bad points are left out.
+  let f = K.readFixes(new URLSearchParams(`id=bus-abcdefghijklmnop&lat=-15.4&lon=28.3&speed=10&accuracy=8&timestamp=${sec}`), "", now);
+  assert.equal(f.length, 1); assert.equal(f[0].id, "bus-abcdefghijklmnop"); assert.ok(Math.abs(f[0].speed! - 5.14444) < 0.001, "knots to metres a second"); assert.equal(f[0].accuracy, 8); assert.equal(f[0].at.getTime(), sec * 1000);
+  f = K.readFixes(new URLSearchParams(), `id=356307042441013&lat=-15.41&lon=28.31&hdop=2`, now); assert.equal(f[0].id, "356307042441013"); assert.equal(f[0].accuracy, 10, "hdop: about 5 m each"); assert.equal(f[0].speed, null);
+  f = K.readFixes(new URLSearchParams(), JSON.stringify({ device_id: "bus-abcdefghijklmnop", location: { timestamp: new Date(sec * 1000).toISOString(), coords: { latitude: -15.42, longitude: 28.32, accuracy: 12, speed: 4 } } }), now);
+  assert.deepEqual(f.map((x) => [x.lat, x.lng, x.speed, x.accuracy]), [[-15.42, 28.32, 4, 12]], "Traccar Client's JSON: metres a second");
+  f = K.readFixes(new URLSearchParams(), JSON.stringify({ position: { latitude: -15.43, longitude: 28.33, speed: 20, accuracy: 0, fixTime: "2026-12-28 07:15:00" }, device: { uniqueId: "356307042441013" } }), now);
+  assert.equal(f[0].id, "356307042441013"); assert.ok(Math.abs(f[0].speed! - 10.289) < 0.01); assert.equal(f[0].at.toISOString(), "2026-12-28T07:15:00.000Z");
+  assert.deepEqual(K.readFixes(new URLSearchParams("id=bus-abcdefghijklmnop&lat=0&lon=0"), "", now), [], "0,0 is no place");
+  assert.deepEqual(K.readFixes(new URLSearchParams("id=x y;drop&lat=-15&lon=28"), "", now), [], "a strange id");
+  assert.equal(K.readFixes(new URLSearchParams(`id=bus-abcdefghijklmnop&lat=-15&lon=28&timestamp=${sec + 3600}`), "", now)[0].at.getTime(), now.getTime(), "a time ahead of the clock is now");
+  assert.ok(K.isAppCode(K.newAppCode())); assert.ok(K.newAppCode().length >= 20); assert.ok(!K.isAppCode("356307042441013"), "an IMEI isn't a code"); assert.notEqual(K.newAppCode(), K.newAppCode());
+  assert.deepEqual(K.schoolClock("Africa/Lusaka", new Date("2026-12-28T05:30:00Z")), { hour: 7, weekday: true }); assert.equal(K.schoolClock("UTC", new Date("2026-12-26T09:00:00Z")).weekday, false, "Saturday");
+  assert.deepEqual(R.readMatrix({ code: "Ok", durations: [[0, 300, null]], distances: [[0, 2500, null]] }, 2), [{ s: 300, m: 2500 }, null]); assert.equal(R.readMatrix({ code: "NoRoute" }, 1), null);
+  const B = await import("../src/lib/bus"); const A = { id: "a", lat: -15.40, lng: 28.30 }, Bp = { id: "b", lat: -15.41, lng: 28.30 }, C = { id: "c", lat: -15.38, lng: 28.30 };
+  assert.deepEqual(B.orderStops({ lat: -15.42, lng: 28.30 }, [C, A, Bp]).map((x) => x.id), ["b", "a", "c"], "the nearest next each time, from the start");
+  assert.deepEqual(B.orderStops(null, [C, A]).map((x) => x.id), ["c", "a"], "without a start, from the first"); assert.deepEqual(B.orderStops(null, []), []);
+  assert.deepEqual(B.straightLegs([A, A]), [0]); assert.equal(B.straightLegs([A, Bp])[0], Math.round((B.metres(A, Bp) * B.ROAD) / B.SLOW));
+  assert.deepEqual(R.readWay({ code: "Ok", routes: [{ geometry: { coordinates: [[28.3, -15.4], [28.31, -15.41], [28.32, -15.42]] }, legs: [{ duration: 60.4 }, { duration: 90 }] }] }, 2), { line: [[-15.4, 28.3], [-15.41, 28.31], [-15.42, 28.32]], legs: [60, 90] });
+  assert.equal(R.readWay({ code: "Ok", routes: [{ geometry: { coordinates: [[28.3, -15.4], [28.31, -15.41]] }, legs: [{ duration: 60 }] }] }, 2), null, "a part missing");
+  assert.equal(R.readWay({ code: "Ok", routes: [{ geometry: { coordinates: Array.from({ length: 4000 }, (_, i) => [28 + i / 1e4, -15]) }, legs: [{ duration: 9 }] }] }, 1)!.line.length <= 1501, true, "kept small");
+  const at = new Date(Date.now() - 60_000); assert.deepEqual(L.byRoad({ roads: { p: { s: 600, m: 5000 } }, roadsAt: at }, "p"), { m: 5000, min: 9 }, "10 minutes asked a minute ago");
+  assert.equal(L.byRoad({ roads: { p: { s: 600, m: 5000 } }, roadsAt: new Date(Date.now() - R.ROADS_FRESH_MS - 1000) }, "p"), null, "too old: the straight line again");
+  assert.deepEqual(L.byRoad({ roads: { p: { s: 600, m: 5000, d: 4000 } }, roadsAt: at }, "p", Date.now(), 1000), { m: 1250, min: 3 }, "a quarter of the way left: a quarter of the road");
+
+  // A bus with the Traccar Client app: starts by itself when it drives off on a school day, tells the family, ends when it stands still.
+  const { db, s, eq, a } = await world("ga", "gb"); const [cls] = await db.insert(s.classes).values({ schoolId: a.sid, name: "C", level: 1 }).returning();
+  const [pu] = await db.insert(s.users).values({ schoolId: a.sid, login: "parent@ga.test", name: "Grace", role: "parent", passwordHash: "x" } as any).returning();
+  const [par] = await db.insert(s.parents).values({ schoolId: a.sid, name: "Grace Banda", userId: pu.id, phone: "0971000002" }).returning();
+  const [kid] = await db.insert(s.students).values({ schoolId: a.sid, admissionNo: "G1", firstName: "Chanda", lastName: "Banda", classId: cls.id, parentId: par.id, status: "active", admittedOn: "2026-01-10" } as any).returning();
+  const code = K.newAppCode(); const [bus, box] = await db.insert(s.vehicles).values([{ schoolId: a.sid, plate: "ABZ 1", seats: 30, driverName: "Moses", tracker: code }, { schoolId: a.sid, plate: "ABZ 2", seats: 30, tracker: "356307042441013" }]).returning();
+  const [route] = await db.insert(s.routes).values({ schoolId: a.sid, name: "North road", vehicleId: bus.id }).returning();
+  const home = { lat: -15.3875, lng: 28.3228 }; const [place] = await db.insert(s.transportAllocations).values({ schoolId: a.sid, studentId: kid.id, routeId: route.id, fromDay: "2026-01-01", ...home }).returning();
+  const school = () => ({ hour: 7, weekday: true }); let t = Date.now(); const at2 = (ms: number) => new Date(t + ms);
+  const fx = (lat: number, lng: number, speed: number | null, ms: number, id = code) => ({ id, lat, lng, speed, accuracy: 10, at: at2(ms) });
+  assert.deepEqual(await K.trackerFix(db, fx(-15.5, 28.3, 5, 0, "bus-nobodyhasthiscode"), false, at2(0), school), { ok: false, why: "unknown" });
+  assert.deepEqual(await K.trackerFix(db, fx(-15.5, 28.3, 0, 0, "356307042441013"), false, at2(0), school), { ok: false, why: "relay" }, "a box's IMEI only through the relay");
+  assert.deepEqual(await K.trackerFix(db, fx(-15.5, 28.3, 0, 0, "356307042441013"), true, at2(0), school), { ok: true, did: "parked" }, "no route: the box is seen, no trip");
+  assert.equal((await db.select().from(s.vehicles).where(eq(s.vehicles.id, box.id)))[0].seenLat, -15.5);
+  const school2 = { lat: home.lat - 0.05, lng: home.lng }; // about 5.5 km from home
+  assert.deepEqual(await K.trackerFix(db, fx(school2.lat, school2.lng, 0, 0), false, at2(0), school), { ok: true, did: "parked" }, "parked at school");
+  assert.deepEqual(await K.trackerFix(db, fx(school2.lat, school2.lng, 6, 1000), false, at2(1000), () => ({ hour: 7, weekday: false })), { ok: true, did: "parked" }, "driving on a Saturday starts nothing");
+  assert.deepEqual(await K.trackerFix(db, fx(school2.lat, school2.lng, 6, 2000), false, at2(2000), () => ({ hour: 21, weekday: true })), { ok: true, did: "parked" }, "nor at night");
+  assert.deepEqual(await K.trackerFix(db, fx(school2.lat + 0.001, school2.lng, 6, 3000), false, at2(3000), school), { ok: true, did: "started" });
+  let [trip] = await db.select().from(s.busTrips).where(eq(s.busTrips.vehicleId, bus.id)); assert.equal(trip.source, "tracker"); assert.equal(trip.kind, "pickup"); assert.equal(trip.driverName, "Moses"); assert.equal(trip.routeId, route.id);
+  assert.deepEqual(trip.plan?.start, [school2.lat + 0.001, school2.lng], "the way starts where the bus drove off"); assert.deepEqual(trip.plan?.stops.map((p) => p.id), [place.id]); assert.equal(trip.plan?.road, false);
+  assert.ok(trip.plan!.stops[0].s > 600 && trip.plan!.stops[0].s < 1100, `about 5.4 km at 25 km/h on roads 1.3 longer: ${trip.plan!.stops[0].s}`); assert.ok(trip.told.includes("start"));
+  let left = (await db.select().from(s.alerts).where(eq(s.alerts.userId, pu.id))).filter((x) => /has left/.test(x.title)); assert.equal(left.length, 1, "the family is told the bus has left");
+  assert.match(left[0].title, /^The bus has left for the morning pick-up\. It should reach Chanda's pick-up point in about \d+ minutes\.$/, left[0].title);
+  const staffTold = await db.select().from(s.alerts).where(eq(s.alerts.userId, a.user.id)); assert.ok(staffTold.some((x) => x.title === "The bus has left on North road: morning pick-up."), JSON.stringify(staffTold.map((x) => x.title)));
+  const P = await import("../src/lib/bus-plan"); assert.equal(await P.tellStart(db, a.sid, a.today, trip.id), 0, "told once a trip");
+  assert.deepEqual(await K.trackerFix(db, fx(school2.lat + 0.001, school2.lng, 6, 2500), false, at2(4000), school), { ok: true, did: "old" }, "sent again, or out of order");
+  assert.deepEqual(await K.trackerFix(db, fx(home.lat - 0.005, home.lng, 8, 60_000), false, at2(60_000), school), { ok: true, did: "moved" });
+  const said = (await db.select().from(s.alerts).where(eq(s.alerts.userId, pu.id))).filter((x) => /^The bus is about/.test(x.title)); assert.equal(said.length, 1, "the family is told the bus is near"); assert.match(said[0].title, /Chanda's pick-up point/);
+  const parent = { ...a, role: "parent", user: pu, children: [kid], isStaff: false }; let live = await L.liveFor(parent);
+  assert.equal(live.trips[0].source, "tracker"); assert.equal(live.spots[0].road, false, "no routing service: the straight line"); assert.ok(live.spots[0].metres! > 400 && live.spots[0].metres! < 700);
+  for (const ms of [5 * 60_000, 15 * 60_000]) assert.deepEqual(await K.trackerFix(db, fx(home.lat - 0.0052, home.lng, 0, ms), false, at2(ms), school), { ok: true, did: "moved" }, "stopped, not long enough");
+  assert.deepEqual(await K.trackerFix(db, fx(home.lat - 0.0051, home.lng, 0, 22 * 60_000), false, at2(22 * 60_000), school), { ok: true, did: "ended" }, "20 minutes still: the trip is over");
+  [trip] = await db.select().from(s.busTrips).where(eq(s.busTrips.id, trip.id)); assert.ok(trip.endedAt);
+  assert.deepEqual(await K.trackerFix(db, fx(home.lat, home.lng + 0.01, 7, 30 * 60_000), false, at2(30 * 60_000), school), { ok: true, did: "parked" }, "no new trip straight after the last one");
+  // The driver started a trip on the phone: the tracker keeps it going, and never ends it.
+  const [phone] = await db.insert(s.busTrips).values({ schoolId: a.sid, routeId: route.id, vehicleId: bus.id, driverUserId: a.user.id, driverName: "Moses", kind: "dropoff" }).returning();
+  assert.deepEqual(await K.trackerFix(db, fx(home.lat - 0.02, home.lng, 0, 31 * 60_000), false, at2(31 * 60_000), school), { ok: true, did: "moved" });
+  assert.deepEqual(await K.trackerFix(db, fx(home.lat - 0.02, home.lng, 0, 80 * 60_000), false, at2(80 * 60_000), school), { ok: true, did: "moved" }, "a phone's trip isn't ended by standing still");
+  let [p2] = await db.select().from(s.busTrips).where(eq(s.busTrips.id, phone.id)); assert.equal(p2.lat, home.lat - 0.02); assert.equal(p2.endedAt, null);
+
+  // Road times from a routing service (here a small stand-in that answers like OSRM).
+  const http = await import("node:http"); let asked = ""; const srv = http.createServer((q, res) => { asked = q.url ?? ""; res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ code: "Ok", durations: [[0, 420]], distances: [[0, 3100]] })); });
+  await new Promise<void>((ok) => srv.listen(0, "127.0.0.1", ok)); process.env.ROUTING_URL = `http://127.0.0.1:${(srv.address() as any).port}`;
+  try {
+    assert.equal(await L.refreshRoads(db, a.sid, phone.id, a.today), true); assert.match(asked, /^\/table\/v1\/driving\/28\.322800,-15\.407500;28\.322800,-15\.387500\?sources=0&annotations=duration%2Cdistance$/, asked);
+    [p2] = await db.select().from(s.busTrips).where(eq(s.busTrips.id, phone.id)); assert.deepEqual(p2.roads, { [place.id]: { s: 420, m: 3100, d: 2224 } }, JSON.stringify(p2.roads));
+    assert.equal(await L.refreshRoads(db, a.sid, phone.id, a.today), false, "asked at most once a minute");
+    live = await L.liveFor(parent); assert.equal(live.spots[0].road, true); assert.equal(live.spots[0].metres, 3100); assert.equal(live.spots[0].minutes, 7);
+    process.env.ROUTING_URL = "http://127.0.0.1:9"; await db.update(s.busTrips).set({ roadsAt: null }).where(eq(s.busTrips.id, phone.id));
+    assert.equal(await L.refreshRoads(db, a.sid, phone.id, a.today), false, "no answer"); live = await L.liveFor(parent); assert.equal(live.spots[0].road, false, "an old answer isn't shown as new");
+    // The way along the roads, when the service answers; the family sees the line but not the other children.
+    process.env.ROUTING_URL = `http://127.0.0.1:${(srv.address() as any).port}`; srv.removeAllListeners("request");
+    srv.on("request", (q, res) => { asked = q.url ?? ""; res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ code: "Ok", routes: [{ geometry: { coordinates: [[28.3228, -15.4075], [28.33, -15.40], [28.3228, -15.3875]] }, legs: [{ duration: 500 }] }] })); });
+    const plan = await P.planTrip(db, a.sid, a.today, phone.id, { lat: -15.4075, lng: 28.3228 }); assert.match(asked, /^\/route\/v1\/driving\/28\.322800,-15\.407500;28\.322800,-15\.387500\?overview=full/, asked);
+    assert.deepEqual(plan, { start: [-15.4075, 28.3228], stops: [{ id: place.id, at: [home.lat, home.lng], s: 500 }], line: [[-15.4075, 28.3228], [-15.4, 28.33], [-15.3875, 28.3228]], road: true });
+    live = await L.liveFor(parent); assert.equal(live.trips[0].plan!.line.length, 3); assert.deepEqual(live.trips[0].plan!.stops, [], "a family doesn't see the other pick-up points"); assert.deepEqual(live.spots[0].stop, { n: 1, of: 1 });
+    const school3 = await L.liveFor(a); assert.deepEqual(school3.trips[0].plan!.stops.map((p) => [p.n, p.name]), [[1, "Chanda"]], "the school sees them in order");
+  } finally { delete process.env.ROUTING_URL; srv.close(); }
+});
+
 test("bursaries and sibling discounts: what comes off which lines, and never more than the lines", async () => {
   const D = await import("../src/lib/discounts");
   const lines = [{ category: "fees", amount: 1000 }, { category: "boarding", amount: 500 }];

@@ -609,10 +609,14 @@ export const vehicles = pgTable("vehicles", {
   ...base(), plate: text("plate").notNull(), model: text("model"), seats: integer("seats").notNull(),
   driverName: text("driver_name"), driverPhone: text("driver_phone"), licenseNo: text("license_no"),
   driverId: uuid("driver_id").references(() => staff.id, { onDelete: "set null" }), // the driver's login, who shares where the bus is
-}, bySchool("vehicles"));
+  tracker: text("tracker"), // the GPS tracker in the bus: a box's IMEI (through the tracker relay), or a code made for the Traccar Client app. lib/tracker.ts
+  seenLat: doublePrecision("seen_lat"), seenLng: doublePrecision("seen_lng"), seenSpeed: doublePrecision("seen_speed"), seenAccuracy: doublePrecision("seen_accuracy"),
+  seenAt: timestamp("seen_at", { withTimezone: true }), // the tracker's last position, on a trip or parked
+}, (t) => [index("vehicles_school_idx").on(t.schoolId), uniqueIndex("vehicles_tracker_uq").on(t.tracker)]);
 export const routes = pgTable("routes", {
   ...base(), name: text("name").notNull(), stops: text("stops"), fare: money("fare"),
   vehicleId: uuid("vehicle_id").references(() => vehicles.id, { onDelete: "set null" }),
+  startLat: doublePrecision("start_lat"), startLng: doublePrecision("start_lng"), // where the driver last started this route: lib/bus-plan.ts
 }, bySchool("routes"));
 export const transportAllocations = pgTable("transport_allocations", {
   ...base(), studentId: studentRef(),
@@ -621,6 +625,8 @@ export const transportAllocations = pgTable("transport_allocations", {
   lat: doublePrecision("lat"), lng: doublePrecision("lng"), // the pick-up point on the map, for "the bus is near": lib/bus.ts
 }, bySchool("transport_allocations"));
 /** A bus on the road: the driver's phone sends where it is, parents and the school watch it. lib/bus.ts */
+/** The way a trip will go: where it started, the pick-up points in order with about how many seconds from the start, and the line to draw. */
+export type TripPlan = { start: [number, number] | null; stops: { id: string; at: [number, number]; s: number }[]; line: [number, number][]; road: boolean };
 export const busTrips = pgTable("bus_trips", {
   ...base(), routeId: uuid("route_id").notNull().references(() => routes.id, { onDelete: "cascade" }),
   vehicleId: uuid("vehicle_id").references(() => vehicles.id, { onDelete: "set null" }),
@@ -631,6 +637,11 @@ export const busTrips = pgTable("bus_trips", {
   at: timestamp("at", { withTimezone: true }), // when the last position came
   trail: jsonb("trail").$type<[number, number][]>().notNull().default([]), // where it went, the last few hundred points
   told: jsonb("told").$type<string[]>().notNull().default([]), // transport places whose family heard "the bus is near" on this trip
+  source: text("source").notNull().default("phone"), // phone (started on Drive the bus) | tracker (started by itself when the bus moved)
+  restLat: doublePrecision("rest_lat"), restLng: doublePrecision("rest_lng"), movedAt: timestamp("moved_at", { withTimezone: true }), // a tracker trip ends when the bus stands still: lib/tracker.ts
+  roads: jsonb("roads").$type<Record<string, { s: number; m: number; d?: number }>>().notNull().default({}), // by road from the bus to each pick-up point: seconds and metres. lib/routing.ts
+  roadsAt: timestamp("roads_at", { withTimezone: true }), // when those were worked out
+  plan: jsonb("plan").$type<TripPlan>(), // the way the bus will go, from where it started through the pick-up points in order. lib/bus-plan.ts
 }, (t) => [index("bus_trips_open_idx").on(t.schoolId, t.endedAt)]);
 export const assets = pgTable("assets", {
   ...base(), name: text("name").notNull(), category: text("category"), quantity: integer("quantity").notNull().default(1),

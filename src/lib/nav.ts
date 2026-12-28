@@ -56,6 +56,7 @@ export const PAGES: Record<string, Page> = {
   bus: { label: "Where is the bus", roles: ["admin", "receptionist", "proprietor", "parent", "student"], module: "transport" },
   "bus/drive": { label: "Drive the bus", roles: ["driver", "admin", "receptionist"], module: "transport" }, // lib/bus.ts DRIVE_ROLES
   "bus/spots": { label: "Pick-up points", roles: ["admin", "receptionist", "driver"], module: "transport" },
+  "bus/trackers": { label: "GPS trackers", roles: ["admin"], module: "transport" },
   "website-visitors": { label: "Website visitors", roles: ["admin"] },
   "date-stamp": { label: "Date stamp", roles: ["admin"] },
   settings: { label: "School settings", roles: ["admin"] },
@@ -76,7 +77,7 @@ const GROUPS: [string, string, string[]][] = [
   ["Payroll and leave", "hr", ["payroll", "pay-summary", "my-payslips", "loans", "leave", "awards"]],
   ["Library", "library", ["books", "book-loans", "book-categories"]],
   ["Hostel", "hostel", ["hostels", "hostel-rooms", "hostel-allocations"]],
-  ["Transport", "transport", ["bus", "bus/drive", "routes", "vehicles", "transport-allocations", "bus/spots"]],
+  ["Transport", "transport", ["bus", "bus/drive", "routes", "vehicles", "transport-allocations", "bus/spots", "bus/trackers"]],
   ["Inventory", "inventory", ["inventory"]],
   ["Front office", "frontoffice", ["applications", "enquiries", "enquiry-categories", "visitors", "complaints"]],
   ["Student welfare", "welfare", ["behaviour", "health"]],

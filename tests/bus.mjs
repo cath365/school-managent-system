@@ -5,11 +5,13 @@ const [base, stub] = process.argv.slice(2); const b = await chromium.launch({ ch
 const ok = (n, y, more = "") => { if (!y) bad++; console.log(y ? "ok  " : "FAIL", n, y ? "" : String(more).slice(0, 300)); };
 const FAR = { latitude: -15.3600, longitude: 28.3228, accuracy: 12 }, NEAR = { latitude: -15.3830, longitude: 28.3228, accuracy: 12 }; // 3 km and 500 m north of the demo pick-up point at the market
 const person = async (login, geo) => {
-  const c = await b.newContext({ viewport: { width: 1360, height: 900 }, ...(geo && { geolocation: geo, permissions: ["geolocation"] }) }); await c.route(/tile\.openstreetmap\.org/, (r) => r.abort()); // no map pictures needed
+  const c = await b.newContext({ viewport: { width: 1360, height: 900 }, ...(geo && { geolocation: geo, permissions: ["geolocation"] }) }); await c.route(/tile\.openstreetmap\.org|openfreemap\.org|arcgisonline\.com|arcgis\.com/, (r) => r.abort()); // no map pictures needed
   const p = await c.newPage(); p.setDefaultTimeout(60000); p.on("pageerror", (e) => ok(`no page error (${login})`, false, e.message)); p.on("dialog", (d) => d.accept());
   await p.goto(base + "/login"); await p.fill("[name=login]", login); await p.fill("[name=password]", "demo1234"); await p.click("form button.primary"); await p.waitForURL(/\/(app|platform)/); return p;
 };
-const go = (p, x) => p.goto(base + x, { waitUntil: "networkidle" }); const sent = async () => (await fetch(stub + "/__sent")).json(); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// The map's worker request can stay open in the browser after a second visit, so wait for the page and then only briefly for quiet.
+const settle = (p) => p.waitForLoadState("networkidle", { timeout: 4000 }).catch(() => {});
+const go = async (p, x) => { await p.goto(base + x, { waitUntil: "load" }); await settle(p); }; const sent = async () => (await fetch(stub + "/__sent")).json(); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const good = async (p, form) => { await p.locator(`${form} .note.good, ${form} .note.bad`).first().waitFor(); return (await p.locator(`${form} .note.good, ${form} .note.bad`).first().innerText()).trim(); };
 
 // ---- Boarding and bus fares
@@ -53,13 +55,13 @@ await driver.context().setGeolocation({ ...NEAR, latitude: NEAR.latitude - 0.002
 ok("the driver sees a family was told", /Families told: 1/.test(await driver.innerText("#drive-state")), await driver.innerText("#drive-state"));
 // The driver saves a pick-up point where the bus stands
 const noSpot = driver.locator("[data-rider]", { hasText: "No pick-up point yet" }).first(); ok("one child has no pick-up point yet", await noSpot.count() === 1);
-const rid = await noSpot.getAttribute("data-rider"); const row = driver.locator(`[data-rider="${rid}"]`); await row.getByRole("button", { name: "Save this spot as the pick-up point" }).click(); await row.locator(".note.good").waitFor(); await driver.waitForLoadState("networkidle"); ok("the driver saves it where the bus is", await driver.locator("[data-rider]", { hasText: "No pick-up point yet" }).count() === 0);
+const rid = await noSpot.getAttribute("data-rider"); const row = driver.locator(`[data-rider="${rid}"]`); await row.getByRole("button", { name: "Save this spot as the pick-up point" }).click(); await row.locator(".note.good").waitFor(); await settle(driver); ok("the driver saves it where the bus is", await driver.locator("[data-rider]", { hasText: "No pick-up point yet" }).count() === 0);
 
 // ---- The school watches, and can end a forgotten trip
 await go(admin, "/app/bus"); ok("the school sees the bus", await admin.locator("[data-trip]").count() === 1 && await admin.locator("#bus-spots").count() === 0);
 await go(admin, "/app/bus/spots"); ok("every child on the route has a pick-up point now", /3 \/ 3 children have a pick-up point/.test(await admin.innerText("main")));
 const det = admin.locator("details[id^=spot-]").first(); await det.locator("summary").click(); await det.locator(".bm[data-ready]").waitFor(); await det.locator(".bm").click({ position: { x: 120, y: 90 } }); await det.getByRole("button", { name: "Save the pick-up point" }).click(); await det.locator(".note.good, .note.bad").first().waitFor(); msg = await det.locator(".note.good, .note.bad").first().innerText(); ok("the school moves a pick-up point on the map", /The pick-up point is saved/.test(msg), msg);
-await go(admin, "/app/bus/drive"); ok("the school sees who is on the road", /On the road now/.test(await admin.innerText("main"))); await admin.locator("section", { hasText: "On the road now" }).getByRole("button", { name: "End the trip" }).click(); await admin.waitForLoadState("networkidle");
+await go(admin, "/app/bus/drive"); ok("the school sees who is on the road", /On the road now/.test(await admin.innerText("main"))); await admin.locator("section", { hasText: "On the road now" }).getByRole("button", { name: "End the trip" }).click(); await settle(admin);
 const ended = await driver.locator("#drive-state[data-state=ended]").waitFor({ timeout: 40000 }).then(() => true, () => false); ok("the driver's phone sees the trip ended within 30 seconds, even standing still", ended, await driver.innerText("#drive-state"));
 await go(parent, "/app/bus"); ok("parents no longer see the bus", await parent.locator("#bus-none").count() === 1);
 

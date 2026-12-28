@@ -25,6 +25,15 @@ export function metres(a: Point, b: Point) {
   const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
   return 2 * 6_371_000 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
+/** The pick-up points in the order the bus will reach them: the nearest next each time, from where it starts (or the first one). */
+export function orderStops<T extends Point>(start: Point | null, spots: T[]): T[] {
+  const left = [...spots]; const out: T[] = []; let at: Point | null = start;
+  while (left.length) { let k = 0; if (at) { let best = Infinity; left.forEach((p, i) => { const d = metres(at!, p); if (d < best) { best = d; k = i; } }); } const [next] = left.splice(k, 1); out.push(next); at = next; }
+  return out;
+}
+/** Seconds to each point along the way, guessed from straight lines (roads 1.3 times longer, at 25 km/h). */
+export const straightLegs = (points: Point[]) => points.slice(1).map((p, i) => Math.round((metres(points[i], p) * ROAD) / SLOW));
+
 /** About how many minutes the bus needs to drive this far. */
 export const minutesAway = (m: number, speed?: number | null) => Math.max(1, Math.round((m * ROAD) / (speed && speed > 2 ? speed : SLOW) / 60));
 /** A real place: numbers in range, and not the 0,0 that broken phones send. */
@@ -46,7 +55,9 @@ export const onRoad = (trip: { endedAt: Date | null; at: Date | null; createdAt:
 export const kindAt = (hour: number): BusKind => (hour < 12 ? "pickup" : "dropoff");
 /** The words the bus screens show, in the reader's language. */
 export const busWords = (t: (x: string) => string) => ({
-  pickup: t(BUS_KINDS.pickup), dropoff: t(BUS_KINDS.dropoff), map: t("Map of the bus"), spot: t("pick-up point"), driver: t("Driver"), seen: t("Seen"), justNow: t("just now"), minAgo: t("min ago"),
+  pickup: t(BUS_KINDS.pickup), dropoff: t(BUS_KINDS.dropoff), map: t("Map of the bus"), mapView: t("Map"), satellite: t("Satellite"), byRoad: t("by road"), tracker: t("GPS tracker"), min: t("min"), start: t("Start"), went: t("Where the bus went"), willGo: t("The way it will go"), stopOf: t("Stop {n} of {of} on the way"),
+  route: t("Route"), trip: t("Trip"), startHere: t("Where the trip starts"), startHint: t("Tap the map where the bus starts, or use where this phone is. The route keeps it for next time."), startNew: t("A new place to start, kept for next time."), startSaved: t("Where this route started last time."), startNone: t("No place yet: the way starts at the first pick-up point."),
+  toldOnStart: t("When you start, every family on the route is told the bus has left, and about when it reaches their child."), startTrip: t("Start the trip"), spot: t("pick-up point"), driver: t("Driver"), seen: t("Seen"), justNow: t("just now"), minAgo: t("min ago"),
   waiting: t("Waiting for the first position from the driver's phone."), none: t("No bus is on the road now. The bus shows here while the driver shares it."), offline: t("The newest position can't be fetched. Check the internet connection."),
   noSpot: t("No pick-up point on the map yet, so you can't be told when the bus is near."), notOn: t("The bus isn't on the road now."), about: t("The bus is about"), minutes: t("minutes away"),
   here: t("You are here"), finding: t("Finding where the phone is…"), sharing: t("Sharing where the bus is."), sent: t("Positions sent:"), told: t("Families told:"),

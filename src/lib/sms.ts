@@ -77,7 +77,7 @@ async function deliver(db: DB, list: { id: string; to: string; body: string }[])
   await Promise.all(Array.from({ length: Math.min(6, list.length) }, one));
 }
 /** The school's own choices for messages that go out by themselves. */
-export const smsAuto = (raw: unknown) => { const x = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>; return { absence: x.absence === true, receipts: x.receipts === true, bus: x.bus === true, plans: x.plans === true }; };
+export const smsAuto = (raw: unknown) => { const x = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>; return { absence: x.absence === true, receipts: x.receipts === true, bus: x.bus === true, busStart: x.busStart === true, plans: x.plans === true }; };
 
 /* ------------------------------------------------------------- who receives */
 type Ctx = { db: DB; sid: string; school: { currency: string } };
