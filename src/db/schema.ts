@@ -716,8 +716,9 @@ export const smsMessages = pgTable("sms_messages", {
 }, (t) => [index("sms_school_idx").on(t.schoolId, t.createdAt), index("sms_ref_idx").on(t.schoolId, t.ref)]);
 /** Each time someone used the AI: what was asked, by whom, and what it cost (US dollars, worked out from the words in and out). */
 export const aiUses = pgTable("ai_uses", {
-  ...base(), userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }), userName: text("user_name").notNull(), role: text("role").notNull(),
-  kind: text("kind").notNull(), // chat | lesson | questions | marking | comments
+  id: id(), createdAt: createdAt(), schoolId: uuid("school_id").references(() => schools.id, { onDelete: "cascade" }), // none for the platform owner's own questions
+  userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }), userName: text("user_name").notNull(), role: text("role").notNull(),
+  kind: text("kind").notNull(), // chat | lesson | questions | marking | comments | platform
   asked: text("asked").notNull(), model: text("model").notNull(),
   tokensIn: integer("tokens_in").notNull().default(0), tokensOut: integer("tokens_out").notNull().default(0),
   cost: numeric("cost", { precision: 12, scale: 6, mode: "number" }).notNull().default(0),

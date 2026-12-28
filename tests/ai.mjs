@@ -28,10 +28,15 @@ ok("it shows what it looked at", await admin.locator(".ai-tool[data-tool=fees_ow
 let a = await lastAsked(); const calls = (await asked()).filter((x) => x.streaming);
 ok("two steps: the question, then the tool's result", calls.length === 2 && calls[1].tools.includes("fees_owed"), JSON.stringify(calls.map((x) => x.tools)));
 ok("with the default model, the school's name and no prompt training", a.model === "anthropic/claude-opus-5.6" && /Greenhill Academy/.test(a.system) && a.providerOptions?.gateway?.disallowPromptTraining === true, JSON.stringify(a).slice(0, 400));
-ok("the admin's assistant may look at everything", ["school_overview", "find_students", "attendance", "fees_owed", "money_totals", "exam_results", "staff_list"].every((t) => a.tools.includes(t)), a.tools.join());
+const DEPARTMENTS = ["day_summary", "things_to_check", "student_record", "pupils_at_risk", "admissions", "money_compare", "fee_collection", "expenses_summary", "finance_alerts", "purchasing", "compare_classes", "teaching_materials", "calendar", "staff_report", "inventory"];
+ok("the admin's assistant may look at everything", ["school_overview", "find_students", "attendance", "fees_owed", "money_totals", "exam_results", "staff_list", ...DEPARTMENTS].every((t) => a.tools.includes(t)), a.tools.join());
 said = await chat(admin, "How big is the school?"); ok("a second question keeps the conversation", /The school has \d+ pupils in 6 classes/.test(said) && await admin.locator(".ai-msg.ai-user").count() === 2, said);
 ok("bold and lists show as such, not as marks", await admin.locator(".ai-msg.ai-assistant").last().locator("b, strong").count() === 1 && await admin.locator(".ai-msg.ai-assistant").last().locator("li").count() === 1 && !said.includes("**"), await admin.locator(".ai-msg.ai-assistant").last().innerHTML());
 await admin.getByRole("button", { name: "New conversation" }).click(); ok("a new conversation starts empty", await admin.locator(".ai-msg").count() === 0);
+said = await chat(admin, "Summarise today at the school."); ok("the day's summary comes from the records", /classes took attendance, and \d+ receipts came in\./.test(said), said);
+ok("it says it looked at the day", /the day at the school/.test(await admin.locator(".ai-tool[data-tool=day_summary]").innerText().catch(() => "")), await admin.innerText("#ai-chat"));
+ok("the assistant is told reports are drafts and advice leaves the decision to the person", /leave the decision to the person/.test((await lastAsked()).system) && /must read and change before using/.test((await lastAsked()).system));
+await admin.getByRole("button", { name: "New conversation" }).click();
 
 // ---- Every use is counted
 await go(admin, "/app/assistant/usage"); let use = await admin.innerText("main");
@@ -42,11 +47,16 @@ ok("the allowance has moved", !/used: 0%/.test(await admin.innerText("#ai-allowa
 const teacher = await person("teacher@demo.local"); await go(teacher, "/app/assistant"); said = await chat(teacher, "How many pupils are there?"); a = await lastAsked();
 ok("a teacher gets answers", /The school has \d+ pupils/.test(said), said);
 ok("a teacher's assistant can't see fees, money or staff", a.tools.includes("exam_results") && a.tools.includes("attendance") && !a.tools.some((t) => ["fees_owed", "money_totals", "staff_list"].includes(t)), a.tools.join());
+ok("a teacher gets the teaching departments, not the office's", ["student_record", "pupils_at_risk", "compare_classes", "teaching_materials", "calendar"].every((t) => a.tools.includes(t)) && !a.tools.some((t) => ["day_summary", "things_to_check", "fee_collection", "finance_alerts", "staff_report", "inventory", "admissions"].includes(t)), a.tools.join());
+said = await chat(teacher, "Which of my pupils may be falling behind?"); ok("a teacher sees which of their pupils may be falling behind", /\d+ of \d+ pupils may be falling behind\./.test(said), said);
+await teacher.getByRole("button", { name: "New conversation" }).click();
 ok("and is told it works for a teacher", /teacher/i.test(a.system), a.system.slice(0, 600));
 const acc = await person("accountant@demo.local"); await go(acc, "/app/assistant"); said = await chat(acc, "Which families owe?"); a = await lastAsked();
 ok("an accountant's assistant sees fees and money, not marks or attendance", /pupils owe fees/.test(said) && a.tools.includes("money_totals") && !a.tools.some((t) => ["exam_results", "attendance", "staff_list"].includes(t)), `${said} ${a.tools.join()}`);
+ok("and the money departments and inventory, not pupils at risk or staff", ["money_compare", "fee_collection", "expenses_summary", "finance_alerts", "purchasing", "inventory"].every((t) => a.tools.includes(t)) && !a.tools.some((t) => ["pupils_at_risk", "compare_classes", "staff_report", "day_summary"].includes(t)), a.tools.join());
 const prop = await person("proprietor@demo.local"); await go(prop, "/app/assistant"); said = await chat(prop, "hello"); a = await lastAsked();
 ok("the proprietor's assistant sees totals, not pupils' names", a.tools.includes("money_totals") && !a.tools.includes("find_students") && !a.tools.includes("fees_owed"), a.tools.join());
+ok("the proprietor can compare periods and see money alerts, and nothing about pupils or staff", ["money_compare", "fee_collection", "finance_alerts", "purchasing"].every((t) => a.tools.includes(t)) && !a.tools.some((t) => ["student_record", "pupils_at_risk", "admissions", "staff_report", "inventory", "calendar", "day_summary"].includes(t)), a.tools.join());
 for (const login of ["parent@demo.local", "0001@greenhill-academy"]) {
   const p = await person(login); await go(p, "/app/assistant"); ok(`${login} can't open the assistant`, /can't open this page|not allowed|denied/i.test(await p.innerText("body")) || /denied/.test(p.url()), p.url());
   const r = await p.request.post(base + "/app/assistant/chat", { data: { messages: [{ id: "1", role: "user", parts: [{ type: "text", text: "Who owes fees?" }] }] } }); ok(`${login} can't ask it directly`, r.status() !== 200 || !/owe fees/.test(await r.text()), r.status());
@@ -113,6 +123,19 @@ await fetch(stub + "/__fail", { method: "POST", body: "3" }); /* the first try a
 ok("a failure gives a plain message and a way to try again", /The AI didn't answer/.test(e2) && await admin.getByRole("button", { name: "Try again" }).count() === 1, e2);
 await admin.getByRole("button", { name: "Try again" }).click(); await admin.waitForFunction(() => document.querySelector("#ai-chat")?.getAttribute("data-status") === "ready", null, { timeout: 30000 }).catch(() => {});
 ok("trying again works", /pupils owe fees/.test(await admin.locator(".ai-msg.ai-assistant").last().innerText().catch(() => "")));
+
+// ---- The owner's own assistant: schools as accounts, apart from any school
+await go(owner, "/platform"); ok("the owner's menu has the AI assistant", await owner.locator("nav a[href='/platform/assistant']").count() === 1);
+await go(owner, "/platform/assistant"); ok("it shows the owner's own use this month", /Your own questions this month: 0, costing US\$0\.00/.test(await owner.innerText("#ai-owner-use").catch(() => "")), await owner.innerText("main"));
+said = await chat(owner, "Is anything in the system failing?"); a = await lastAsked();
+ok("the owner's assistant looks at how the system is running, and says what it can't see", /\d+ emails failed\. Server speed, errors and up-time are not recorded in the app/.test(said), said);
+ok("it has only the platform tools", JSON.stringify([...a.tools].sort()) === JSON.stringify(["commission_income", "platform_overview", "rent_income", "school_lookup", "system_health"]), a.tools.join());
+ok("it is told it works for the platform owner and never sees pupils", /helping the platform owner/.test(a.system) && /never pupils, parents or staff/.test(a.system) && !/Greenhill/.test(a.system), a.system.slice(0, 500));
+said = await chat(owner, "How many schools?"); ok("the conversation goes on", /There are \d+ schools with \d+ pupils\./.test(said), said);
+await go(owner, "/platform/assistant"); ok("the owner's own questions are counted", /Your own questions this month: 2, costing US\$0\.\d\d/.test(await owner.innerText("#ai-owner-use")), await owner.innerText("#ai-owner-use"));
+await go(owner, "/platform/settings"); ok("and not as a school's", /across 1 school\b/.test(await owner.innerText("#ai")), await owner.innerText("#ai"));
+const asSchool = await admin.request.post(base + "/platform/assistant/chat", { data: { messages: [{ id: "1", role: "user", parts: [{ type: "text", text: "How many schools?" }] }] }, maxRedirects: 0 });
+ok("a school's admin can't use the owner's assistant", asSchool.status() !== 200 || !/schools with/.test(await asSchool.text()), String(asSchool.status()));
 
 // ---- In French
 await teacher.context().addCookies([{ name: "lang", value: "fr", url: base }]); await go(teacher, "/app/assistant"); ok("the page is in French", !/Ask a question or ask for a draft/.test(await teacher.innerText("main")), await teacher.innerText("main"));

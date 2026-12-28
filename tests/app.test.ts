@@ -1579,13 +1579,15 @@ test("the AI: what a call costs, each school's allowance, and what each role's a
   // The tools each role gets, and that a teacher sees only their classes
   const [c1, c2] = await db.insert(s.classes).values([{ schoolId: a.sid, name: "Grade 1", level: 1 }, { schoolId: a.sid, name: "Grade 2", level: 2 }]).returning();
   await db.insert(s.students).values([{ schoolId: a.sid, firstName: "Ann", lastName: "One", admissionNo: "A1", classId: c1.id }, { schoolId: a.sid, firstName: "Ben", lastName: "Two", admissionNo: "A2", classId: c2.id }, { schoolId: b.sid, firstName: "Cara", lastName: "Other", admissionNo: "B1" }]);
-  const tools = (role: string, o: object = {}) => T.staffTools({ db, sid: a.sid, role, today: "2026-06-01", has: () => true, classIds: null, ...o } as any);
+  const tools = (role: string, o: object = {}) => T.staffTools({ db, sid: a.sid, role, today: "2026-06-01", tz: "UTC", has: () => true, classIds: null, ...o } as any);
   const names = (role: string, o: object = {}) => Object.keys(tools(role, o)).sort();
-  assert.deepEqual(names("admin"), ["attendance", "exam_results", "fees_owed", "find_students", "money_totals", "school_overview", "staff_list"]);
-  assert.deepEqual(names("teacher", { classIds: [c1.id] }), ["attendance", "exam_results", "find_students", "school_overview"]);
-  assert.deepEqual(names("accountant"), ["fees_owed", "find_students", "money_totals", "school_overview"]);
-  assert.deepEqual(names("proprietor"), ["money_totals", "school_overview"], "the proprietor sees money, not pupils");
-  assert.deepEqual(names("admin", { has: (m?: string) => !m || m === "attendance" }), ["attendance", "find_students", "school_overview", "staff_list"], "a part the plan lacks takes its tools away");
+  const MONEY = ["expenses_summary", "fee_collection", "finance_alerts", "money_compare", "purchasing"];
+  assert.deepEqual(names("admin"), ["admissions", "attendance", "calendar", "compare_classes", "day_summary", "exam_results", "expenses_summary", "fee_collection", "fees_owed", "finance_alerts", "find_students", "inventory", "money_compare", "money_totals", "pupils_at_risk", "purchasing", "school_overview", "staff_list", "staff_report", "student_record", "teaching_materials", "things_to_check"]);
+  assert.deepEqual(names("teacher", { classIds: [c1.id] }), ["attendance", "calendar", "compare_classes", "exam_results", "find_students", "pupils_at_risk", "school_overview", "student_record", "teaching_materials"]);
+  assert.deepEqual(names("accountant"), ["calendar", ...MONEY, "fees_owed", "find_students", "inventory", "money_totals", "school_overview", "student_record"].sort());
+  assert.deepEqual(names("receptionist"), ["admissions", "calendar", "find_students", "inventory", "school_overview", "student_record"]);
+  assert.deepEqual(names("proprietor"), [...MONEY, "money_totals", "school_overview"].sort(), "the proprietor sees money, not pupils");
+  assert.deepEqual(names("admin", { has: (m?: string) => !m || m === "attendance" }), ["attendance", "calendar", "day_summary", "find_students", "pupils_at_risk", "school_overview", "staff_list", "staff_report", "student_record", "teaching_materials", "things_to_check"], "a part the plan lacks takes its tools away");
   const run = (t: any, input: object) => t.execute(input, { toolCallId: "1", messages: [] });
   const all = await run(tools("admin").find_students, {}); assert.deepEqual(all.pupils.map((p: any) => p.name), ["Ann One", "Ben Two"], "never another school's pupils");
   assert.equal(JSON.stringify(all).includes("phone"), false, "no phone numbers");
@@ -1594,4 +1596,71 @@ test("the AI: what a call costs, each school's allowance, and what each role's a
   assert.deepEqual((await run(tools("teacher", { classIds: [] }).find_students, {})).pupils, [], "a teacher with no class sees nobody");
   const o = await run(tools("admin").school_overview, {}); assert.equal(o.pupils, 2); assert.deepEqual(o.classes.map((c: any) => c.name), ["Grade 1", "Grade 2"]);
   const fees = await run(tools("admin").fees_owed, {}); assert.equal(fees.pupils, 0); assert.equal(fees.owed, 0);
+
+  // The departments: a pupil's record, pupils at risk, money, results, staff, inventory and the day, each from the school's own records
+  const [ann, ben] = await db.select().from(s.students).where(eq(s.students.schoolId, a.sid)).orderBy(s.students.firstName);
+  const terms = await db.select().from(s.terms).where(eq(s.terms.schoolId, a.sid)); const t1 = terms.find((x) => x.name === "Term 1")!, t2 = terms.find((x) => x.name === "Term 2")!;
+  await db.update(s.terms).set({ isCurrent: false }).where(eq(s.terms.schoolId, a.sid)); await db.update(s.terms).set({ isCurrent: true }).where(eq(s.terms.id, t2.id));
+  const [maths] = await db.insert(s.subjects).values({ schoolId: a.sid, name: "Mathematics" }).returning();
+  const [e1, e2] = await db.insert(s.exams).values([{ schoolId: a.sid, termId: t1.id, name: "End of term 1" }, { schoolId: a.sid, termId: t2.id, name: "Mid term 2" }]).returning();
+  await db.insert(s.marks).values([[ann, c1, e1, 80], [ann, c1, e2, 40], [ben, c2, e1, 70], [ben, c2, e2, 72]].map(([p, c, e, score]: any) => ({ schoolId: a.sid, studentId: p.id, classId: c.id, examId: e.id, subjectId: maths.id, score, maxScore: 100 })));
+  const days = ["2026-05-25", "2026-05-26", "2026-05-27", "2026-05-28", "2026-05-29", "2026-06-01"];
+  await db.insert(s.attendance).values(days.flatMap((day, i) => [{ schoolId: a.sid, studentId: ann.id, classId: c1.id, day, status: i % 2 ? "absent" : "present" }, { schoolId: a.sid, studentId: ben.id, classId: c2.id, day, status: "present" }]));
+  await db.insert(s.behaviour).values([{ schoolId: a.sid, studentId: ann.id, kind: "concern", title: "Late with homework", day: "2026-05-20" }, { schoolId: a.sid, studentId: ann.id, kind: "incident", title: "Fight at break", day: "2026-05-28" }]);
+  const [inv] = await db.insert(s.invoices).values({ schoolId: a.sid, studentId: ann.id, number: "INV-1", title: "Term 2 fees", issuedOn: "2026-05-01", dueOn: "2026-05-15", total: 1000, paid: 400 }).returning();
+  await db.insert(s.payments).values({ schoolId: a.sid, invoiceId: inv.id, studentId: ann.id, number: "R-1", amount: 400, method: "cash", paidOn: "2026-06-01" });
+  await db.insert(s.healthVisits).values({ schoolId: a.sid, studentId: ann.id, day: "2026-06-01", complaint: "Malaria test", notes: "private note" });
+  const [boss] = await db.select().from(s.staff).where(eq(s.staff.schoolId, a.sid));
+  await db.insert(s.leaves).values({ schoolId: a.sid, staffId: boss.id, kind: "sick", fromDay: "2026-06-01", toDay: "2026-06-03", reason: "hospital visit", status: "approved" });
+  await db.insert(s.assets).values([{ schoolId: a.sid, name: "Chalk boxes", category: "Stationery", quantity: 2, unitCost: 5 }, { schoolId: a.sid, name: "Desks", category: "Furniture", quantity: 40, unitCost: 50, condition: "repair" }, { schoolId: a.sid, name: "Old radio", quantity: 1, condition: "disposed" }]);
+  await db.insert(s.applications).values({ schoolId: a.sid, firstName: "Cleo", lastName: "New", parentName: "Mum New", parentPhone: "0977000000", classId: c1.id });
+  await db.insert(s.enquiries).values({ schoolId: a.sid, name: "Mr Ask", phone: "0966000000", message: "Do you have places in Grade 1?", followUpOn: "2026-05-20" });
+  await db.insert(s.events).values({ schoolId: a.sid, title: "Sports day", startsOn: "2026-06-10" });
+  const said = (v: unknown) => JSON.stringify(v);
+
+  const rec = await run(tools("admin").student_record, { name: "ann" });
+  assert.equal(rec.name, "Ann One"); assert.deepEqual(rec.attendance.thisTerm, { term: "Term 2", present: 3, absent: 3 }); assert.deepEqual(rec.results.byTerm.map((r: any) => r.averagePercent), [80, 40]);
+  assert.deepEqual(rec.fees, { owesNow: 600, pastDue: 600, billedThisYear: 1000 }); assert.equal(rec.behaviour.length, 2);
+  assert.ok(!/Malaria|private note|0977|0966/.test(said(rec)), "no health notes or phone numbers");
+  assert.equal((await run(tools("teacher", { classIds: [c1.id] }).student_record, { name: "Ben" })).note, "No pupil matches.", "not a pupil in another teacher's class");
+  const acc = await run(tools("accountant").student_record, { name: "A1" }); assert.ok(acc.fees && !acc.results && !acc.attendance && !acc.behaviour, "an accountant sees fees, not marks, attendance or behaviour");
+  assert.ok(!(await run(tools("teacher", { classIds: [c1.id] }).student_record, { name: "Ann" })).fees, "a teacher doesn't see fees");
+  assert.equal((await run(tools("admin").student_record, { name: "n" })).matches.length, 2, "several matches come back to choose from");
+
+  const risk = await run(tools("admin").pupils_at_risk, {});
+  assert.deepEqual(risk.list.map((p: any) => p.name), ["Ann One"], said(risk)); assert.equal(risk.list[0].reasons.length, 4, said(risk.list[0].reasons));
+  assert.equal((await run(tools("teacher", { classIds: [c2.id] }).pupils_at_risk, {})).atRisk, 0, "a teacher only sees their own classes");
+
+  const cmp = await run(tools("admin").compare_classes, {}); assert.deepEqual(cmp.classes.map((c: any) => [c.class, c.averagePercent, c.scored50OrMore]), [["Grade 1", 40, 0], ["Grade 2", 72, 1]]);
+  assert.deepEqual((await run(tools("teacher", { classIds: [c1.id] }).compare_classes, { termName: "Term 1" })).classes.map((c: any) => c.class), ["Grade 1"]);
+
+  const money = await run(tools("proprietor").money_compare, { first: { from: "2026-05-01", to: "2026-05-31" }, second: { from: "2026-06-01", to: "2026-06-30" } });
+  assert.equal(money.first.fees, 0); assert.equal(money.second.fees, 400); assert.equal(money.change.fees.amount, 400);
+  const fc = await run(tools("accountant").fee_collection, { from: "2026-05-01", to: "2026-06-30" }); assert.deepEqual(fc.total, { billed: 1000, paid: 400, owed: 600, percentCollected: 40 }); assert.equal(fc.byClass[0].class, "Grade 1");
+  assert.ok(Array.isArray((await run(tools("admin").finance_alerts, {})).alerts)); assert.ok((await run(tools("admin").expenses_summary, { from: "2026-01-01", to: "2026-06-30" })).paid);
+  assert.deepEqual(await run(tools("admin").purchasing, {}), { purchaseRequests: [], budgetsNow: [] });
+
+  const today = await run(tools("admin").day_summary, {});
+  assert.deepEqual(today.pupilAttendance, { classesWithPupils: 2, classesMarked: 2, present: 1, absent: 1 }); assert.deepEqual(today.feesReceived, { receipts: 1, amount: 400 });
+  assert.equal(today.healthVisits, 1); assert.equal(today.staffOnLeave.length, 1); assert.equal(today.frontOffice.newApplications >= 0, true); assert.ok(!/Malaria|hospital/.test(said(today)), "how many health visits, never what for; no leave reasons");
+  const check = await run(tools("admin").things_to_check, {}); assert.ok(check.items.some((i: any) => i.problem === "Enquiries past their follow-up date" && i.count === 1), said(check));
+  assert.ok(!check.items.some((i: any) => /attendance/.test(i.problem)), "both classes took attendance today");
+  const adm = await run(tools("receptionist").admissions, {}); assert.equal(adm.applications.new, 1); assert.equal(adm.waiting[0].classWanted, "Grade 1"); assert.equal(adm.followUpsDue.length, 1); assert.ok(!/0977|0966/.test(said(adm)), "no phone numbers");
+
+  const staff = await run(tools("admin").staff_report, { from: "2026-06-01", to: "2026-06-30" }); assert.deepEqual(staff.leave.approvedDaysByKind, { sick: 3 }); assert.ok(!/hospital|salary/i.test(said(staff)), "no leave reasons or pay");
+  const inv1 = await run(tools("receptionist").inventory, {}); assert.equal(inv1.items, 2, "disposed items are left out"); assert.equal(inv1.value, 2010); assert.equal(inv1.needRepair[0].name, "Desks"); assert.ok(inv1.note && !inv1.low, "no made-up reorder level");
+  assert.deepEqual((await run(tools("receptionist").inventory, { atMost: 5 })).low.map((i: any) => i.name), ["Chalk boxes"]);
+  const cal = await run(tools("teacher", { classIds: [c1.id] }).calendar, { from: "2026-06-01", to: "2026-06-30" }); assert.deepEqual(cal.events.map((e: any) => e.title), ["Sports day"]); assert.equal(cal.terms[0].name, "Term 2");
+  assert.deepEqual(await run(tools("teacher", { classIds: [c1.id] }).teaching_materials, {}), { syllabus: [], studyMaterials: [] });
+  // Another school's assistant finds none of it
+  const other = (role: string) => T.staffTools({ db, sid: b.sid, role, today: "2026-06-01", tz: "UTC", has: () => true, classIds: null } as any);
+  assert.equal((await run(other("admin").student_record, { name: "Ann" })).note, "No class matches."); assert.equal((await run(other("admin").inventory, {})).items, 0); assert.equal((await run(other("admin").fee_collection, { from: "2026-01-01", to: "2026-12-31" })).total.billed, 0);
+
+  // The owner's assistant: schools as accounts, and the owner's own questions counted apart from any school
+  const P = await import("../src/lib/ai-platform"); const owner = P.platformTools(db, { graceDays: 5, currency: "USD" }, "2026-06-01");
+  const ov = await run(owner.platform_overview, {}); assert.ok(ov.schools >= 2 && ov.activePupils >= 3, said(ov));
+  const look = await run(owner.school_lookup, { name: "aione" }); assert.equal(look.school, "aione"); assert.equal(look.activePupils, 2); assert.ok(!/Ann|Ben/.test(said(look)), "no pupils' names");
+  assert.ok((await run(owner.system_health, {})).notKept); assert.ok(Array.isArray((await run(owner.rent_income, { from: "2026-01-01", to: "2026-12-31" })).byMonth)); assert.ok((await run(owner.commission_income, { from: "2026-01-01", to: "2026-12-31" })).byCurrency);
+  const before = await AI.monthUse(db, a.sid); await AI.recordOwnerUse(db, { id: a.user.id, name: "Owner" }, "How are we doing?", "anthropic/claude-sonnet-5.6", { inputTokens: 1e6, outputTokens: 0 });
+  assert.deepEqual(await AI.ownerMonthUse(db), { cost: 2, n: 1 }); assert.deepEqual(await AI.monthUse(db, a.sid), before, "the owner's questions are not on any school's allowance");
 });

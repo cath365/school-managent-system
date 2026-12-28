@@ -1,6 +1,6 @@
 /* Answers in place of Vercel AI Gateway for the tests: node tests/ai-stub.mjs 54520, and start the app with AI_TEST_URL=http://127.0.0.1:54520.
    It speaks the gateway's own wire format (POST /language-model), so the real AI SDK code runs. GET /__asked lists what arrived; POST /__fail makes the next calls fail.
-   Chat: a question about fees calls fees_owed, anything else school_overview; after the tool's result it answers with the numbers it was given. */
+   Chat: a question about fees calls fees_owed, about today day_summary, about falling behind pupils_at_risk, and for the owner system_health or platform_overview; anything else school_overview; after the tool's result it answers with the numbers it was given. */
 import { createServer } from "node:http";
 const asked = []; let fail = 0;
 const usage = (i, o) => ({ inputTokens: { total: i, noCache: i, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: o, text: o, reasoning: 0 } });
@@ -28,11 +28,19 @@ function chat(prompt, tools) {
   if (last?.role === "tool") {
     const r = last.content.find((c) => c.type === "tool-result"); const v = r?.output?.value ?? {};
     if (r?.toolName === "fees_owed") return { say: `${v.pupils} pupils owe fees, ${v.owed} in all. The most is ${v.list?.[0]?.name ?? "nobody"}.` };
+    if (r?.toolName === "day_summary") return { say: `On ${v.day}: ${v.pupilAttendance?.classesMarked ?? 0} of ${v.pupilAttendance?.classesWithPupils ?? 0} classes took attendance, and ${v.feesReceived?.receipts ?? 0} receipts came in.` };
+    if (r?.toolName === "pupils_at_risk") return { say: `${v.atRisk} of ${v.pupilsLookedAt} pupils may be falling behind.` };
+    if (r?.toolName === "system_health") return { say: `In the last 7 days ${v.last7Days?.emails?.failed ?? 0} emails failed. ${v.notKept}` };
+    if (r?.toolName === "platform_overview") return { say: `There are ${v.schools} schools with ${v.activePupils} pupils.` };
     if (r?.toolName === "school_overview") return { say: `The school has **${v.pupils} pupils** in ${v.classes?.length} classes.\n- Term now: ${v.termNow?.name ?? "none"}` };
     return { say: `I looked at ${r?.toolName}.` };
   }
   const q = text(last ?? {}).toLowerCase();
   if (/fee|owe/.test(q) && names.includes("fees_owed")) return { call: "fees_owed", input: {} };
+  if (/fail|system/.test(q) && names.includes("system_health")) return { call: "system_health", input: {} };
+  if (names.includes("platform_overview")) return { call: "platform_overview", input: {} };
+  if (/summar|today/.test(q) && names.includes("day_summary")) return { call: "day_summary", input: {} };
+  if (/behind|risk/.test(q) && names.includes("pupils_at_risk")) return { call: "pupils_at_risk", input: {} };
   if (names.includes("school_overview") && !/hello/.test(q)) return { call: "school_overview", input: {} };
   return { say: `Hello. You can see: ${names.join(", ")}.` };
 }

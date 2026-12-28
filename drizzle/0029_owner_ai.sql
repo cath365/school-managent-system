@@ -1,0 +1,1 @@
+ALTER TABLE "ai_uses" ALTER COLUMN "school_id" DROP NOT NULL;

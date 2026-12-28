@@ -3,7 +3,7 @@ import "server-only";
    It goes through Vercel AI Gateway: AI_GATEWAY_API_KEY, or on Vercel the project's own sign-in (OIDC) with no key at all.
    AI_TEST_URL points at a stand-in that answers the same way, for tests: tests/ai-stub.mjs. */
 import { createGateway, gateway, type LanguageModel, type LanguageModelUsage } from "ai";
-import { and, desc, eq, gte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, sql } from "drizzle-orm";
 import { s, type DB } from "@/db";
 import { UserError, underLimit } from "./core";
 import { translateMessage } from "./i18n";
@@ -18,7 +18,7 @@ export const AI_MODELS = {
 export type AiModel = keyof typeof AI_MODELS;
 export const DEFAULT_MODEL: AiModel = "anthropic/claude-opus-5.6";
 export const DEFAULT_LIMIT = 5; // US dollars a school may use each month, until the owner sets something else
-export const AI_KINDS = { chat: "Assistant", lesson: "Lesson plan", questions: "Exam questions", marking: "Marking", comments: "Report comments" } as const;
+export const AI_KINDS = { chat: "Assistant", lesson: "Lesson plan", questions: "Exam questions", marking: "Marking", comments: "Report comments", platform: "Platform owner" } as const;
 export type AiKind = keyof typeof AI_KINDS;
 
 type AiSettings = { ai: { model?: string; limit?: number } };
@@ -62,6 +62,24 @@ export async function recordUse(x: Who, kind: AiKind, asked: string, model: AiMo
     schoolId: x.sid, userId: x.user.id, userName: x.user.name, role: x.role, kind, asked: asked.trim().slice(0, 1000) || "-", model,
     tokensIn: usage.inputTokens ?? 0, tokensOut: usage.outputTokens ?? 0, cost: costOf(model, usage),
   });
+}
+
+/** The platform owner's own questions: no school, no allowance (the owner pays for the AI), but the same limit on asking too fast. */
+export async function readyForOwner(x: { user: { id: string }; platform: AiSettings }) {
+  if (!aiConnected()) throw new UserError("The AI isn't connected yet. Add AI_GATEWAY_API_KEY, or run on Vercel.");
+  if (!(await underLimit(`ai:${x.user.id}`, 60, 60))) throw new UserError("That is a lot of questions in one hour. Please wait a little and try again.");
+  return modelOf(x.platform);
+}
+export async function recordOwnerUse(db: DB, user: { id: string; name: string }, asked: string, model: AiModel, usage: Partial<LanguageModelUsage>) {
+  await db.insert(s.aiUses).values({
+    schoolId: null, userId: user.id, userName: user.name, role: "owner", kind: "platform", asked: asked.trim().slice(0, 1000) || "-", model,
+    tokensIn: usage.inputTokens ?? 0, tokensOut: usage.outputTokens ?? 0, cost: costOf(model, usage),
+  });
+}
+/** What the owner's own questions cost this month (from the 1st, UTC). */
+export async function ownerMonthUse(db: DB, now = new Date()) {
+  const [r] = await db.select({ cost: sql<number>`coalesce(sum(${s.aiUses.cost}), 0)::float8`, n: sql<number>`count(*)::int` }).from(s.aiUses).where(and(isNull(s.aiUses.schoolId), gte(s.aiUses.createdAt, monthStart(now))));
+  return r;
 }
 
 const LANG_NAME: Record<string, string> = { en: "English", fr: "French", sw: "Swahili" };

@@ -30,12 +30,15 @@ export async function POST(req: Request) {
     "Use the tools to look up the school's own records before you answer a question about them, and say what the numbers come from. Never make up names or numbers. If a tool can't tell you something, say so plainly and say which page of the app shows it.",
     `For "this week" use ${weekAgo} to ${ctx.today}; for "this month" use ${monthStart} to ${ctx.today}.`,
     "You can draft letters, SMS messages, notices, lesson ideas and reports. You can't send anything or change any record: say the person can copy your draft and send it from the app. Keep an SMS under 160 characters.",
+    "For a report (a daily summary, a management report, a term's results, the money, the staff), look up each part with the tools first, then write it with short headings in plain words, the numbers, and what to do next. Advice on a decision is advice: give the facts it rests on and leave the decision to the person.",
+    "When you suggest that pupils are at risk or that something looks unusual, give the reasons the tools gave and say it is a sign to look into, not a judgement. Lesson plans, questions and anything for families are drafts a member of staff must read and change before using.",
+    "Pages the person can use are under /app (Lesson plans, Online exams, SMS, Noticeboard and so on). For a lesson plan or exam questions they can also use Plan a lesson with AI and the AI questions on an online exam's questions page, which save straight into the app once they have checked them.",
     tc.classIds ? "This person is a teacher: the tools only show their own classes." : "",
     ctx.role === "proprietor" ? "This person is the proprietor: they see the school's money, but not pupils' records." : "",
   ].filter(Boolean).join("\n");
   const asked = textOf(last);
   const result = streamText({
-    model: aiModel(model), instructions, messages: await convertToModelMessages(messages), tools: staffTools(tc), stopWhen: isStepCount(6), ...AI_OPTIONS, abortSignal: req.signal,
+    model: aiModel(model), instructions, messages: await convertToModelMessages(messages), tools: staffTools(tc), stopWhen: isStepCount(8), ...AI_OPTIONS, abortSignal: req.signal,
     onEnd: async ({ totalUsage }) => { await recordUse(ctx, "chat", asked, model, totalUsage).catch((e) => console.error("AI use not recorded", e)); },
     // Stopped by the person: the steps that finished still cost money
     onAbort: async ({ steps }) => { const u = steps.reduce((a, x) => ({ inputTokens: a.inputTokens + (x.usage.inputTokens ?? 0), outputTokens: a.outputTokens + (x.usage.outputTokens ?? 0) }), { inputTokens: 0, outputTokens: 0 }); await recordUse(ctx, "chat", asked, model, u).catch((e) => console.error("AI use not recorded", e)); },

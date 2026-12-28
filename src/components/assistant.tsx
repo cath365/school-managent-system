@@ -23,8 +23,8 @@ function Said({ text }: { text: string }) {
 }
 const textOf = (m: UIMessage) => m.parts.filter(isTextUIPart).map((p) => p.text).join("");
 
-export function Assistant({ w, starters }: { w: ChatWords; starters: string[] }) {
-  const transport = useMemo(() => new DefaultChatTransport({ api: "/app/assistant/chat" }), []);
+export function Assistant({ w, starters, api = "/app/assistant/chat" }: { w: ChatWords; starters: string[]; api?: string }) {
+  const transport = useMemo(() => new DefaultChatTransport({ api }), [api]);
   const { messages, sendMessage, status, stop, error, setMessages, regenerate, clearError } = useChat({ transport });
   const [input, setInput] = useState(""); const [copied, setCopied] = useState(""); const end = useRef<HTMLDivElement>(null);
   const busy = status === "submitted" || status === "streaming";
