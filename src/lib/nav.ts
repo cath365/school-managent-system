@@ -11,6 +11,8 @@ type Page = { label: string; roles: string[]; module?: Module; familyLabel?: str
 /** Screens with their own page. Simple record lists come from resources.ts. Each page also checks access itself. */
 export const PAGES: Record<string, Page> = {
   "student-import": { label: "Import students", roles: ["admin", "receptionist", "teacher"] },
+  "parent-import": { label: "Import parents", roles: ["admin", "receptionist"] },
+  "staff-import": { label: "Import staff", roles: ["admin"] },
   promotion: { label: "Promotion", roles: ["admin"] },
   "id-cards": { label: "ID cards", roles: ["admin", "receptionist"] },
   "staff-placement": { label: "Place workers", roles: ["admin"] },
@@ -63,8 +65,8 @@ export const PAGES: Record<string, Page> = {
 };
 const GROUPS: [string, string, string[]][] = [
   ["Students", "students", ["students", "student-import", "promotion", "id-cards", "certificates", "student-categories", "alumni"]],
-  ["Parents", "parents", ["parents"]],
-  ["Staff", "staff", ["team", "teachers", "librarians", "accountants", "receptionists", "hostel-managers", "staff", "staff-placement", "departments", "positions"]],
+  ["Parents", "parents", ["parents", "parent-import"]],
+  ["Staff", "staff", ["team", "teachers", "librarians", "accountants", "receptionists", "hostel-managers", "staff", "staff-import", "staff-placement", "departments", "positions"]],
   ["Classes", "classes", ["years", "terms", "classes", "sections", "subjects", "class-subjects", "syllabus", "timetable"]],
   ["Attendance", "attendance", ["attendance", "attendance-report", "staff-attendance"]],
   ["Learning", "learning", ["homework", "materials", "lesson-plans", "live-classes", "online-exams"]],

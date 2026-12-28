@@ -7,10 +7,8 @@ import { UserError, action, audit, requireSchool, saveFile, str, teacherClassIds
 import { notify, notifyOwners } from "@/lib/alerts";
 import { dueText, tellFamily } from "@/lib/family";
 import { queueMail } from "@/lib/mail";
-import { checkStudentLimit, freeNumber } from "@/lib/engine";
 import { ALL_STAFF_ROLES, CYCLES, type Cycle } from "@/lib/access";
 import { CURRENCIES } from "@/lib/currencies";
-import { parseCsv } from "@/lib/csv";
 import { deleteFiles } from "@/lib/storage";
 import { isDay, isUuid, round2, safeTz } from "@/lib/format";
 import { LANGS } from "@/lib/i18n";
@@ -74,34 +72,6 @@ export const sendMessage = action(async (f) => {
   const parents = new Map((await ctx.db.select({ id: s.parents.id, userId: s.parents.userId }).from(s.parents).where(and(eq(s.parents.schoolId, ctx.sid), inArray(s.parents.userId, ids)))).map((p) => [p.userId, p.id]));
   await queueMail(ctx.db, { schoolId: ctx.sid, kind: "message", from: ctx.user.name }, sent.flatMap((m) => { const parentId = parents.get(m.to); return parentId ? [{ parentId, child: "", title: subject, href: `/app/messages?open=${m.id}` }] : []; }));
   revalidatePath("/app/messages"); return { ok: ids.length === 1 ? "Message sent." : `Message sent to ${ids.length} people.` };
-});
-
-/* ---------------------------------------------------------------------- import */
-
-const COLS: Record<string, string[]> = { first: ["first_name", "firstname", "first"], last: ["last_name", "lastname", "surname", "last"], no: ["admission_no", "admission_number", "admission"], gender: ["gender", "sex"], birth: ["birth_date", "date_of_birth", "dob"], cls: ["class"], section: ["section"], phone: ["phone"], address: ["address"], pname: ["parent_name", "parent"], pphone: ["parent_phone"], pemail: ["parent_email"] };
-export const importStudents = action(async (f) => {
-  const ctx = await requireSchool(guard("student-import")); const file = f.get("file"); if (!(file instanceof File) || !file.size) throw new UserError("Choose a CSV file."); if (file.size > 2_000_000) throw new UserError("That file is too large. Split it into smaller files.");
-  const rows = parseCsv(await file.text()); const head = (rows.shift() ?? []).map((h) => h.toLowerCase().replace(/[^a-z]+/g, "_").replace(/^_|_$/g, "")); const at = Object.fromEntries(Object.entries(COLS).map(([k, names]) => [k, head.findIndex((h) => names.includes(h))]));
-  if (at.first < 0 || at.last < 0 || at.cls < 0) throw new UserError("The first row must have the columns first_name, last_name and class. Download the template to see an example."); if (!rows.length) throw new UserError("The file has no students in it."); if (rows.length > 2000) throw new UserError("Import up to 2,000 students at a time.");
-  const mine = await teacherClassIds(ctx); const [classes, sections] = await Promise.all([ctx.db.select().from(s.classes).where(and(eq(s.classes.schoolId, ctx.sid), mine ? (mine.length ? inArray(s.classes.id, mine) : sql`false`) : undefined)), ctx.db.select().from(s.sections).where(eq(s.sections.schoolId, ctx.sid))]); const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-  const problems: string[] = []; const ready = rows.map((r, i) => {
-    const v = (k: string) => (at[k] >= 0 ? (r[at[k]] ?? "").slice(0, 300) : ""); const line = i + 2; const cls = classes.find((c) => same(c.name, v("cls"))); const section = v("section") ? sections.find((x) => x.classId === cls?.id && same(x.name, v("section"))) : undefined; const g = v("gender").toLowerCase();
-    if (!v("first") || !v("last")) problems.push(`Row ${line}: first and last name are needed.`); else if (!cls) problems.push(`Row ${line}: there is no class called “${v("cls")}”.`); else if (v("section") && !section) problems.push(`Row ${line}: ${cls.name} has no section called “${v("section")}”.`); else if (v("birth") && !isDay(v("birth"))) problems.push(`Row ${line}: write the date of birth as 2015-04-30.`);
-    return { firstName: v("first"), lastName: v("last"), no: v("no"), gender: /^(f|female)$/.test(g) ? "female" : /^(m|male)$/.test(g) ? "male" : null, birthDate: v("birth") || null, classId: cls?.id, sectionId: section?.id ?? null, phone: v("phone") || null, address: v("address") || null, pname: v("pname"), pphone: v("pphone"), pemail: v("pemail").toLowerCase() };
-  });
-  const given = ready.map((r) => r.no).filter(Boolean); const twice = given.find((n, i) => given.indexOf(n) !== i); if (twice) problems.push(`Admission number ${twice} is in the file twice.`);
-  if (given.length) for (const t of await ctx.db.select({ no: s.students.admissionNo }).from(s.students).where(and(eq(s.students.schoolId, ctx.sid), inArray(s.students.admissionNo, given)))) problems.push(`Admission number ${t.no} is already used.`);
-  if (problems.length) throw new UserError(`Nothing was imported. ${problems.slice(0, 5).join(" ")}${problems.length > 5 ? ` And ${problems.length - 5} more.` : ""}`);
-  await ctx.db.transaction(async (tx) => {
-    const db = tx as unknown as DB; await checkStudentLimit({ ...ctx, db }, db, ready.length); const parents = new Map((await db.select().from(s.parents).where(eq(s.parents.schoolId, ctx.sid))).filter((p) => p.phone).map((p) => [p.phone!.replace(/\D/g, ""), p.id]));
-    for (const { no, pname, pphone, pemail, ...r } of ready) {
-      let parentId: string | null = null; const key = pphone.replace(/\D/g, "");
-      if (pname) { parentId = (key && parents.get(key)) || null; if (!parentId) { const [p] = await db.insert(s.parents).values({ schoolId: ctx.sid, name: pname, phone: pphone || null, email: pemail || null }).returning(); parentId = p.id; if (key) parents.set(key, p.id); } }
-      await db.insert(s.students).values({ ...r, schoolId: ctx.sid, parentId, admissionNo: no || (await freeNumber(ctx, db, "student", "", s.students, "admissionNo")), admittedOn: ctx.today });
-    }
-    await audit({ ...ctx, db }, "Imported students", String(ready.length));
-  });
-  revalidatePath("/app", "layout"); return { ok: `${ready.length} students imported.` };
 });
 
 /* -------------------------------------------------------- settings and rental */

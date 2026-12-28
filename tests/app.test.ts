@@ -7,6 +7,8 @@ import { gradeOf, rank, subjectPercents } from "../src/lib/grades";
 import { invoiceState, payslipFor } from "../src/lib/money";
 import { TAX_DEFAULTS, checkRules, dueDays, payeOn, remitTotals, rulesFor, statutory, taxOn } from "../src/lib/paye";
 import { parseCsv, toCsv } from "../src/lib/csv";
+import { readXlsx, sheetDay, sheetPhone } from "../src/lib/sheet";
+import { makeXlsx } from "./make-xlsx.mjs";
 import { translateMessage, translator } from "../src/lib/i18n";
 
 const at = (d: string) => new Date(`${d}T00:00:00Z`);
@@ -88,6 +90,14 @@ test("payslips and invoices add up", () => {
 test("spreadsheet files survive a round trip and can't run formulas", () => {
   const rows = [["a", "b"], ['say "hi", ok', "two\nlines"]]; assert.deepEqual(parseCsv(toCsv(rows)), rows);
   assert.ok(!/(^|,)"?=/m.test(toCsv([["=1+1"]])));
+});
+test("an Excel sheet is read as rows of text", () => {
+  const rows = readXlsx(makeXlsx([["first_name", "class", "parent_phone", "birth_date"], ["Mwila & Co", "Grade 1", 971042831, 42125], [], ["Tasha", null, "0962185472", "2015-04-30"]]));
+  assert.deepEqual(rows, [["first_name", "class", "parent_phone", "birth_date"], ["Mwila & Co", "Grade 1", "971042831", "42125"], ["Tasha", "", "0962185472", "2015-04-30"]]);
+  assert.equal(sheetDay("42125"), "2015-05-01"); assert.equal(sheetDay("2015-04-30"), "2015-04-30"); assert.equal(sheetDay("2015"), "2015");
+  assert.equal(sheetPhone("971042831"), "0971042831"); assert.equal(sheetPhone("260971042831"), "260971042831"); assert.equal(sheetPhone("0971042831"), "0971042831");
+  assert.deepEqual(readXlsx(makeXlsx([["name", "phone"], ["Rose", 970000001]], "x:")), [["name", "phone"], ["Rose", "970000001"]]); // tags written <x:c>
+  assert.throws(() => readXlsx(Buffer.from("not a workbook")));
 });
 test("translations", () => {
   assert.equal(translator("fr")("Students"), "Élèves"); assert.equal(translator("sw")("Something new"), "Something new");

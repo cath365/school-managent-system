@@ -27,6 +27,8 @@ export default async function List({ params, searchParams }: P) {
     <Head title={t(res.many)}>
       {ctx.isStaff && total > 0 && <a className="btn" href={`/app/${res.key}/export${url({})}`}><Download size={17} /> {t("Export")}</a>}
       {isStudents && writable && <Link className="btn" href="/app/student-import">{t("Import")}</Link>}
+      {res.key === "parents" && PAGES["parent-import"].roles.includes(ctx.role) && <Link className="btn" href="/app/parent-import">{t("Import")}</Link>}
+      {isStaff && PAGES["staff-import"].roles.includes(ctx.role) && <Link className="btn" href="/app/staff-import">{t("Import")}</Link>}
       {(res.key === "enquiries" || res.key === "applications") && mayFollowUp(ctx) && !ctx.supportBy && <Link className="btn" href={`/app/sms?to=p:${res.key === "enquiries" ? "enquired-new" : "applied"}`}><MessageSquareText size={17} /> {t("Text them")}</Link>}
       {(res.key === "hostel-allocations" || res.key === "transport-allocations") && ctx.has("finance") && PAGES["invoices/new"].roles.includes(ctx.role) && <Link className="btn" href="/app/invoices/new#extras">{t("Bill fees")}</Link>}
       {res.key === "transport-allocations" && PAGES.bus.roles.includes(ctx.role) && ctx.isStaff && <Link className="btn" href="/app/bus">{t("Where is the bus")}</Link>}
