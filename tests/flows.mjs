@@ -2,7 +2,7 @@
    Needs fresh demo data and a running app: node tests/flows.mjs http://localhost:3000 (it adds a test school) */
 import { chromium } from "playwright-core";
 import { makeXlsx } from "./make-xlsx.mjs";
-const base = process.argv[2] ?? "http://localhost:3000"; const browser = await chromium.launch({ channel: "chrome" }); let bad = 0;
+const base = process.argv[2] ?? "http://localhost:3000"; const browser = await chromium.launch({ channel: "chrome", args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] }); let bad = 0;
 const ok = (name, yes, more = "") => { if (!yes) bad++; console.log(yes ? "ok  " : "FAIL", name, yes ? "" : more); };
 const person = async () => { const c = await browser.newContext(); const p = await c.newPage(); p.setDefaultTimeout(15000); p.on("pageerror", (e) => ok(`no page error (${e.message})`, false)); p.on("dialog", (d) => d.accept()); return p; };
 const go = (p, path) => p.goto(base + path, { waitUntil: "networkidle" });
@@ -93,9 +93,26 @@ const hw = await add(t, "homework", { classId: "Grade 1", subjectId: "Maths", ti
 if (hw) { await go(s, `/app/homework/${hw}/submissions`); await s.fill("[name=body]", "My answers"); await send(s, form(s, "body")); await go(t, `/app/homework/${hw}/submissions`); await t.fill("main [name=marks]", "9"); await send(t, form(t, "marks")); await go(s, `/app/homework/${hw}/submissions`); ok("homework handed in, marked and seen", /9/.test(await s.innerText("main"))); }
 const quiz = await add(t, "online-exams", { classId: "Grade 1", subjectId: "Maths", title: "Quick quiz", opensOn: day, closesOn: later }).catch(async (e) => { ok("add an online exam", false, e.message.slice(0, 200)); return null; });
 if (quiz) {
-  await go(t, `/app/online-exams/${quiz}/questions`); await t.fill("[name=prompt]", "2 + 2?"); await t.fill("[name=o0]", "3"); await t.fill("[name=o1]", "4"); await t.locator("[name=answer][value='1']").check(); await send(t, form(t, "prompt"));
-  await go(t, `/app/online-exams/${quiz}/edit`); if (await t.locator("main [name=published]").count()) await t.check("main [name=published]"); await send(t, form(t, "_res"));
-  await go(s, `/app/online-exams/${quiz}/take`); await send(s, form(s, "quiz")); await s.locator("label", { hasText: "4" }).last().click(); await send(s, s.locator("form:has(button:text('Hand in my answers'))")); await go(s, `/app/online-exams/${quiz}/take`); ok("online exam marks itself", /1 \/ 1|100%/.test(await s.innerText("main")), (await s.innerText("main")).slice(0, 300));
+  await go(t, `/app/online-exams/${quiz}/questions`); await t.fill("form:has([name=o0]) [name=prompt]", "2 + 2?"); await t.fill("[name=o0]", "3"); await t.fill("[name=o1]", "4"); await t.locator("[name=answer][value='1']").check(); await send(t, form(t, "o0"));
+  await t.fill("form:has([name=guide]) [name=prompt]", "Explain how you added."); await t.fill("[name=guide]", "Counts on from 2"); await t.fill("form:has([name=guide]) [name=points]", "5"); await send(t, form(t, "guide"));
+  ok("teacher adds a written question", /Explain how you added[\s\S]*Written answer[\s\S]*Counts on from 2/.test(await t.innerText("main")), await note(t));
+  await go(t, `/app/online-exams/${quiz}/edit`); ok("the camera is on for new exams", await t.locator("main [name=camera]").isChecked()); if (await t.locator("main [name=published]").count()) await t.check("main [name=published]"); await send(t, form(t, "_res"));
+  await go(s, `/app/online-exams/${quiz}/take`); ok("student is told about the camera", /This exam uses your camera/.test(await s.innerText("main"))); await send(s, form(s, "quiz"));
+  const camOn = await s.locator(".exam-cam[data-state=on]").waitFor({ timeout: 10000 }).then(() => true, () => false); ok("the camera turns on and the questions show", camOn && await s.getByText("2 + 2?").isVisible(), (await s.innerText("main")).slice(0, 300));
+  await s.locator("label", { hasText: "4" }).last().click(); await s.fill("textarea[name^=w_]", "I counted on two from two.");
+  await s.reload({ waitUntil: "networkidle" }); ok("typed answers survive a reload", (await s.inputValue("textarea[name^=w_]")) === "I counted on two from two." && await s.locator("input[type=radio]:checked").count() === 1);
+  const flip = (state) => s.evaluate((v) => { Object.defineProperty(document, "visibilityState", { get: () => v, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); }, state);
+  await s.locator(".exam-cam[data-state=on]").waitFor({ timeout: 10000 }).catch(() => {}); await s.waitForTimeout(2000); await flip("hidden"); await s.waitForTimeout(3000); await flip("visible"); await s.waitForTimeout(2500);
+  await send(s, s.locator("form:has(button:text('Hand in my answers'))")); await go(s, `/app/online-exams/${quiz}/take`);
+  ok("written answers wait for the teacher", /Your teacher will mark[\s\S]*1 \/ 6/.test(await s.innerText("main")), (await s.innerText("main")).slice(0, 300));
+  await go(t, `/app/online-exams/${quiz}/questions`); const res = await t.innerText("main"); ok("results show it needs marking and the student left once", /To mark/.test(res) && /Left 1×/.test(res) && /\d+ photos/.test(res), res.slice(0, 500));
+  await go(t, new URL(await t.locator("main a[href*='/attempts/']").first().getAttribute("href"), base).pathname); const att = await t.innerText("main");
+  const shots = await t.locator(".exam-photos img").count(); await t.waitForFunction(() => [...document.querySelectorAll(".exam-photos img")].every((i) => i.complete), null, { timeout: 10000 }).catch(() => {});
+  const seen = await t.locator(".exam-photos img").evaluateAll((x) => x.filter((i) => i.naturalWidth > 0).length);
+  ok("teacher sees the camera photos", shots >= 2 && seen === shots && /after coming back/.test(att), `${shots} photos, ${seen} load`);
+  ok("teacher sees the time away and the written answer", /Left the exam page 1×/.test(att) && /I counted on two from two/.test(att) && /✓ 4/.test(att), att.slice(0, 500));
+  await t.fill("main [name^=m_]", "4"); await send(t, form(t, "attempt")); ok("teacher marks the written answer", /The result is ready/.test(await note(t)), await note(t));
+  await go(s, `/app/online-exams/${quiz}/take`); ok("online exam marks itself", /5 \/ 6/.test(await s.innerText("main")), (await s.innerText("main")).slice(0, 300));
 }
 
 /* 6. Fees, payroll, library, messages */

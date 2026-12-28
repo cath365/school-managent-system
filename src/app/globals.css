@@ -177,3 +177,8 @@ footer.foot .row { gap: 1rem; }
 .tile.neutral { background: var(--card); color: var(--ink); border: 1px solid var(--line); } .tile.neutral small { color: var(--muted); opacity: 1; } .tile.neutral svg { color: var(--muted); opacity: .14; } .tile.neutral:hover { filter: none; }
 details.menu { position: relative; } details.menu > summary { list-style: none; } details.menu > summary::-webkit-details-marker { display: none; }
 details.menu > div { position: absolute; right: 0; top: calc(100% + .35rem); z-index: 20; min-width: 17rem; padding: .7rem .9rem; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); box-shadow: 0 10px 30px rgb(16 24 40 / .16); }
+.exam-cam { position: fixed; right: 12px; bottom: 12px; z-index: 20; display: flex; flex-direction: column; align-items: center; gap: .2rem; background: var(--card, #fff); border-radius: 10px; padding: 4px; box-shadow: 0 2px 10px rgba(0,0,0,.18); }
+.exam-cam video { width: 96px; height: 72px; object-fit: cover; border-radius: 7px; transform: scaleX(-1); background: #000; }
+.exam-cam:not([data-state="on"]) { display: none; }
+.exam-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr)); gap: .6rem; }
+.exam-photos figure { margin: 0; } .exam-photos img { width: 100%; height: auto; border-radius: 6px; display: block; background: #000; } .exam-photos figcaption { font-size: .8rem; }

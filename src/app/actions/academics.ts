@@ -1,7 +1,6 @@
 "use server";
 import { smsAbsence } from "@/lib/sms";
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { s, type DB } from "@/db";
 import { UserError, action, audit, requireSchool, saveFile, str, teacherClassIds, type Ctx, leadClassIds } from "@/lib/core";
@@ -142,50 +141,3 @@ export const gradeHomework = action(async (f) => {
   revalidatePath("/app/homework", "layout"); return { ok: "Saved." };
 });
 
-/* ---------------------------------------------------------------- online exams */
-
-async function ownQuiz(ctx: Ctx, id: string) {
-  const [q] = isUuid(id) ? await ctx.db.select().from(s.quizzes).where(and(eq(s.quizzes.id, id), eq(s.quizzes.schoolId, ctx.sid))) : [];
-  if (!q) throw new UserError("This exam no longer exists."); await checkClass(ctx, q.classId); return q;
-}
-const started = async (ctx: Ctx, quizId: string) => (await ctx.db.select({ id: s.quizAttempts.id }).from(s.quizAttempts).where(and(eq(s.quizAttempts.schoolId, ctx.sid), eq(s.quizAttempts.quizId, quizId))).limit(1)).length > 0;
-export const addQuestion = action(async (f) => {
-  const ctx = await requireSchool({ roles: ["admin", "teacher"], module: "learning" }); const q = await ownQuiz(ctx, str(f, "quiz", 40));
-  if (await started(ctx, q.id)) throw new UserError("Students have already started, so the questions can't change.");
-  const prompt = str(f, "prompt", 3000); const given = [0, 1, 2, 3].map((i) => str(f, `o${i}`, 500)); const right = Number(str(f, "answer", 1) || -1); const points = Number(str(f, "points", 3));
-  if (!prompt) throw new UserError("Write the question.");
-  if (given.filter(Boolean).length < 2) throw new UserError("Give at least two answers to choose from.");
-  if (!given[right]) throw new UserError("Choose which answer is right.");
-  if (!(Number.isInteger(points) && points >= 1 && points <= 100)) throw new UserError("Points must be a whole number from 1 to 100.");
-  const options = given.filter(Boolean); // blank lines are dropped, so find where the right answer ended up
-  await ctx.db.insert(s.questions).values({ schoolId: ctx.sid, quizId: q.id, prompt, options, answer: given.slice(0, right).filter(Boolean).length, points });
-  revalidatePath("/app/online-exams", "layout"); return { ok: "Question added." };
-});
-export const removeQuestion = action(async (f) => {
-  const ctx = await requireSchool({ roles: ["admin", "teacher"], module: "learning" }); const q = await ownQuiz(ctx, str(f, "quiz", 40)); const id = str(f, "id", 40);
-  if (await started(ctx, q.id)) throw new UserError("Students have already started, so the questions can't change.");
-  if (isUuid(id)) await ctx.db.delete(s.questions).where(and(eq(s.questions.id, id), eq(s.questions.quizId, q.id)));
-  revalidatePath("/app/online-exams", "layout"); return null;
-});
-async function studentQuiz(ctx: Ctx, id: string) {
-  const me = ctx.children[0]; const [q] = isUuid(id) ? await ctx.db.select().from(s.quizzes).where(and(eq(s.quizzes.id, id), eq(s.quizzes.schoolId, ctx.sid), eq(s.quizzes.published, true))) : [];
-  if (!q || !me || q.classId !== me.classId) throw new UserError("This exam is for another class.");
-  return { q, me };
-}
-export const startQuiz = action(async (f) => {
-  const ctx = await requireSchool({ roles: ["student"], module: "learning" }); const { q, me } = await studentQuiz(ctx, str(f, "quiz", 40));
-  if (ctx.today < q.opensOn || ctx.today > q.closesOn) throw new UserError("This exam isn't open today.");
-  const [any] = await ctx.db.select({ id: s.questions.id }).from(s.questions).where(eq(s.questions.quizId, q.id)).limit(1); if (!any) throw new UserError("This exam has no questions yet.");
-  await ctx.db.insert(s.quizAttempts).values({ schoolId: ctx.sid, quizId: q.id, studentId: me.id }).onConflictDoNothing();
-  redirect(`/app/online-exams/${q.id}/take`);
-});
-export const submitQuiz = action(async (f) => {
-  const ctx = await requireSchool({ roles: ["student"], module: "learning" }); const { q, me } = await studentQuiz(ctx, str(f, "quiz", 40));
-  const mine = and(eq(s.quizAttempts.quizId, q.id), eq(s.quizAttempts.studentId, me.id), isNull(s.quizAttempts.submittedAt));
-  const [a] = await ctx.db.select().from(s.quizAttempts).where(mine); if (!a) throw new UserError("You have already handed in this exam.");
-  const late = Date.now() > a.startedAt.getTime() + q.minutes * 60_000 + 30_000; // 30 seconds for a slow connection
-  const qs = await ctx.db.select().from(s.questions).where(eq(s.questions.quizId, q.id)); const answers: Record<string, number> = {}; let score = 0;
-  for (const x of qs) { const v = str(f, `q_${x.id}`, 2); if (!late && v !== "" && Number(v) in x.options) { answers[x.id] = Number(v); if (Number(v) === x.answer) score += x.points; } }
-  await ctx.db.update(s.quizAttempts).set({ submittedAt: new Date(), answers, score, maxScore: qs.reduce((n, x) => n + x.points, 0) }).where(mine);
-  redirect(`/app/online-exams/${q.id}/take${late ? "?late=1" : ""}`);
-});

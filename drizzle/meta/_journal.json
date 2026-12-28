@@ -176,6 +176,13 @@
       "when": 1798549800000,
       "tag": "0025_fee_plans",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798636200000,
+      "tag": "0026_exam_camera",
+      "breakpoints": true
     }
   ]
 }

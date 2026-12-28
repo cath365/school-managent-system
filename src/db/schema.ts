@@ -387,11 +387,16 @@ export const quizzes = pgTable("quizzes", {
   ...base(), ...learning(), minutes: integer("minutes").notNull().default(30),
   opensOn: date("opens_on").notNull(), closesOn: date("closes_on").notNull(),
   published: boolean("published").notNull().default(false),
+  // The camera stays on while students write, and photos are kept for the teacher
+  camera: boolean("camera").notNull().default(false),
 }, bySchool("quizzes"));
 export const questions = pgTable("questions", {
   ...base(), quizId: uuid("quiz_id").notNull().references(() => quizzes.id, { onDelete: "cascade" }),
+  // choice: picks one of the options and marks itself; written: typed, and the teacher marks it (answer is -1)
+  kind: text("kind").notNull().default("choice"),
   prompt: text("prompt").notNull(), options: jsonb("options").$type<string[]>().notNull(),
   answer: integer("answer").notNull(), points: integer("points").notNull().default(1),
+  guide: text("guide"), // what a good written answer says, for the teacher only
 }, (t) => [index("questions_quiz_idx").on(t.quizId)]);
 export const quizAttempts = pgTable("quiz_attempts", {
   ...base(), studentId: studentRef(),
@@ -400,7 +405,22 @@ export const quizAttempts = pgTable("quiz_attempts", {
   submittedAt: timestamp("submitted_at", { withTimezone: true }),
   answers: jsonb("answers").$type<Record<string, number>>().notNull().default({}),
   score: integer("score"), maxScore: integer("max_score"),
+  // Written answers and the teacher's marks for them, by question id. score = choiceScore + the marks.
+  written: jsonb("written").$type<Record<string, string>>().notNull().default({}),
+  marks: jsonb("marks").$type<Record<string, number>>().notNull().default({}),
+  choiceScore: integer("choice_score"),
+  markedAt: timestamp("marked_at", { withTimezone: true }), // set once every written answer has a mark
+  // What happened while writing: leaving the exam page, the camera going off, opening the exam again
+  events: jsonb("events").$type<ExamEvent[]>().notNull().default([]),
+  awayCount: integer("away_count").notNull().default(0), awaySeconds: integer("away_seconds").notNull().default(0),
 }, (t) => [uniqueIndex("quiz_attempt_uq").on(t.quizId, t.studentId)]);
+export type ExamEvent = { at: string; kind: "away" | "camera-off" | "opened" | "no-camera"; seconds?: number };
+// Camera photos taken during an exam. The pictures are files that only staff (and the student) can open.
+export const examPhotos = pgTable("exam_photos", {
+  ...base(), attemptId: uuid("attempt_id").notNull().references(() => quizAttempts.id, { onDelete: "cascade" }),
+  fileId: uuid("file_id").notNull(), takenAt: timestamp("taken_at", { withTimezone: true }).notNull().defaultNow(),
+  reason: text("reason").notNull().default("timer"), // start, timer, back (after leaving the page)
+}, (t) => [index("exam_photos_attempt_idx").on(t.attemptId), index("exam_photos_school_idx").on(t.schoolId, t.takenAt)]);
 
 /* --------------------------------------------------------------------- finance */
 
