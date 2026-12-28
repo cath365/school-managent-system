@@ -35,13 +35,15 @@ export const AI_KINDS = { chat: "Assistant", lesson: "Lesson plan", questions: "
 export type AiKind = keyof typeof AI_KINDS;
 
 type AiSettings = { ai: { model?: string; limit?: number } };
-export const modelOf = (p: AiSettings): AiModel => (p.ai.model && p.ai.model in AI_MODELS ? p.ai.model as AiModel : DEFAULT_MODEL);
+/** The owner's choice. With none, a model whose key is set, so the AI works as soon as a key is added: the owner's own OpenAI key first, then Groq, then the gateway. */
+export const modelOf = (p: AiSettings): AiModel => (p.ai.model && p.ai.model in AI_MODELS ? p.ai.model as AiModel
+  : has("OPENAI_API_KEY") ? "openai-direct/gpt-6.2-sol" : has("GROQ_API_KEY") ? "groq/openai/gpt-oss-120b" : DEFAULT_MODEL);
 export const limitOf = (school: { aiLimit: number | null }, p: AiSettings) => school.aiLimit ?? p.ai.limit ?? DEFAULT_LIMIT;
 export const isGroq = (id: string) => id.startsWith("groq/");
 export const isOpenAiDirect = (id: string) => id.startsWith("openai-direct/");
 /** The setting on Vercel a model needs, when it isn't reached through the gateway. */
 export const keyFor = (id: string) => (isGroq(id) ? "GROQ_API_KEY" : isOpenAiDirect(id) ? "OPENAI_API_KEY" : null);
-const has = (k: string) => !!process.env[k]?.trim();
+function has(k: string) { return !!process.env[k]?.trim(); }
 const gatewayReady = () => has("AI_GATEWAY_API_KEY") || process.env.VERCEL === "1";
 /** Whether the app can reach a model: Groq and OpenAI need their keys; the gateway needs a key or Vercel, where the project signs in by itself.
     With no model, whether it can reach any of them, so the AI's pages show. */
@@ -65,12 +67,13 @@ export const AI_OPTIONS = { providerOptions: {
   openai: { store: false, include: ["reasoning.encrypted_content"], reasoningEffort: "low", strictJsonSchema: false },
 } };
 /** What to tell people when the AI service said no. A full limit (Groq's free plan, or too many at once) says so plainly. */
-export function aiFailure(e: unknown) {
+export function aiFailure(e: unknown, owner = false) {
   const last = RetryError.isInstance(e) ? e.lastError : e;
   // Groq's errors are APICallErrors; the gateway's have their own kinds (GatewayRateLimitError and so on), each with the HTTP status
   const status = APICallError.isInstance(last) ? last.statusCode : typeof last === "object" && last && "statusCode" in last ? Number((last as { statusCode: unknown }).statusCode) : undefined;
   if (status === 429) return "The AI has reached its limit for now. Please try again in a few minutes, or tomorrow if today's limit is used.";
-  if (status === 401 || status === 402 || status === 403) return "The AI isn't connected yet. The platform owner needs to set it up."; // 402: no credit left on the gateway
+  // 401/403: a wrong key; 402: no credit left. Schools are just told to try later; the owner is told what to check.
+  if (status === 401 || status === 402 || status === 403) return owner ? "The AI service turned the request down: check the chosen model's key and credit in Settings → AI assistant." : "The assistant isn't available right now. Please try again later.";
   return "The AI didn't answer. Please try again in a moment.";
 }
 
@@ -91,7 +94,7 @@ export const recentUses = (db: DB, sid: string, n = 100) => db.select().from(s.a
 type Who = { db: DB; sid: string; user: { id: string; name: string }; role: string; school: { aiLimit: number | null }; platform: AiSettings };
 /** Before any call: the AI is connected, the school has allowance left this month, and this person isn't asking too fast. */
 export async function readyFor(x: Who) {
-  if (!aiConnected(modelOf(x.platform))) throw new UserError("The AI isn't connected yet. The platform owner needs to set it up.");
+  if (!aiConnected(modelOf(x.platform))) throw new UserError("The assistant isn't available right now. Please try again later.");
   const used = await monthUse(x.db, x.sid);
   if (used.cost >= limitOf(x.school, x.platform)) throw new UserError("Your school has used this month's AI allowance. It starts again on the 1st, or the platform owner can give more.");
   if (!(await underLimit(`ai:${x.user.id}`, 60, 60))) throw new UserError("That is a lot of questions in one hour. Please wait a little and try again.");

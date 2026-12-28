@@ -12,7 +12,7 @@ export default async function Lesson() {
   const ctx = await requireSchool(guard("assistant/lesson")); const { t } = ctx;
   const head = <Head title={t("Plan a lesson with AI")} back="/app/assistant" backLabel={t("AI assistant")}><Link className="btn" href="/app/lesson-plans">{t("Lesson plans")}</Link></Head>;
   if (!ctx.has("learning")) return <>{head}<p className="note warn">{t("Your school's plan doesn't include this part.")}</p></>;
-  if (!aiConnected()) return <>{head}<p className="note warn">{t("The AI isn't connected yet. The platform owner needs to set it up.")}</p></>;
+  if (!aiConnected()) return <>{head}<p className="note warn">{t("The assistant isn't available right now. Please try again later.")}</p></>;
   const [all, subjects, mine] = await Promise.all([refOptions(ctx, "classes"), refOptions(ctx, "subjects"), teacherClassIds(ctx)]);
   const classes = mine ? all.filter((c) => mine.includes(c.id)) : all;
   const w: LessonWords = {

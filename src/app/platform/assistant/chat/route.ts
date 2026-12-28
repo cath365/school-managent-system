@@ -30,6 +30,6 @@ export async function POST(req: Request) {
     onAbort: async ({ steps }) => { const u = steps.reduce((a, x) => ({ inputTokens: a.inputTokens + (x.usage.inputTokens ?? 0), outputTokens: a.outputTokens + (x.usage.outputTokens ?? 0) }), { inputTokens: 0, outputTokens: 0 }); await recordOwnerUse(db, user, asked, model, u).catch((e) => console.error("AI use not recorded", e)); },
   });
   return createUIMessageStreamResponse({
-    stream: toUIMessageStream({ stream: result.stream, sendReasoning: false, onError: (e) => { console.error("AI owner chat", e); return aiFailure(e); } }),
+    stream: toUIMessageStream({ stream: result.stream, sendReasoning: false, onError: (e) => { console.error("AI owner chat", e); return aiFailure(e, true); } }),
   });
 }

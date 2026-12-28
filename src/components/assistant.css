@@ -1,7 +1,10 @@
 /* The staff assistant's chat, and the AI buttons in teacher pages. */
 .ai-chat { display: grid; gap: .8rem; }
-.ai-starters { display: flex; flex-wrap: wrap; gap: .5rem; }
-.ai-starters .btn { white-space: normal; text-align: left; }
+.ai-hello { display: grid; gap: .8rem; padding: .4rem 0 .2rem; }
+.ai-hello-q { margin: 0; font-size: 1.15rem; font-weight: 600; }
+.ai-starters { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .6rem; }
+.ai-starter { font: inherit; text-align: left; padding: .75rem .9rem; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: inherit; cursor: pointer; line-height: 1.35; }
+.ai-starter:hover, .ai-starter:focus-visible { border-color: var(--brand); background: var(--brand-soft); }
 .ai-log { display: grid; gap: .8rem; }
 .ai-msg { border-radius: 14px; padding: .75rem 1rem; max-width: 52rem; border: 1px solid var(--line); background: var(--card); }
 .ai-user { justify-self: end; background: var(--brand-soft); border-color: transparent; }
@@ -14,8 +17,11 @@
 .ai-actions { margin-top: .35rem; }
 .ai-wait { margin: 0; animation: ai-blink 1.4s ease-in-out infinite; }
 @keyframes ai-blink { 50% { opacity: .45; } }
-.ai-ask { display: grid; gap: .5rem; position: sticky; bottom: 0; background: var(--bg); padding: .6rem 0 .2rem; }
-.ai-ask textarea { width: 100%; resize: vertical; min-height: 3.2rem; font: inherit; }
+.ai-ask { display: grid; gap: .5rem; position: sticky; bottom: 0; background: var(--card); padding: .6rem 0 .2rem; }
+.ai-box { display: flex; gap: .5rem; align-items: flex-end; border: 1px solid var(--line); border-radius: 14px; padding: .4rem .4rem .4rem .8rem; background: var(--card); }
+.ai-box:focus-within { border-color: var(--brand); }
+.ai-box textarea { flex: 1; border: 0; outline: 0; background: transparent; resize: none; min-height: 2.4rem; max-height: 12rem; padding: .5rem 0; font: inherit; color: inherit; field-sizing: content; }
+.ai-slow { margin: 0; }
 .ai-use { display: grid; gap: .35rem; max-width: 28rem; }
 .ai-why { font-size: .85rem; color: var(--muted); margin: .2rem 0 0; white-space: pre-wrap; }
 .ai-draft { display: grid; gap: .6rem; }

@@ -20,7 +20,7 @@ const chat = async (p, q) => {
 
 // ---- The assistant answers from the school's own records
 const admin = await person("admin@demo.local"); await go(admin, "/app"); ok("the menu has the AI assistant", await admin.locator("nav a[href='/app/assistant']").count() >= 1);
-await go(admin, "/app/assistant"); ok("the allowance shows, nothing used", /This month's AI allowance used: 0%/.test(await admin.innerText("#ai-allowance")) && /US\$0\.00 \/ US\$5\.00/.test(await admin.innerText("#ai-allowance")), await admin.innerText("main"));
+await go(admin, "/app/assistant"); ok("no allowance clutter while plenty is left, and the use page is a button", await admin.locator("#ai-allowance").count() === 0 && await admin.locator("a[href='/app/assistant/usage']").count() >= 1 && !/never sends or changes|Enter sends/.test(await admin.innerText("main")), await admin.innerText("main"));
 ok("questions to start with", await admin.locator(".ai-starters button").count() >= 3);
 let said = await chat(admin, "Who owes fees?");
 ok("the AI looks at the fees and answers with them", /\d+ pupils owe fees, [\d.]+ in all\. The most is \w+ \w+\./.test(said), said);
