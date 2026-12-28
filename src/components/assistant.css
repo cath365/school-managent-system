@@ -1,0 +1,24 @@
+/* The staff assistant's chat, and the AI buttons in teacher pages. */
+.ai-chat { display: grid; gap: .8rem; }
+.ai-starters { display: flex; flex-wrap: wrap; gap: .5rem; }
+.ai-starters .btn { white-space: normal; text-align: left; }
+.ai-log { display: grid; gap: .8rem; }
+.ai-msg { border-radius: 14px; padding: .75rem 1rem; max-width: 52rem; border: 1px solid var(--line); background: var(--card); }
+.ai-user { justify-self: end; background: var(--brand-soft); border-color: transparent; }
+.ai-assistant { justify-self: start; }
+.ai-who { font-size: .78rem; font-weight: 600; color: var(--muted); margin-bottom: .2rem; }
+.ai-text p { margin: .35rem 0; } .ai-text ul { margin: .35rem 0 .35rem 1.2rem; padding: 0; } .ai-text li { margin: .15rem 0; }
+.ai-text > :first-child { margin-top: 0; } .ai-text > :last-child { margin-bottom: 0; }
+.ai-tool { margin: .2rem 0; }
+.ai-tool::before { content: "⌕ "; }
+.ai-actions { margin-top: .35rem; }
+.ai-wait { margin: 0; animation: ai-blink 1.4s ease-in-out infinite; }
+@keyframes ai-blink { 50% { opacity: .45; } }
+.ai-ask { display: grid; gap: .5rem; position: sticky; bottom: 0; background: var(--bg); padding: .6rem 0 .2rem; }
+.ai-ask textarea { width: 100%; resize: vertical; min-height: 3.2rem; font: inherit; }
+.ai-use { display: grid; gap: .35rem; max-width: 28rem; }
+.ai-why { font-size: .85rem; color: var(--muted); margin: .2rem 0 0; white-space: pre-wrap; }
+.ai-draft { display: grid; gap: .6rem; }
+.ai-draft label.check { align-items: flex-start; }
+@media (prefers-reduced-motion: reduce) { .ai-wait { animation: none; } }
+.ai-why:empty { display: none; }

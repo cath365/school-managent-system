@@ -25,6 +25,7 @@ export const platformSettings = pgTable("platform_settings", {
   signupsOpen: boolean("signups_open").notNull().default(true),
   designPrices: jsonb("design_prices").$type<{ prices?: Record<string, number>; pack?: number; stamp?: number; sms?: Record<string, number> }>().notNull().default({}), // lib/papers.ts designPrices
   payrollTax: jsonb("payroll_tax").$type<TaxYears>().notNull().default({}), // the owner's corrections to PAYE, NAPSA and NHIMA rates, by year: lib/paye.ts rulesFor
+  ai: jsonb("ai").$type<{ model?: string; limit?: number }>().notNull().default({}), // the AI model all schools use, and each school's monthly allowance in US dollars: lib/ai.ts
 });
 
 export const plans = pgTable("plans", {
@@ -64,6 +65,7 @@ export const schools = pgTable("schools", {
   feeRules: jsonb("fee_rules").$type<FeeRules>().notNull().default({}), // sibling discounts: lib/discounts.ts feeRules
   remindersAt: timestamp("reminders_at", { withTimezone: true }), // when payment plan reminders were last looked for: lib/plans.ts
   payrollTax: text("payroll_tax").notNull().default("auto"), // auto | on | off: whether payslips take off PAYE, NAPSA and NHIMA, lib/paye.ts taxOn
+  aiLimit: numeric("ai_limit", { precision: 10, scale: 2, mode: "number" }), // this school's monthly AI allowance in US dollars, when the owner set one; else the platform's: lib/ai.ts
   site: jsonb("site").$type<Record<string, unknown>>().notNull().default({}), // the school's own website: lib/site.ts
   emailParents: boolean("email_parents").notNull().default(true), // news about their children
   trialEndsAt: timestamp("trial_ends_at", { withTimezone: true }).notNull(),
@@ -712,6 +714,14 @@ export const smsMessages = pgTable("sms_messages", {
   status: text("status").notNull(), // queued | sent | failed | practice
   outsideId: text("outside_id"), error: text("error"), userName: text("user_name"),
 }, (t) => [index("sms_school_idx").on(t.schoolId, t.createdAt), index("sms_ref_idx").on(t.schoolId, t.ref)]);
+/** Each time someone used the AI: what was asked, by whom, and what it cost (US dollars, worked out from the words in and out). */
+export const aiUses = pgTable("ai_uses", {
+  ...base(), userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }), userName: text("user_name").notNull(), role: text("role").notNull(),
+  kind: text("kind").notNull(), // chat | lesson | questions | marking | comments
+  asked: text("asked").notNull(), model: text("model").notNull(),
+  tokensIn: integer("tokens_in").notNull().default(0), tokensOut: integer("tokens_out").notNull().default(0),
+  cost: numeric("cost", { precision: 12, scale: 6, mode: "number" }).notNull().default(0),
+}, (t) => [index("ai_uses_school_idx").on(t.schoolId, t.createdAt)]);
 /** Premium certificate designs a school bought. item is a design, or "all". */
 export const designPurchases = pgTable("design_purchases", {
   ...base(), item: text("item").notNull(), amount: money("amount").notNull(), currency: text("currency").notNull(), method: text("method"), reference: text("reference"), proofId: uuid("proof_id"),

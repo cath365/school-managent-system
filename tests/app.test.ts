@@ -1549,3 +1549,49 @@ test("billing takes off bursaries and sibling discounts, and plan reminders go o
   assert.equal((await db.select().from(s.alerts).where(eq(s.alerts.userId, a.user.id))).filter((n) => n.kind === "plan").length, 1, "the school is told a part was missed");
   assert.equal(await remindPlans(db, b.sid, true), 0, "another school has none");
 });
+
+test("the AI: what a call costs, each school's allowance, and what each role's assistant may look up", async () => {
+  const AI = await import("../src/lib/ai"); const T = await import("../src/lib/ai-tools");
+  // Cost in US dollars: a million words in and out on the default model, then the cache's discount and surcharge
+  assert.equal(AI.costOf("anthropic/claude-opus-5.6", { inputTokens: 1e6, outputTokens: 1e6 }), 24);
+  assert.equal(AI.costOf("anthropic/claude-haiku-5.5", { inputTokens: 1e6, outputTokens: 0 }), 0.1);
+  assert.ok(Math.abs(AI.costOf("anthropic/claude-opus-5.6", { inputTokens: 3e6, outputTokens: 0, inputTokenDetails: { noCacheTokens: 1e6, cacheReadTokens: 1e6, cacheWriteTokens: 1e6 } }) - (4 + 0.4 + 5)) < 1e-9);
+  assert.equal(AI.costOf("anthropic/claude-opus-5.6", {}), 0);
+  // Model and allowance: the school's own, else the platform's, else the default; a model no longer offered falls back
+  assert.equal(AI.modelOf({ ai: {} }), AI.DEFAULT_MODEL); assert.equal(AI.modelOf({ ai: { model: "anthropic/claude-haiku-5.5" } }), "anthropic/claude-haiku-5.5"); assert.equal(AI.modelOf({ ai: { model: "gone/model" } }), AI.DEFAULT_MODEL);
+  assert.equal(AI.limitOf({ aiLimit: null }, { ai: {} }), 5); assert.equal(AI.limitOf({ aiLimit: null }, { ai: { limit: 12 } }), 12); assert.equal(AI.limitOf({ aiLimit: 0 }, { ai: { limit: 12 } }), 0, "0 stops one school");
+
+  const { db, s, eq, a, b } = await world("aione", "aitwo"); const platform = { ai: { limit: 1 } };
+  const prev = process.env.AI_TEST_URL; delete process.env.AI_TEST_URL; delete process.env.AI_GATEWAY_API_KEY; const wasVercel = process.env.VERCEL; delete process.env.VERCEL;
+  const who = (x: any, o: object = {}) => ({ ...x, platform, school: { ...x.school, aiLimit: null }, ...o });
+  await assert.rejects(AI.readyFor(who(a)), /isn't connected/); process.env.AI_TEST_URL = "http://127.0.0.1:9";
+  assert.equal(await AI.readyFor(who(a)), AI.DEFAULT_MODEL);
+  await AI.recordUse(who(a), "chat", "  How many pupils?  ", "anthropic/claude-opus-5.6", { inputTokens: 100_000, outputTokens: 20_000 }); // 0.40 + 0.40
+  const [u] = await db.select().from(s.aiUses).where(eq(s.aiUses.schoolId, a.sid)); assert.equal(u.asked, "How many pupils?"); assert.equal(u.cost, 0.8); assert.equal(u.tokensIn, 100_000); assert.equal(u.userName, a.user.name);
+  assert.deepEqual(await AI.monthUse(db, a.sid), { cost: 0.8, n: 1 }); assert.deepEqual(await AI.monthUse(db, b.sid), { cost: 0, n: 0 }, "each school counts its own");
+  assert.deepEqual(await AI.monthUse(db, a.sid, new Date(Date.now() - 40 * 864e5)).then((r) => r.n >= 1), true); // older months are counted from their own 1st
+  await AI.recordUse(who(a), "lesson", "x", "anthropic/claude-opus-5.6", { inputTokens: 50_000, outputTokens: 0 }); // 0.20: 1.00 in all
+  await assert.rejects(AI.readyFor(who(a)), /used this month's AI allowance/, "the allowance is used up");
+  assert.equal(await AI.readyFor(who(a, { school: { ...a.school, aiLimit: 3 } })), AI.DEFAULT_MODEL, "the owner gave this school more");
+  assert.equal(await AI.readyFor(who(b)), AI.DEFAULT_MODEL, "another school is not stopped");
+  process.env.AI_TEST_URL = prev ?? ""; if (!prev) delete process.env.AI_TEST_URL; if (wasVercel) process.env.VERCEL = wasVercel;
+
+  // The tools each role gets, and that a teacher sees only their classes
+  const [c1, c2] = await db.insert(s.classes).values([{ schoolId: a.sid, name: "Grade 1", level: 1 }, { schoolId: a.sid, name: "Grade 2", level: 2 }]).returning();
+  await db.insert(s.students).values([{ schoolId: a.sid, firstName: "Ann", lastName: "One", admissionNo: "A1", classId: c1.id }, { schoolId: a.sid, firstName: "Ben", lastName: "Two", admissionNo: "A2", classId: c2.id }, { schoolId: b.sid, firstName: "Cara", lastName: "Other", admissionNo: "B1" }]);
+  const tools = (role: string, o: object = {}) => T.staffTools({ db, sid: a.sid, role, today: "2026-06-01", has: () => true, classIds: null, ...o } as any);
+  const names = (role: string, o: object = {}) => Object.keys(tools(role, o)).sort();
+  assert.deepEqual(names("admin"), ["attendance", "exam_results", "fees_owed", "find_students", "money_totals", "school_overview", "staff_list"]);
+  assert.deepEqual(names("teacher", { classIds: [c1.id] }), ["attendance", "exam_results", "find_students", "school_overview"]);
+  assert.deepEqual(names("accountant"), ["fees_owed", "find_students", "money_totals", "school_overview"]);
+  assert.deepEqual(names("proprietor"), ["money_totals", "school_overview"], "the proprietor sees money, not pupils");
+  assert.deepEqual(names("admin", { has: (m?: string) => !m || m === "attendance" }), ["attendance", "find_students", "school_overview", "staff_list"], "a part the plan lacks takes its tools away");
+  const run = (t: any, input: object) => t.execute(input, { toolCallId: "1", messages: [] });
+  const all = await run(tools("admin").find_students, {}); assert.deepEqual(all.pupils.map((p: any) => p.name), ["Ann One", "Ben Two"], "never another school's pupils");
+  assert.equal(JSON.stringify(all).includes("phone"), false, "no phone numbers");
+  const mine = await run(tools("teacher", { classIds: [c1.id] }).find_students, {}); assert.deepEqual(mine.pupils.map((p: any) => p.name), ["Ann One"]);
+  assert.deepEqual((await run(tools("teacher", { classIds: [c1.id] }).find_students, { className: "Grade 2" })).pupils, [], "not by naming another class");
+  assert.deepEqual((await run(tools("teacher", { classIds: [] }).find_students, {})).pupils, [], "a teacher with no class sees nobody");
+  const o = await run(tools("admin").school_overview, {}); assert.equal(o.pupils, 2); assert.deepEqual(o.classes.map((c: any) => c.name), ["Grade 1", "Grade 2"]);
+  const fees = await run(tools("admin").fees_owed, {}); assert.equal(fees.pupils, 0); assert.equal(fees.owed, 0);
+});

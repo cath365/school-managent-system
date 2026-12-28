@@ -1,0 +1,121 @@
+/* The AI assistant and the teacher tools. Needs fresh demo data, and the app started with AI_TEST_URL=http://127.0.0.1:54520 next to tests/ai-stub.mjs:
+   node tests/ai.mjs http://localhost:3330 http://127.0.0.1:54520 */
+import { chromium } from "playwright-core";
+const [base, stub] = process.argv.slice(2); const b = await chromium.launch({ channel: "chrome" }); let bad = 0;
+const ok = (n, y, more = "") => { if (!y) bad++; console.log(y ? "ok  " : "FAIL", n, y ? "" : String(more).slice(0, 500)); };
+const person = async (login) => {
+  const c = await b.newContext({ viewport: { width: 1360, height: 900 } }); const p = await c.newPage(); p.setDefaultTimeout(30000);
+  p.on("pageerror", (e) => ok(`no page error (${login})`, false, e.message)); p.on("dialog", (d) => d.accept());
+  await p.goto(base + "/login"); await p.fill("[name=login]", login); await p.fill("[name=password]", "demo1234"); await p.click("form button.primary"); await p.waitForURL(/\/(app|platform)/); return p;
+};
+const go = async (p, x) => { await p.goto(base + x); await p.waitForLoadState("networkidle"); };
+const asked = () => fetch(stub + "/__asked").then((r) => r.json()); const lastAsked = async () => (await asked()).at(-1);
+const note = async (p, sel = "main") => { const n = p.locator(`${sel} .note.good, ${sel} .note.bad`).first(); await n.waitFor(); return (await n.innerText()).trim(); };
+// Asks the assistant and waits for the whole answer
+const chat = async (p, q) => {
+  await p.fill("#ai-input", q); await p.press("#ai-input", "Enter");
+  await p.waitForFunction(() => ["ready", "error"].includes(document.querySelector("#ai-chat")?.getAttribute("data-status") ?? "") && document.querySelectorAll(".ai-msg").length > 0, null, { timeout: 30000 }).catch(() => {});
+  await p.waitForTimeout(300); const all = p.locator(".ai-msg.ai-assistant"); return (await all.count()) ? (await all.last().innerText()).trim() : "";
+};
+
+// ---- The assistant answers from the school's own records
+const admin = await person("admin@demo.local"); await go(admin, "/app"); ok("the menu has the AI assistant", await admin.locator("nav a[href='/app/assistant']").count() >= 1);
+await go(admin, "/app/assistant"); ok("the allowance shows, nothing used", /This month's AI allowance used: 0%/.test(await admin.innerText("#ai-allowance")) && /US\$0\.00 \/ US\$5\.00/.test(await admin.innerText("#ai-allowance")), await admin.innerText("main"));
+ok("questions to start with", await admin.locator(".ai-starters button").count() >= 3);
+let said = await chat(admin, "Who owes fees?");
+ok("the AI looks at the fees and answers with them", /\d+ pupils owe fees, [\d.]+ in all\. The most is \w+ \w+\./.test(said), said);
+ok("it shows what it looked at", await admin.locator(".ai-tool[data-tool=fees_owed]").count() === 1, await admin.innerText("#ai-chat"));
+let a = await lastAsked(); const calls = (await asked()).filter((x) => x.streaming);
+ok("two steps: the question, then the tool's result", calls.length === 2 && calls[1].tools.includes("fees_owed"), JSON.stringify(calls.map((x) => x.tools)));
+ok("with the default model, the school's name and no prompt training", a.model === "anthropic/claude-opus-5.6" && /Greenhill Academy/.test(a.system) && a.providerOptions?.gateway?.disallowPromptTraining === true, JSON.stringify(a).slice(0, 400));
+ok("the admin's assistant may look at everything", ["school_overview", "find_students", "attendance", "fees_owed", "money_totals", "exam_results", "staff_list"].every((t) => a.tools.includes(t)), a.tools.join());
+said = await chat(admin, "How big is the school?"); ok("a second question keeps the conversation", /The school has \d+ pupils in 6 classes/.test(said) && await admin.locator(".ai-msg.ai-user").count() === 2, said);
+ok("bold and lists show as such, not as marks", await admin.locator(".ai-msg.ai-assistant").last().locator("b, strong").count() === 1 && await admin.locator(".ai-msg.ai-assistant").last().locator("li").count() === 1 && !said.includes("**"), await admin.locator(".ai-msg.ai-assistant").last().innerHTML());
+await admin.getByRole("button", { name: "New conversation" }).click(); ok("a new conversation starts empty", await admin.locator(".ai-msg").count() === 0);
+
+// ---- Every use is counted
+await go(admin, "/app/assistant/usage"); let use = await admin.innerText("main");
+ok("the usage page lists each question with who asked and the cost", /Who owes fees\?/.test(use) && /How big is the school\?/.test(use) && /Grace Mwangi/.test(use) && /US\$0\.0\d\d/.test(use), use.slice(0, 600));
+ok("the allowance has moved", !/used: 0%/.test(await admin.innerText("#ai-allowance")), await admin.innerText("#ai-allowance"));
+
+// ---- What each role's assistant may look at
+const teacher = await person("teacher@demo.local"); await go(teacher, "/app/assistant"); said = await chat(teacher, "How many pupils are there?"); a = await lastAsked();
+ok("a teacher gets answers", /The school has \d+ pupils/.test(said), said);
+ok("a teacher's assistant can't see fees, money or staff", a.tools.includes("exam_results") && a.tools.includes("attendance") && !a.tools.some((t) => ["fees_owed", "money_totals", "staff_list"].includes(t)), a.tools.join());
+ok("and is told it works for a teacher", /teacher/i.test(a.system), a.system.slice(0, 600));
+const acc = await person("accountant@demo.local"); await go(acc, "/app/assistant"); said = await chat(acc, "Which families owe?"); a = await lastAsked();
+ok("an accountant's assistant sees fees and money, not marks or attendance", /pupils owe fees/.test(said) && a.tools.includes("money_totals") && !a.tools.some((t) => ["exam_results", "attendance", "staff_list"].includes(t)), `${said} ${a.tools.join()}`);
+const prop = await person("proprietor@demo.local"); await go(prop, "/app/assistant"); said = await chat(prop, "hello"); a = await lastAsked();
+ok("the proprietor's assistant sees totals, not pupils' names", a.tools.includes("money_totals") && !a.tools.includes("find_students") && !a.tools.includes("fees_owed"), a.tools.join());
+for (const login of ["parent@demo.local", "0001@greenhill-academy"]) {
+  const p = await person(login); await go(p, "/app/assistant"); ok(`${login} can't open the assistant`, /can't open this page|not allowed|denied/i.test(await p.innerText("body")) || /denied/.test(p.url()), p.url());
+  const r = await p.request.post(base + "/app/assistant/chat", { data: { messages: [{ id: "1", role: "user", parts: [{ type: "text", text: "Who owes fees?" }] }] } }); ok(`${login} can't ask it directly`, r.status() !== 200 || !/owe fees/.test(await r.text()), r.status());
+  await p.context().close();
+}
+await go(teacher, "/app/assistant/usage"); ok("a teacher can't see the school's AI use", /can't open this page|not allowed|denied/i.test(await teacher.innerText("body")) || /denied/.test(teacher.url()));
+
+// ---- Lesson plans
+await go(teacher, "/app/assistant/lesson"); await teacher.selectOption("#al-class", { label: "Grade 1" }); await teacher.selectOption("#al-subject", { label: "Mathematics" }); await teacher.fill("#al-topic", "Adding to 10");
+await teacher.getByRole("button", { name: "Write the lesson plan" }).click(); await teacher.locator("#al-title").waitFor();
+ok("the AI drafts the plan in boxes the teacher can change", (await teacher.inputValue("#al-title")) === "Lesson: Adding to 10" && /beans/.test(await teacher.inputValue("#al-activities")));
+a = await lastAsked(); ok("it was told the class, subject, topic and length", /Class: Grade 1/.test(a.user) && /Subject: Mathematics/.test(a.user) && /Topic: Adding to 10/.test(a.user) && /Length: 40 minutes/.test(a.user) && a.format === "json", a.user);
+ok("a teacher only plans for their own classes", (await teacher.locator("#al-class option").allInnerTexts()).every((x) => /^Grade \d$/.test(x)));
+await teacher.fill("#al-title", "Adding to 10 with beans"); await teacher.locator("#ai-lesson form:has([name=title]) button.primary").click(); let msg = await note(teacher, "#ai-lesson");
+ok("the teacher saves it", msg === "Lesson plan saved. You will find it in Lesson plans.", msg);
+await go(teacher, "/app/lesson-plans"); ok("it is in Lesson plans", /Adding to 10 with beans/.test(await teacher.innerText("main")));
+
+// ---- Exam questions, before anyone has written the exam
+await go(teacher, "/app/online-exams"); const quiz = new URL(await teacher.locator("main a[href*='/online-exams/']", { hasText: "Numbers quiz" }).first().getAttribute("href"), base).pathname.split("/")[3];
+await go(teacher, `/app/online-exams/${quiz}/questions`); ok("the questions page offers AI questions", await teacher.locator("#ai-questions").count() === 1);
+await teacher.fill("#aq-topic", "adding small numbers"); await teacher.fill("#aq-choice", "2"); await teacher.fill("#aq-written", "1"); await teacher.getByRole("button", { name: "Write the questions" }).click();
+await teacher.locator("[data-draft]").first().waitFor(); ok("the drafts show, the broken one left out", await teacher.locator("[data-draft=choice]").count() === 2 && await teacher.locator("[data-draft=written]").count() === 1, await teacher.innerText("#ai-questions"));
+a = await lastAsked(); ok("the AI was told what the exam has already", /What is 7 \+ 5\?/.test(a.user) && /Write 2 choice questions and 1 written questions/.test(a.user), a.user);
+await teacher.locator("[data-draft=choice] input[type=checkbox]").first().uncheck(); await teacher.getByRole("button", { name: "Add the ticked questions" }).click(); msg = await note(teacher, "#ai-questions");
+ok("the teacher adds the ones they chose", msg === "2 questions added.", msg);
+await teacher.waitForTimeout(800); let page = await teacher.innerText("main"); ok("they are on the exam", /AI question 2 on adding small numbers/.test(page) && /AI written question 1/.test(page) && !/AI question 1 on/.test(page), page.slice(0, 1200));
+
+// ---- A student writes the exam; the AI suggests the mark
+const student = await person("0001@greenhill-academy"); await go(student, `/app/online-exams/${quiz}/take`); await student.getByRole("button", { name: "Start the exam" }).click(); await student.locator("textarea[name^=w_]").waitFor();
+await student.fill("textarea[name^=w_]", "Adding means putting two groups together and counting them all."); await student.getByRole("button", { name: "Hand in my answers" }).click(); await student.waitForLoadState("networkidle"); await student.waitForTimeout(1000);
+const studentName = (await student.locator(".who, header").first().innerText().catch(() => "")).trim();
+await go(teacher, `/app/online-exams/${quiz}/questions`); await go(teacher, new URL(await teacher.locator("main a[href*='/attempts/']").first().getAttribute("href"), base).pathname);
+ok("the attempt page offers AI marks", await teacher.locator("#ai-marks").count() === 1); await teacher.getByRole("button", { name: "Suggest marks with AI" }).click(); msg = await note(teacher, "#ai-marks");
+const box = teacher.locator("main input[id^=m_]").first(); ok("the mark is filled in, never above the question's points", (await box.inputValue()) === "5", await box.inputValue());
+ok("with why, for the teacher", /Names the main idea but gives no example/.test(await teacher.locator(".ai-why").first().innerText()));
+a = await lastAsked(); ok("the AI saw the answer and the guide, not who wrote it", /Adding means putting two groups together/.test(a.user) && /Names the idea and gives one example/.test(a.user) && !/0001|greenhill/i.test(a.user), a.user);
+await box.fill("4"); await teacher.locator("form:has([name=attempt]) button.primary").click(); ok("the teacher saves the mark", await teacher.getByText(/The result is ready/).first().waitFor({ timeout: 15000 }).then(() => true, () => false), await teacher.innerText("main"));
+
+// ---- Report card comments for a whole class
+await go(teacher, "/app/report-cards"); const link = teacher.locator("main a", { hasText: "Comments for the whole class" }); ok("report cards link to class comments", await link.count() === 1);
+await go(teacher, new URL(await link.getAttribute("href"), base).pathname + new URL(await link.getAttribute("href"), base).search);
+const boxes = teacher.locator("textarea[data-pupil]"); const n = await boxes.count(); const had = (await boxes.evaluateAll((x) => x.filter((t) => t.value.trim()).length));
+ok("every pupil has a box, some written already", n >= 8 && had >= 1 && had < n, `${n} boxes, ${had} written`);
+const kept = () => boxes.evaluateAll((x) => x.map((t) => t.value).filter((v) => v.trim() && !/works hard and does well/.test(v))); const before = await kept(); await teacher.getByRole("button", { name: "Write the empty comments with AI" }).click(); msg = await note(teacher, "#ai-comments");
+ok("the AI writes only the empty ones", msg.startsWith(`${n - had} comments written.`) && JSON.stringify(await kept()) === JSON.stringify(before) && before.length === had, msg);
+const filled = await boxes.evaluateAll((x) => x.filter((t) => /works hard and does well in Mathematics/.test(t.value)).length); ok("each in the pupil's name", filled === n - had, String(filled));
+a = await lastAsked(); ok("the AI got first names and results, no more", /First name: \S+/.test(a.user) && !/Last name|Admission|@/.test(a.user) && (a.user.match(/Pupil id:/g) ?? []).length === n - had, a.user.slice(0, 600));
+await teacher.locator("main form:has(textarea[data-pupil]) button.primary").click(); msg = await note(teacher, "main form:has(textarea[data-pupil])").catch(() => note(teacher)); ok("the teacher saves the comments", /saved/i.test(msg), msg);
+await teacher.reload(); await teacher.waitForLoadState("networkidle"); ok("they are kept", (await boxes.evaluateAll((x) => x.filter((t) => t.value.trim()).length)) === n);
+
+// ---- The owner: model, allowance, and what each school used
+const owner = await person("owner@demo.local"); await go(owner, "/platform/settings"); ok("the owner sees this month's use by school", /This month: US\$[\d.]+ across 1 school/.test(await owner.innerText("#ai")), await owner.innerText("#ai"));
+await owner.selectOption("#ai select[name=model]", "anthropic/claude-haiku-5.5"); await owner.locator("#ai button.primary, #ai button").last().click(); msg = await note(owner, "#ai"); ok("the owner chooses a cheaper model", msg === "AI settings saved.", msg);
+await go(teacher, "/app/assistant"); await chat(teacher, "How many classes?"); ok("schools then use it", (await lastAsked()).model === "anthropic/claude-haiku-5.5");
+await owner.click("#ai a"); await owner.waitForLoadState("networkidle"); const sch = owner.locator("section#ai"); ok("the school's page shows its use", /This month: US\$[\d.]+ used in \d+ uses, of US\$5\.00/.test(await sch.innerText()), await sch.innerText());
+await sch.locator("[name=aiLimit]").fill("0"); await sch.locator("button").click(); msg = await note(owner, "section#ai"); ok("the owner stops this school's AI", msg === "AI allowance saved.", msg);
+await go(admin, "/app/assistant"); said = await chat(admin, "Who owes fees?"); const err = await admin.locator("#ai-error").innerText().catch(() => "");
+ok("with the allowance used, the school is told plainly", /used this month's AI allowance/.test(err), `${err} | ${said}`);
+await go(teacher, "/app/assistant/lesson"); await teacher.fill("#al-topic", "Shapes"); await teacher.getByRole("button", { name: "Write the lesson plan" }).click(); msg = await note(teacher, "#ai-lesson"); ok("and so are the teacher tools", /used this month's AI allowance/.test(msg), msg);
+await go(owner, owner.url().replace(base, "")); await owner.locator("section#ai [name=aiLimit]").fill(""); await owner.locator("section#ai button").click(); await note(owner, "section#ai");
+
+// ---- When the AI fails
+await fetch(stub + "/__fail", { method: "POST", body: "3" }); /* the first try and the AI SDK's two retries */ await go(admin, "/app/assistant"); await chat(admin, "Who owes fees?"); const e2 = await admin.locator("#ai-error").innerText().catch(() => "");
+ok("a failure gives a plain message and a way to try again", /The AI didn't answer/.test(e2) && await admin.getByRole("button", { name: "Try again" }).count() === 1, e2);
+await admin.getByRole("button", { name: "Try again" }).click(); await admin.waitForFunction(() => document.querySelector("#ai-chat")?.getAttribute("data-status") === "ready", null, { timeout: 30000 }).catch(() => {});
+ok("trying again works", /pupils owe fees/.test(await admin.locator(".ai-msg.ai-assistant").last().innerText().catch(() => "")));
+
+// ---- In French
+await teacher.context().addCookies([{ name: "lang", value: "fr", url: base }]); await go(teacher, "/app/assistant"); ok("the page is in French", !/Ask a question or ask for a draft/.test(await teacher.innerText("main")), await teacher.innerText("main"));
+await chat(teacher, "Combien d'élèves ?"); ok("the AI is asked to write in the person's language", /Write in French/.test((await lastAsked()).system));
+
+await b.close(); console.log(bad ? `\n${bad} failed` : "\nall passed"); process.exit(bad ? 1 : 0);

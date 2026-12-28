@@ -32,6 +32,7 @@ export const MODULES = {
   inventory: "Inventory",
   frontoffice: "Admissions, enquiries and visitors",
   welfare: "Behaviour and health records",
+  ai: "AI assistant and teacher tools",
 } as const;
 export type Module = keyof typeof MODULES;
 export const ALL_MODULES = Object.keys(MODULES) as Module[];

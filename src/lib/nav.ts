@@ -10,6 +10,10 @@ type Page = { label: string; roles: string[]; module?: Module; familyLabel?: str
 
 /** Screens with their own page. Simple record lists come from resources.ts. Each page also checks access itself. */
 export const PAGES: Record<string, Page> = {
+  assistant: { label: "AI assistant", roles: [...STAFF, "proprietor"], module: "ai" }, // lib/ai.ts
+  "assistant/lesson": { label: "Plan a lesson with AI", roles: ["admin", "teacher"], module: "ai" },
+  "report-cards/comments": { label: "Report comments with AI", roles: ["admin", "teacher"], module: "ai" },
+  "assistant/usage": { label: "AI use", roles: ["admin"], module: "ai" },
   "student-import": { label: "Import students", roles: ["admin", "receptionist", "teacher"] },
   "parent-import": { label: "Import parents", roles: ["admin", "receptionist"] },
   "staff-import": { label: "Import staff", roles: ["admin"] },
@@ -65,6 +69,7 @@ export const PAGES: Record<string, Page> = {
   support: { label: "Get help", roles: ["admin"] },
 };
 const GROUPS: [string, string, string[]][] = [
+  ["AI assistant", "ai", ["assistant", "assistant/lesson", "report-cards/comments", "assistant/usage"]],
   ["Students", "students", ["students", "student-import", "promotion", "id-cards", "certificates", "student-categories", "alumni"]],
   ["Parents", "parents", ["parents", "parent-import"]],
   ["Staff", "staff", ["team", "teachers", "librarians", "accountants", "receptionists", "hostel-managers", "staff", "staff-import", "staff-placement", "departments", "positions"]],

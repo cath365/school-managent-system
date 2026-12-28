@@ -11,6 +11,7 @@ import { isDay, isUuid, round2 } from "@/lib/format";
 import { removeObjects, storedPathsOf } from "@/lib/storage";
 import { notify, notifyRoles } from "@/lib/alerts";
 import { TAX_DEFAULTS, checkRules, type Band, type TaxRules } from "@/lib/paye";
+import { AI_MODELS } from "@/lib/ai";
 
 /* Actions of the platform owner. Each one starts with requireOwner(). */
 const done = () => revalidatePath("/platform", "layout");
@@ -49,6 +50,7 @@ export const changeSchool = action(async (f) => {
     if (what === "trial") { const days = Math.trunc(num(str(f, "days", 4), "Days")); if (days < 1 || days > 365) throw new UserError("Enter 1 to 365 days."); const from = school.trialEndsAt > new Date() ? school.trialEndsAt : new Date(); const end = new Date(from.getTime() + days * 86_400_000); await t.update(s.schools).set({ trialEndsAt: end }).where(where); await log("Extended the free trial", `${days} days`); return "Free trial extended."; }
     if (what === "pause") { const why = str(f, "reason", 300); if (!why) throw new UserError("Write the reason. The school's administrator will see it."); await t.update(s.schools).set({ suspendedAt: new Date(), suspendReason: why }).where(where); await log("Paused the school", why); return "School paused. Nobody there can use the system until you reopen it."; }
     if (what === "reopen") { await t.update(s.schools).set({ suspendedAt: null, suspendReason: null }).where(where); await log("Reopened the school"); return "School reopened."; }
+    if (what === "ai") { const raw = str(f, "aiLimit", 12); const limit = raw ? num(raw, "Monthly AI allowance") : null; if (limit !== null && limit > 10000) throw new UserError("Enter at most 10000 dollars."); await t.update(s.schools).set({ aiLimit: limit }).where(where); await log("Changed the monthly AI allowance", limit === null ? "Same as every school" : `US$${limit}`); return "AI allowance saved."; }
     if (what === "notes") { await t.update(s.schools).set({ ownerNotes: str(f, "notes", 5000) || null }).where(where); return "Notes saved."; }
     if (what === "delete") { if (str(f, "confirm", 200) !== school.name) throw new UserError("Type the school's name exactly to delete it."); stored = await storedPathsOf(t, school.id); await t.delete(s.schools).where(where); await audit({ db: t, user }, "Deleted a school", school.name); return "deleted"; }
     throw new UserError("Unknown action.");
@@ -79,6 +81,11 @@ export const savePlan = action(async (f) => {
 export const savePlatform = action(async (f) => {
   const { db, user } = await requireOwner(); const name = str(f, "name", 60); const currency = str(f, "currency", 3); const trialDays = Math.trunc(num(str(f, "trialDays", 3), "Trial days")); const graceDays = Math.trunc(num(str(f, "graceDays", 3), "Extra days")); if (!name || !(currency in CURRENCIES)) throw new UserError("Enter a name and choose a currency."); if (trialDays < 1) throw new UserError("The trial must be at least 1 day.");
   await db.update(s.platformSettings).set({ name, currency, trialDays, graceDays, supportEmail: str(f, "supportEmail", 200) || null, supportPhone: str(f, "supportPhone", 60) || null, paymentInstructions: str(f, "paymentInstructions", 3000) || null, signupsOpen: f.get("signupsOpen") === "on" }); await audit({ db, user }, "Changed platform settings"); revalidatePath("/", "layout"); return { ok: "Settings saved." };
+});
+/** The AI model every school uses and the monthly allowance of a school the owner gave no allowance of its own. */
+export const savePlatformAi = action(async (f) => {
+  const { db, user, platform } = await requireOwner(); const model = str(f, "model", 60); if (!(model in AI_MODELS)) throw new UserError("Choose a model."); const limit = num(str(f, "limit", 12), "Monthly allowance"); if (limit > 10000) throw new UserError("Enter at most 10000 dollars.");
+  await db.update(s.platformSettings).set({ ai: { ...platform.ai, model, limit } }); await audit({ db, user }, "Changed the AI settings", `${AI_MODELS[model as keyof typeof AI_MODELS].label}, US$${limit} a month`); done(); return { ok: "AI settings saved." };
 });
 export const saveNotice = action(async (f) => {
   const { db } = await requireOwner(); const title = str(f, "title", 120); const body = str(f, "body", 1000); const until = str(f, "until", 10); if (!title || !body) throw new UserError("Write a title and a message."); await db.insert(s.platformNotices).values({ title, body, activeUntil: isDay(until) ? until : null }); done(); return { ok: "Every school administrator will see this." };

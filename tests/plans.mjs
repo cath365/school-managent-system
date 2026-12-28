@@ -15,12 +15,15 @@ await go(admin, "/app/books/new"); await admin.fill("[name=title]", "Sneaky book
 await pay(owner, "Starter");
 await admin.locator("main form button.primary").first().click(); await admin.waitForURL(/denied/).catch(() => {}); ok("a form opened before paying is refused after", at(admin) === "/app/denied?plan=library", at(admin));
 
-await go(admin, "/app"); const locks = await menu(admin).locator("a:has(.lock)").allInnerTexts(); ok("Starter shows the other 7 parts with a padlock", locks.length === 7, locks.join());
+await go(admin, "/app"); const locks = await menu(admin).locator("a:has(.lock)").allInnerTexts(); ok("Starter shows the other 8 parts with a padlock", locks.length === 8, locks.join());
 if (pics) { await admin.setViewportSize({ width: 1280, height: 1000 }); await admin.screenshot({ path: `${pics}/plan-menu.png` }); }
 await menu(admin).getByRole("link", { name: /^Library/ }).click(); await admin.waitForURL(/denied/); const said = await admin.innerText("main"); ok("a padlock explains itself", /Library/.test(said) && /Standard/.test(said) && /Complete/.test(said) && /Your plan: Starter/.test(said), said);
 if (pics) await admin.screenshot({ path: `${pics}/plan-locked.png` });
 const open = []; for (const [part, pages] of Object.entries(LOCKED)) for (const x of pages) for (const y of ["payroll", "my-payslips", "book-loans"].includes(x) ? [""] : ["", "/new", "/export"]) { const r = await admin.request.get(`${base}/app/${x}${y}`); if (new URL(r.url()).pathname !== "/app/denied" || !r.url().endsWith(part)) open.push(`${x}${y} ${r.status()} ${r.url()}`); }
 ok("every page outside Starter is closed, with its new and download pages", !open.length, open.join("\n"));
+const aiOpen = []; for (const x of ["assistant", "assistant/lesson", "assistant/usage", "report-cards/comments"]) { const r = await admin.request.get(`${base}/app/${x}`); if (!r.url().endsWith("/app/denied?plan=ai")) aiOpen.push(`${x} ${r.url()}`); }
+ok("the AI pages are closed outside the plan", !aiOpen.length, aiOpen.join("\n"));
+const aiChat = await admin.request.post(`${base}/app/assistant/chat`, { data: { messages: [{ id: "1", role: "user", parts: [{ type: "text", text: "hi" }] }] }, maxRedirects: 0 }); ok("and so is asking the AI", aiChat.status() !== 200, aiChat.status());
 ok("searching the library's books is closed", (await admin.request.get(`${base}/app/lookup?kind=books`)).status() === 403);
 const shut = []; for (const x of OPEN) { const r = await admin.request.get(`${base}/app/${x}`); if (r.status() !== 200 || /denied/.test(r.url())) shut.push(`${x} ${r.status()} ${r.url()}`); } ok("everything in Starter works", !shut.length, shut.join("\n"));
 

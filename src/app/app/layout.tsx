@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { and, count, desc, eq, gte, isNull, or } from "drizzle-orm";
-import { BarChart3, Bell, BedDouble, BookOpen, Boxes, Bus, CalendarCheck, ChevronRight, ClipboardList, Contact, Globe, GraduationCap, HeartPulse, Laptop, LayoutDashboard, Lock, LogOut, Mail, Megaphone, School, Settings, Users, Wallet, Banknote, Landmark } from "lucide-react";
+import { BarChart3, Bell, BedDouble, BookOpen, Boxes, Bus, CalendarCheck, ChevronRight, ClipboardList, Contact, Globe, GraduationCap, HeartPulse, Laptop, LayoutDashboard, Lock, LogOut, Mail, Megaphone, School, Settings, Users, Wallet, Banknote, Landmark, Sparkles } from "lucide-react";
 import { s } from "@/db";
 import { logout } from "@/app/actions/auth";
 import { endSupport } from "@/app/actions/platform";
@@ -14,7 +14,7 @@ import { LANGS } from "@/lib/i18n";
 import { fmtMoment } from "@/lib/format";
 import { navFor } from "@/lib/nav";
 
-const ICON: Record<string, typeof Users> = { students: GraduationCap, parents: Users, staff: Contact, classes: School, attendance: CalendarCheck, learning: Laptop, exams: ClipboardList, finance: Wallet, hr: Banknote, library: BookOpen, hostel: BedDouble, transport: Bus, inventory: Boxes, frontoffice: Bell, welfare: HeartPulse, communication: Megaphone, website: Globe, reports: BarChart3, settings: Settings, oversight: Landmark };
+const ICON: Record<string, typeof Users> = { students: GraduationCap, parents: Users, staff: Contact, classes: School, attendance: CalendarCheck, learning: Laptop, exams: ClipboardList, finance: Wallet, hr: Banknote, library: BookOpen, hostel: BedDouble, transport: Bus, inventory: Boxes, frontoffice: Bell, welfare: HeartPulse, communication: Megaphone, website: Globe, reports: BarChart3, settings: Settings, oversight: Landmark, ai: Sparkles };
 
 export async function generateMetadata() {
   const ctx = await requireSchool({ evenIfClosed: true });
@@ -39,7 +39,7 @@ export default async function SchoolLayout({ children }: { children: React.React
         {groups.map((g) => { const Icon = ICON[g.icon]; const lock = <Lock size={14} className="lock" role="img" aria-label={t("Not in your plan")} />;
           if (g.items.every((i) => i.locked)) return <NavLink key={g.label} href={g.items[0].href}><Icon size={19} /> {t(g.label)} {lock}</NavLink>;
           return g.items.length === 1 ? <NavLink key={g.label} href={g.items[0].href}><Icon size={19} /> {t(g.items[0].label)}</NavLink>
-            : <NavGroup key={g.label} hrefs={g.items.filter((i) => !i.locked).map((i) => i.href)} summary={<><Icon size={19} /> {t(g.label)} <ChevronRight size={16} className="chev" /></>}>{g.items.map((i) => <NavLink key={i.label} href={i.href} exact={i.href === "/app/invoices"}>{t(i.label)} {i.locked && lock}</NavLink>)}</NavGroup>; })}
+            : <NavGroup key={g.label} hrefs={g.items.filter((i) => !i.locked).map((i) => i.href)} summary={<><Icon size={19} /> {t(g.label)} <ChevronRight size={16} className="chev" /></>}>{g.items.map((i) => <NavLink key={i.label} href={i.href} exact={i.href === "/app/invoices" || i.href === "/app/assistant"}>{t(i.label)} {i.locked && lock}</NavLink>)}</NavGroup>; })}
       </nav>
     </SideFrame>
     <div>

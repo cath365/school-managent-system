@@ -57,7 +57,7 @@ export async function addDepartments(db: DB, schoolId: string) {
 export const DEFAULT_PLANS = [
   { name: "Starter", description: "The daily essentials for a small school.", monthlyPrice: 25, termPrice: 90, yearlyPrice: 250, studentLimit: 150, sort: 1, modules: ["attendance", "exams", "finance", "frontoffice"] },
   { name: "Standard", description: "For growing schools that teach and bill online.", monthlyPrice: 55, termPrice: 200, yearlyPrice: 550, studentLimit: 600, sort: 2, modules: ["attendance", "exams", "finance", "frontoffice", "learning", "library", "hr", "welfare"] },
-  { name: "Complete", description: "Every part of the system, with no student limit.", monthlyPrice: 99, termPrice: 360, yearlyPrice: 990, studentLimit: null, sort: 3, modules: ["attendance", "exams", "finance", "frontoffice", "learning", "library", "hr", "welfare", "hostel", "transport", "inventory"] },
+  { name: "Complete", description: "Every part of the system, with no student limit.", monthlyPrice: 99, termPrice: 360, yearlyPrice: 990, studentLimit: null, sort: 3, modules: ["attendance", "exams", "finance", "frontoffice", "learning", "library", "hr", "welfare", "hostel", "transport", "inventory", "ai"] },
 ];
 export async function ensurePlans(db: DB) {
   const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(s.plans);
