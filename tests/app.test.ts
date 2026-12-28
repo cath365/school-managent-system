@@ -1685,7 +1685,7 @@ test("texts set for later through the AI: prepared, approved only by the one who
   await db.insert(s.students).values(ps.map((p, i) => ({ schoolId: a.sid, firstName: ["Abel", "Bwalya", "Chola"][i], lastName: "Kid", admissionNo: `R${i}`, parentId: p.id })));
   const tools = (role: string, o: object = {}) => T.staffTools({ db, sid: a.sid, role, today: "2026-06-01", tz: "UTC", has: () => true, classIds: null, userId: a.user.id, userName: "Grace", country: "Zambia", ...o } as any);
   const run = (x: any, input: object) => x.execute(input, { toolCallId: "1", messages: [] });
-  for (const r of ["admin", "accountant", "receptionist"]) assert.ok(tools(r).remind_by_sms, r); for (const r of ["teacher", "proprietor", "librarian"]) assert.ok(!tools(r).remind_by_sms, `${r} can't text`);
+  for (const r of ["admin", "accountant", "receptionist", "proprietor"]) assert.ok(tools(r).remind_by_sms, r); for (const r of ["teacher", "librarian", "hostel_manager"]) assert.ok(!tools(r).remind_by_sms, `${r} can't text`);
   const later = new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 16); const text = (name: string, sendAt = later) => run(tools("admin").remind_by_sms, { to: "parent", name, message: "remone: fees are due on Friday.", sendAt });
   assert.equal((await text("Mary")).choices.length, 2, "two Marys: the AI asks which"); assert.match((await text("Nora")).error, /no phone number/);
   assert.match((await text("Banda", "2020-01-01T08:00")).error, /already passed/); assert.match((await text("Banda", "next week")).error, /YYYY-MM-DD/);
@@ -1701,7 +1701,8 @@ test("texts set for later through the AI: prepared, approved only by the one who
   // One for later waits, can be cancelled, and then never goes
   const two = (await run(tools("accountant").remind_by_sms, { to: "parent", name: "Phiri", message: "remone: thank you.", sendAt: later })).prepared;
   const acc = { userId: a.user.id, schoolId: a.sid, role: "accountant" }; assert.equal((await R.approveText(db, acc, two.id)).status, "approved");
-  assert.deepEqual((await R.waitingTexts(db, a.sid)).map((r) => r.toPhone), ["+260961234567"]); assert.equal(await R.sendDueTexts(db), 0, "not yet");
+  assert.deepEqual((await R.waitingTexts(db, a.sid)).map((r) => r.toPhone), ["+260961234567"]); assert.equal((await R.waitingTexts(db, a.sid, b.user.id)).length, 0, "one person's list has only their own");
+  const prop = (await run(tools("proprietor").remind_by_sms, { to: "staff", name: "nobody here", message: "x", sendAt: later })); assert.match(prop.error, /Nobody matches/, "the proprietor can text too"); assert.equal(await R.sendDueTexts(db), 0, "not yet");
   assert.ok((await R.cancelText(db, { userId: b.user.id, schoolId: a.sid, role: "accountant" }, two.id)).error, "someone else's, not an administrator");
   assert.equal((await R.cancelText(db, { userId: b.user.id, schoolId: a.sid, role: "admin" }, two.id)).status, "cancelled", "the administrator can");
   await db.update(s.smsReminders).set({ sendAt: new Date(Date.now() - 1000) }).where(eq(s.smsReminders.id, two.id)); assert.equal(await R.sendDueTexts(db), 0); assert.equal((await R.waitingTexts(db, a.sid)).length, 0);

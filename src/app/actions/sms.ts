@@ -10,7 +10,7 @@ import { fillSms, smsNumber } from "@/lib/sms-count";
 import { isProspectGroup, mayFollowUp, phoneKey, prospectDays, prospectsIn } from "@/lib/prospects";
 import type { Ctx } from "@/lib/core";
 import { isUuid } from "@/lib/format";
-import { cancelText } from "@/lib/reminders";
+import { REMIND_ROLES, cancelText } from "@/lib/reminders";
 
 export const sendSmsNow = action(async (f) => {
   const ctx = await requireSchool(guard("sms")); const { t } = ctx; const to = str(f, "to", 60); const text = str(f, "message", 700); if (text.length < 3) throw new UserError("Write the message.");
@@ -42,10 +42,10 @@ export const saveSmsAuto = action(async (f) => {
   await audit(ctx, "Changed automatic SMS"); revalidatePath("/app/sms"); return { ok: "Saved." };
 });
 
-/** Cancels a text set for later through the assistant, before it goes: the person who set it, or the administrator. */
+/** Cancels a text set for later through the assistant, before it goes: the person who set it, or the administrator. From the SMS page or the assistant page. */
 export const cancelLaterText = action(async (f) => {
-  const ctx = await requireSchool(guard("sms")); const id = str(f, "id", 40); if (!isUuid(id)) throw new UserError("Choose a text.");
+  const ctx = await requireSchool({ roles: REMIND_ROLES }); const id = str(f, "id", 40); if (!isUuid(id)) throw new UserError("Choose a text.");
   if (ctx.supportBy) throw new UserError("Messages can't be changed during a support visit.");
   const r = await cancelText(ctx.db, { userId: ctx.user.id, schoolId: ctx.sid, role: ctx.role }, id); if (r.error) throw new UserError(r.error);
-  await audit(ctx, "Cancelled a text set for later"); revalidatePath("/app/sms"); return { ok: ctx.t("Cancelled. Nothing was sent.") };
+  await audit(ctx, "Cancelled a text set for later"); revalidatePath("/app/sms"); revalidatePath("/app/assistant"); return { ok: ctx.t("Cancelled. Nothing was sent.") };
 });

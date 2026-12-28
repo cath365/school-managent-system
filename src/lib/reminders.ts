@@ -9,8 +9,8 @@ import { s, type DB } from "@/db";
 import { smsNumber, smsParts } from "./sms-count";
 import { sendOwnerSms, sendSms, smsLeft } from "./sms";
 
-/** Who may set texts for later: the same people as the SMS page. */
-export const REMIND_ROLES = ["admin", "accountant", "receptionist"];
+/** Who may set texts through the assistant: the people of the SMS page, and the proprietor (who has no SMS page, so their texts are listed on the assistant page). */
+export const REMIND_ROLES = ["admin", "accountant", "receptionist", "proprietor"];
 const MAX_WAITING = 50, MAX_DAYS = 90, MAX_CHARS = 459; // three SMS parts at most
 
 /** "2026-12-30T08:00" as it reads on a clock in a time zone, as a moment. */
@@ -46,7 +46,7 @@ async function propose(db: DB, o: { schoolId: string | null; userId: string; byN
   if (at.getTime() > Date.now() + MAX_DAYS * 864e5) return { error: `A text can be set at most ${MAX_DAYS} days ahead.` };
   const R = s.smsReminders;
   const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(R).where(and(o.schoolId ? eq(R.schoolId, o.schoolId) : isNull(R.schoolId), inArray(R.status, ["proposed", "approved"])));
-  if (n >= MAX_WAITING) return { error: `There are already ${MAX_WAITING} texts waiting. Cancel some on the SMS page first.` };
+  if (n >= MAX_WAITING) return { error: `There are already ${MAX_WAITING} texts waiting. Cancel some first.` };
   const [r] = await db.insert(R).values({ schoolId: o.schoolId, userId: o.userId, byName: o.byName, toKind: who.kind, toId: who.id, toName: who.name, toPhone: phone, body, sendAt: at }).returning();
   return { prepared: shown(r, o.tz), note: "Not sent. A card with Approve and Cancel is shown under your answer; it goes only once the person taps Approve. Never say it was sent or approved." };
 }
@@ -69,7 +69,7 @@ async function schoolPeople(db: DB, sid: string, kind: "parent" | "staff", name:
 
 /** School staff: prepares a text to one parent or member of staff. */
 export async function proposeSchoolText(db: DB, who: { sid: string; userId: string; byName: string; role: string; tz: string; country: string | null }, input: { to: "parent" | "staff"; name: string; message: string; sendAt: string }) {
-  if (!REMIND_ROLES.includes(who.role)) return { error: "Only people who can use the SMS page can set texts." };
+  if (!REMIND_ROLES.includes(who.role)) return { error: "Your role can't send texts." };
   const found = await schoolPeople(db, who.sid, input.to, input.name, null);
   return propose(db, { schoolId: who.sid, userId: who.userId, byName: who.byName, tz: who.tz, country: who.country, found, message: input.message, sendAt: input.sendAt });
 }
@@ -89,7 +89,7 @@ export async function approveText(db: DB, who: Who, id: string) {
   const R = s.smsReminders; const [r] = await db.select().from(R).where(and(theirs(who, id), eq(R.userId, who.userId)));
   if (!r) return { error: "That text wasn't found." };
   if (r.status !== "proposed") return { status: r.status };
-  if (r.schoolId) { if (!REMIND_ROLES.includes(who.role)) return { error: "Only people who can use the SMS page can approve texts." };
+  if (r.schoolId) { if (!REMIND_ROLES.includes(who.role)) return { error: "Your role can't send texts." };
     const left = await smsLeft(db, r.schoolId); if (left < smsParts(r.body)) return { error: `Not enough SMS: this needs ${smsParts(r.body)} and your school has ${Math.max(0, left)}. Buy more under SMS.` }; }
   const [a] = await db.update(R).set({ status: "approved", approvedAt: new Date() }).where(and(eq(R.id, id), eq(R.status, "proposed"))).returning();
   if (!a) return { status: "changed" };
@@ -103,9 +103,9 @@ export async function cancelText(db: DB, who: Who, id: string) {
   const [r] = await db.update(R).set({ status: "cancelled", doneAt: new Date() }).where(and(theirs(who, id), inArray(R.status, ["proposed", "approved"]), who.role === "admin" || who.role === "owner" ? undefined : eq(R.userId, who.userId))).returning({ id: R.id });
   return r ? { status: "cancelled" } : { error: "It can't be cancelled: it has gone already, or isn't yours." };
 }
-/** The texts still to go, soonest first, for the SMS pages. */
-export const waitingTexts = (db: DB, schoolId: string | null) => db.select().from(s.smsReminders)
-  .where(and(schoolId ? eq(s.smsReminders.schoolId, schoolId) : isNull(s.smsReminders.schoolId), eq(s.smsReminders.status, "approved"))).orderBy(asc(s.smsReminders.sendAt)).limit(50);
+/** The texts still to go, soonest first: a school's or the owner's for the SMS pages, or one person's for the assistant page. */
+export const waitingTexts = (db: DB, schoolId: string | null, userId?: string) => db.select().from(s.smsReminders)
+  .where(and(schoolId ? eq(s.smsReminders.schoolId, schoolId) : isNull(s.smsReminders.schoolId), eq(s.smsReminders.status, "approved"), userId ? eq(s.smsReminders.userId, userId) : undefined)).orderBy(asc(s.smsReminders.sendAt)).limit(50);
 
 let lastRun = 0;
 /** Sends every approved text whose time has come, once each: claiming one ("sending") is a single update, so two checks at once can't both send it. */

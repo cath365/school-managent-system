@@ -164,6 +164,10 @@ ok("cancelling it sends nothing", /Cancelled\. Nothing was sent\./.test(await ca
 await go(admin, "/app/sms"); ok("and nothing waits on the SMS page", await admin.locator("#later").count() === 0 && !/remember the school fees/.test(await admin.innerText("main")), await admin.innerText("main").then((x) => x.slice(0, 300)));
 await go(teacher, "/app/assistant"); await chat(teacher, "How many classes?"); a = await lastAsked();
 ok("a teacher's assistant can't prepare texts, but sees homework and the timetable", !a.tools.includes("remind_by_sms") && a.tools.includes("homework") && a.tools.includes("timetable"), a.tools.join(", "));
+await go(prop, "/app/assistant"); said = await chat(prop, "Text the parent of Amina Njoroge at now: fees"); const pc = prop.locator(".ai-text-card").last();
+ok("the proprietor can prepare a text too", await pc.count() === 1 && /Isaac Njoroge/.test(await pc.innerText()), `${said} | ${await prop.innerText("#ai-chat")}`);
+await pc.getByRole("button", { name: "Approve and send" }).click(); await pc.locator(".note.bad").waitFor({ timeout: 15000 }).catch(() => {}); ok("and is held to the school's SMS too", /Not enough SMS/.test(await pc.innerText()), await pc.innerText());
+await pc.getByRole("button", { name: "Cancel" }).click(); await prop.waitForTimeout(800);
 const soon = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10) + "t09:00";
 await go(owner, "/platform/assistant"); said = await chat(owner, `Text school greenhill at ${soon}: rent`); const oc = owner.locator(".ai-text-card").last();
 ok("the owner's AI prepares a text to a school", await oc.count() === 1 && /Greenhill Academy/.test(await oc.innerText()) && /your rent is due/.test(await oc.innerText()), `${said} | ${await owner.innerText("#ai-chat")}`);
