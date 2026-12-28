@@ -1574,6 +1574,15 @@ test("the AI: what a call costs, each school's allowance, and what each role's a
   await assert.rejects(AI.readyFor(who(a)), /used this month's AI allowance/, "the allowance is used up");
   assert.equal(await AI.readyFor(who(a, { school: { ...a.school, aiLimit: 3 } })), AI.DEFAULT_MODEL, "the owner gave this school more");
   assert.equal(await AI.readyFor(who(b)), AI.DEFAULT_MODEL, "another school is not stopped");
+  delete process.env.AI_TEST_URL; process.env.GROQ_API_KEY = "gsk_test";
+  assert.equal(AI.aiConnected("groq/openai/gpt-oss-120b"), true); assert.equal(AI.aiConnected("anthropic/claude-opus-5.6"), false, "a Groq key doesn't reach the gateway"); assert.equal(AI.aiConnected(), true);
+  await assert.rejects(AI.readyFor(who(b)), /isn't connected/, "the default model needs the gateway"); assert.equal(await AI.readyFor(who(b, { platform: { ai: { model: "groq/openai/gpt-oss-120b" } } })), "groq/openai/gpt-oss-120b");
+  delete process.env.GROQ_API_KEY; assert.equal(AI.aiConnected("groq/openai/gpt-oss-120b"), false);
+  assert.equal(AI.aiConnected("openai-direct/gpt-6.2-sol"), false); process.env.OPENAI_API_KEY = "sk-test"; assert.equal(AI.aiConnected("openai-direct/gpt-6.2-sol"), true, "the owner's own OpenAI key");
+  assert.equal(AI.aiConnected("groq/openai/gpt-oss-120b"), false, "an OpenAI key doesn't reach Groq"); assert.equal(AI.keyFor("openai-direct/gpt-6-luna"), "OPENAI_API_KEY"); assert.equal(AI.keyFor("anthropic/claude-opus-5.6"), null);
+  assert.ok(Math.abs(AI.costOf("openai-direct/gpt-6.2-sol", { inputTokens: 1e6, outputTokens: 1e6 }) - 12) < 1e-9); delete process.env.OPENAI_API_KEY;
+  const { APICallError } = await import("ai"); const failSays = (status: number) => AI.aiFailure(new APICallError({ message: "x", url: "u", requestBodyValues: {}, statusCode: status }));
+  assert.match(failSays(429), /reached its limit/); assert.match(failSays(401), /isn't connected/); assert.match(failSays(500), /didn't answer/); assert.match(AI.aiFailure(new Error("x")), /didn't answer/);
   process.env.AI_TEST_URL = prev ?? ""; if (!prev) delete process.env.AI_TEST_URL; if (wasVercel) process.env.VERCEL = wasVercel;
 
   // The tools each role gets, and that a teacher sees only their classes

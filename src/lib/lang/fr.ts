@@ -3114,4 +3114,5 @@ export const fr: Record<string, string> = {
   "Which admission applications are waiting?": "Quelles candidatures d'admission sont en attente ?",
   "What is on the school calendar this month?": "Qu'y a-t-il au calendrier de l'école ce mois-ci ?",
   "Draft a reply to a parent asking when next term starts.": "Rédigez une réponse à un parent qui demande quand commence le prochain trimestre.",
+  "The AI has reached its limit for now. Please try again in a few minutes, or tomorrow if today's limit is used.": "L'IA a atteint sa limite pour le moment. Réessayez dans quelques minutes, ou demain si la limite du jour est atteinte.",
 };

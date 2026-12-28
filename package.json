@@ -17,6 +17,8 @@
     "test": "node scripts/run.mjs tsx --require ./tests/setup.cjs --test tests/app.test.ts"
   },
   "dependencies": {
+    "@ai-sdk/groq": "^4.0.102",
+    "@ai-sdk/openai": "^4.0.145",
     "@ai-sdk/react": "^4.0.217",
     "@electric-sql/pglite": "^0.6.3",
     "@fontsource-variable/baloo-2": "^5.3.1",

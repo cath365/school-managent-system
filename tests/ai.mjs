@@ -137,6 +137,22 @@ await go(owner, "/platform/settings"); ok("and not as a school's", /across 1 sch
 const asSchool = await admin.request.post(base + "/platform/assistant/chat", { data: { messages: [{ id: "1", role: "user", parts: [{ type: "text", text: "How many schools?" }] }] }, maxRedirects: 0 });
 ok("a school's admin can't use the owner's assistant", asSchool.status() !== 200 || !/schools with/.test(await asSchool.text()), String(asSchool.status()));
 
+// ---- Groq: the owner picks a free model; a used-up limit is said plainly
+await go(owner, "/platform/settings"); await owner.selectOption("#ai select[name=model]", "groq/openai/gpt-oss-120b"); await owner.locator("#ai button.primary, #ai button").last().click(); msg = await note(owner, "#ai");
+ok("the owner chooses Groq", msg === "AI settings saved.", msg); await go(owner, "/platform/settings"); ok("and is told about Groq's free plan", /about 100 AI requests a day/.test(await owner.innerText("#ai-groq").catch(() => "")), await owner.innerText("#ai"));
+await go(admin, "/app/assistant"); said = await chat(admin, "Who owes fees?"); a = await lastAsked();
+ok("schools then ask Groq, with its settings", a.model === "groq/openai/gpt-oss-120b" && a.providerOptions?.groq?.reasoningEffort === "low" && /pupils owe fees/.test(said), JSON.stringify(a.providerOptions) + said);
+await fetch(stub + "/__limit", { method: "POST", body: "3" }); await admin.getByRole("button", { name: "New conversation" }).click(); await chat(admin, "Who owes fees?"); const e3 = await admin.locator("#ai-error").innerText().catch(() => "");
+ok("when the limit is used up, people are told to try again later", /reached its limit for now/.test(e3), e3);
+await fetch(stub + "/__limit", { method: "POST", body: "3" }); await go(teacher, "/app/assistant/lesson"); await teacher.selectOption("#al-class", { label: "Grade 1" }); await teacher.selectOption("#al-subject", { label: "Mathematics" }); await teacher.fill("#al-topic", "Shapes"); await teacher.getByRole("button", { name: "Write the lesson plan" }).click(); msg = await note(teacher, "#ai-lesson");
+ok("and so are teachers in the teacher tools", /reached its limit for now/.test(msg), msg);
+// ---- The owner's own OpenAI key: OpenAI keeps nothing
+await go(owner, "/platform/settings"); await owner.selectOption("#ai select[name=model]", "openai-direct/gpt-6.2-sol"); await owner.locator("#ai button.primary, #ai button").last().click(); msg = await note(owner, "#ai"); ok("the owner chooses their own OpenAI key", msg === "AI settings saved.", msg);
+await go(owner, "/platform/settings"); ok("and is told it is paid from their OpenAI credit", /paid from your OpenAI API credit/.test(await owner.innerText("#ai-openai").catch(() => "")), await owner.innerText("#ai"));
+await go(admin, "/app/assistant"); said = await chat(admin, "Who owes fees?"); a = await lastAsked();
+ok("schools then ask OpenAI, which is told to store nothing", a.model === "openai-direct/gpt-6.2-sol" && a.providerOptions?.openai?.store === false && /pupils owe fees/.test(said), JSON.stringify(a.providerOptions) + said);
+await go(owner, "/platform/settings"); await owner.selectOption("#ai select[name=model]", "anthropic/claude-haiku-5.5"); await owner.locator("#ai button.primary, #ai button").last().click(); await note(owner, "#ai");
+
 // ---- In French
 await teacher.context().addCookies([{ name: "lang", value: "fr", url: base }]); await go(teacher, "/app/assistant"); ok("the page is in French", !/Ask a question or ask for a draft/.test(await teacher.innerText("main")), await teacher.innerText("main"));
 await chat(teacher, "Combien d'élèves ?"); ok("the AI is asked to write in the person's language", /Write in French/.test((await lastAsked()).system));

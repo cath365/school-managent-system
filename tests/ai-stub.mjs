@@ -1,8 +1,8 @@
 /* Answers in place of Vercel AI Gateway for the tests: node tests/ai-stub.mjs 54520, and start the app with AI_TEST_URL=http://127.0.0.1:54520.
-   It speaks the gateway's own wire format (POST /language-model), so the real AI SDK code runs. GET /__asked lists what arrived; POST /__fail makes the next calls fail.
+   It speaks the gateway's own wire format (POST /language-model), so the real AI SDK code runs. GET /__asked lists what arrived; POST /__fail makes the next calls fail, POST /__limit answers them as a used-up limit (429).
    Chat: a question about fees calls fees_owed, about today day_summary, about falling behind pupils_at_risk, and for the owner system_health or platform_overview; anything else school_overview; after the tool's result it answers with the numbers it was given. */
 import { createServer } from "node:http";
-const asked = []; let fail = 0;
+const asked = []; let fail = 0, limit = 0;
 const usage = (i, o) => ({ inputTokens: { total: i, noCache: i, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: o, text: o, reasoning: 0 } });
 const text = (m) => (typeof m.content === "string" ? m.content : (m.content ?? []).filter((c) => c.type === "text").map((c) => c.text).join("\n"));
 const all = (re, s) => [...s.matchAll(re)];
@@ -48,10 +48,11 @@ function chat(prompt, tools) {
 createServer((q, r) => {
   let body = ""; q.on("data", (c) => (body += c)); q.on("end", () => {
     const send = (code, x, type = "application/json") => { r.writeHead(code, { "content-type": type }); r.end(typeof x === "string" ? x : JSON.stringify(x)); };
-    if (q.url === "/__asked") return send(200, asked); if (q.url === "/__fail") { fail = Number(body) || 1; return send(200, {}); }
+    if (q.url === "/__asked") return send(200, asked); if (q.url === "/__fail") { fail = Number(body) || 1; return send(200, {}); } if (q.url === "/__limit") { limit = Number(body) || 1; return send(200, {}); }
     if (q.url !== "/language-model" || q.method !== "POST") return send(404, { error: { message: "not here", type: "not_found" } });
     const a = JSON.parse(body); const model = q.headers["ai-language-model-id"]; const streaming = q.headers["ai-language-model-streaming"] === "true";
     asked.push({ model, streaming, auth: q.headers.authorization, system: a.prompt.filter((m) => m.role === "system").map(text).join("\n"), user: a.prompt.filter((m) => m.role === "user").map(text).join("\n"), tools: (a.tools ?? []).map((t) => t.name), format: a.responseFormat?.type ?? "text", providerOptions: a.providerOptions });
+    if (limit > 0) { limit--; return send(429, { error: { message: "Rate limit reached for model on tokens per day", type: "rate_limit_exceeded" } }); }
     if (fail > 0) { fail--; return send(500, { error: { message: "The stub was told to fail", type: "internal_server_error" } }); }
     if (!streaming) {
       const out = a.responseFormat?.type === "json" ? JSON.stringify(json(a.prompt, Object.keys(a.responseFormat.schema?.properties ?? {}))) : "Plain answer.";

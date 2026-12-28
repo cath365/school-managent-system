@@ -1,6 +1,6 @@
 import { convertToModelMessages, createUIMessageStreamResponse, isStepCount, streamText, toUIMessageStream, type UIMessage } from "ai";
 import { UserError, requireOwner } from "@/lib/core";
-import { AI_OPTIONS, aiModel, readyForOwner, recordOwnerUse } from "@/lib/ai";
+import { AI_OPTIONS, aiFailure, aiModel, readyForOwner, recordOwnerUse } from "@/lib/ai";
 import { ownerBrief, platformTools } from "@/lib/ai-platform";
 import { ZONE } from "@/lib/revenue";
 import { addDays, today as todayIn } from "@/lib/format";
@@ -30,6 +30,6 @@ export async function POST(req: Request) {
     onAbort: async ({ steps }) => { const u = steps.reduce((a, x) => ({ inputTokens: a.inputTokens + (x.usage.inputTokens ?? 0), outputTokens: a.outputTokens + (x.usage.outputTokens ?? 0) }), { inputTokens: 0, outputTokens: 0 }); await recordOwnerUse(db, user, asked, model, u).catch((e) => console.error("AI use not recorded", e)); },
   });
   return createUIMessageStreamResponse({
-    stream: toUIMessageStream({ stream: result.stream, sendReasoning: false, onError: (e) => { console.error("AI owner chat", e); return "The AI didn't answer. Please try again in a moment."; } }),
+    stream: toUIMessageStream({ stream: result.stream, sendReasoning: false, onError: (e) => { console.error("AI owner chat", e); return aiFailure(e); } }),
   });
 }

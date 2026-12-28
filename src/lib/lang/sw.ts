@@ -3114,4 +3114,5 @@ export const sw: Record<string, string> = {
   "Which admission applications are waiting?": "Ni maombi gani ya usajili yanayosubiri?",
   "What is on the school calendar this month?": "Kuna nini kwenye kalenda ya shule mwezi huu?",
   "Draft a reply to a parent asking when next term starts.": "Andika jibu kwa mzazi anayeuliza muhula ujao unaanza lini.",
+  "The AI has reached its limit for now. Please try again in a few minutes, or tomorrow if today's limit is used.": "AI imefikia kikomo chake kwa sasa. Tafadhali jaribu tena baada ya dakika chache, au kesho kama kikomo cha leo kimetumika.",
 };
