@@ -104,9 +104,19 @@ export const getLang = cache(async (fallback?: string): Promise<Lang> => {
 
 /* ------------------------------------------------------------------- contexts */
 
+/** A page to go back to after signing in: only this site's own pages in that part of the app. */
+export function safeBack(v: unknown, area: "/app" | "/platform") {
+  const p = typeof v === "string" ? v : "";
+  return p.length <= 500 && (p.startsWith(`${area}/`) || p.startsWith(`${area}?`)) && !/[\\\s]|\/\/|^\/app\/account/.test(p) ? p : null;
+}
+/** "?back=…" with the page that was asked for, when there is one worth coming back to. */
+async function backQuery(area: "/app" | "/platform") {
+  const b = safeBack((await headers()).get("x-return-to"), area); return b ? `?back=${encodeURIComponent(b)}` : "";
+}
+
 export async function requireOwner() {
   const session = await getSession();
-  if (!session) redirect("/login");
+  if (!session) redirect(`/login${await backQuery("/platform")}`);
   if (session.user.role !== "owner" || session.user.schoolId) redirect("/app");
   return { db: await getDb(), user: session.user, platform: await getPlatform() };
 }
@@ -148,9 +158,9 @@ export type Ctx = NonNullable<Awaited<ReturnType<typeof loadSchool>>>;
  */
 export async function requireSchool(opts: { roles?: readonly string[]; module?: Module | null; evenIfClosed?: boolean } = {}): Promise<Ctx> {
   const ctx = await loadSchool();
-  if (!ctx) { const session = await getSession(); redirect(session?.user.role === "owner" ? "/platform" : "/login"); }
+  if (!ctx) { const session = await getSession(); redirect(session?.user.role === "owner" ? "/platform" : `/login${await backQuery("/app")}`); }
   if (!ctx.rent.open && !opts.evenIfClosed) redirect("/app/closed");
-  if (ctx.user.mustChangePassword && !ctx.supportBy && !opts.evenIfClosed) redirect("/app/account?first=1");
+  if (ctx.user.mustChangePassword && !ctx.supportBy && !opts.evenIfClosed) redirect(`/app/account?first=1${(await backQuery("/app")).replace("?", "&")}`);
   if (opts.roles && !opts.roles.includes(ctx.role)) redirect("/app/denied");
   if (!ctx.has(opts.module)) redirect(`/app/denied?plan=${opts.module}`);
   return ctx;

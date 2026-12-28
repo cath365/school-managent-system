@@ -8,7 +8,9 @@ import { Area, Badge, Empty, Head, Input, Table } from "@/components/ui";
 import { requireSchool } from "@/lib/core";
 import { getRow } from "@/lib/engine";
 import { RESOURCES } from "@/lib/resources";
-import { fmtMoment } from "@/lib/format";
+import { fmtDay, fmtMoment } from "@/lib/format";
+import { ShareBox } from "@/components/share";
+import { siteUrl } from "@/lib/social";
 import { PHOTO_DAYS, minutesAway } from "@/lib/exam-rules";
 export default async function Questions({ params }: { params: Promise<{ id: string }> }) {
   const ctx = await requireSchool({ roles: ["admin", "teacher"], module: "learning" }); const { t } = ctx; const q = await getRow(ctx, RESOURCES["online-exams"], (await params).id); if (!q) notFound();
@@ -16,11 +18,14 @@ export default async function Questions({ params }: { params: Promise<{ id: stri
     ctx.db.select().from(s.questions).where(and(eq(s.questions.quizId, q.id), eq(s.questions.schoolId, ctx.sid))).orderBy(asc(s.questions.createdAt)),
     ctx.db.select({ a: s.quizAttempts, st: s.students, photos: sql<number>`(select count(*)::int from ${s.examPhotos} where ${s.examPhotos.attemptId} = ${s.quizAttempts.id})` }).from(s.quizAttempts).innerJoin(s.students, eq(s.students.id, s.quizAttempts.studentId)).where(and(eq(s.quizAttempts.quizId, q.id), eq(s.quizAttempts.schoolId, ctx.sid))).orderBy(desc(s.quizAttempts.score)),
   ]);
+  const [subject] = q.subjectId ? await ctx.db.select({ name: s.subjects.name }).from(s.subjects).where(and(eq(s.subjects.id, q.subjectId), eq(s.subjects.schoolId, ctx.sid))) : [];
+  const message = [`${q.title}${subject ? ` (${subject.name})` : ""}`, `${t("Open from")} ${fmtDay(q.opensOn, ctx.lang)} ${t("to")} ${fmtDay(q.closesOn, ctx.lang)}. ${t("You have")} ${q.minutes} ${t("minutes once you start, and you can take it once.")}`, q.camera ? t("Your camera must be on while you write.") : "", t("Open it here and sign in with your student login:"), `${await siteUrl()}/app/online-exams/${q.id}/take`].filter(Boolean).join("\n");
   const toMark = tries.filter(({ a }) => a.submittedAt && !a.markedAt).length; const photos = tries.reduce((n, x) => n + x.photos, 0);
   const result = (a: (typeof tries)[number]["a"]) => !a.submittedAt ? t("Still writing") : a.markedAt ? `${a.score} / ${a.maxScore}` : <Badge value="pending">{t("To mark")}</Badge>;
   const watch = (a: (typeof tries)[number]["a"], n: number) => { const off = a.events.some((e) => e.kind === "no-camera" || e.kind === "camera-off"); const bits = [a.awayCount ? `${t("Left")} ${a.awayCount}× (${minutesAway(a.awaySeconds)})` : "", off ? t("Camera off") : "", q.camera ? `${n} ${t("photos")}` : ""].filter(Boolean); return a.awayCount || off ? <Badge value="pending">{bits.join(" · ")}</Badge> : bits.join(" · "); };
   return <><Head title={q.title} back={`/app/online-exams/${q.id}`} backLabel={t("Online exam")} />{!q.published && <p className="note warn">{t("Students can't see this exam yet. Edit it and tick “Visible to students” when it is ready.")}</p>}
     {q.camera && <p className="note">{t("The camera is on for this exam. Photos are deleted after")} {PHOTO_DAYS} {t("days")}.</p>}
+    <section className="card stack" id="share"><h2>{t("Share with students")}</h2>{!q.published && <p className="note warn">{t("Tick “Visible to students” first, or the link won't open the exam for them.")}</p>}<p className="muted small">{t("Students who aren't signed in on their phone sign in first, then the exam opens.")}</p><ShareBox text={message} label={t("Message for students")} words={{ whatsapp: t("Send on WhatsApp"), share: t("Share"), copy: t("Copy"), copied: t("Copied."), failed: t("Couldn't copy. Select the message and copy it.") }} /></section>
     <section className="card flush"><h2>{t("Results")}{toMark > 0 && <> · <span className="muted">{toMark} {t("to mark")}</span></>}</h2><Table head={[t("Student"), t("Handed in"), { num: t("Score") }, t("While writing")]} empty={t("Nobody has taken this exam yet.")} rows={tries.map(({ a, st, photos: n }) => [<Link key="n" href={`/app/online-exams/${q.id}/attempts/${a.id}`}>{st.firstName} {st.lastName}</Link>, a.submittedAt ? fmtMoment(a.submittedAt, ctx.tz, ctx.lang) : t("Still writing"), result(a), watch(a, n)])} /></section>
     {photos > 0 && <section className="card"><ActionForm action={removeExamPhotos} confirm={t("Delete all the photos of this exam? This can't be undone.")}><input type="hidden" name="quiz" value={q.id} /><p className="muted">{photos} {t("photos are kept for this exam.")}</p><div><Submit className="btn">{t("Delete the photos now")}</Submit></div></ActionForm></section>}
     <section className="card flush"><h2>{t("Questions")} ({qs.length})</h2>{qs.length ? <div className="feed">{qs.map((x, i) => <div key={x.id}><p className="pre"><b>{i + 1}. {x.prompt}</b> <span className="muted small">({x.points}{x.kind === "written" ? ` · ${t("Written answer")}` : ""})</span></p>

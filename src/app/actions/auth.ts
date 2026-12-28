@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { and, eq, or, sql } from "drizzle-orm";
 import { getDb, s } from "@/db";
-import { UserError, action, audit, clientIp, createSession, endOtherSessions, endSession, getPlatform, getSession, hashPassword, str, underLimit, verifyPassword } from "@/lib/core";
+import { UserError, action, audit, clientIp, safeBack, createSession, endOtherSessions, endSession, getPlatform, getSession, hashPassword, str, underLimit, verifyPassword } from "@/lib/core";
 import { createSchool } from "@/lib/setup";
 import { notifyOwners } from "@/lib/alerts";
 import { NO_PASSWORD, SOCIAL, connect, forgetPerson, isSocial, pendingPerson } from "@/lib/social";
@@ -35,7 +35,7 @@ export const login = action(async (f) => {
   const person = f.get("connect") === "1" ? await pendingPerson() : null;
   if (person) { if (await connect(db, pick.u.id, person)) await audit({ db, sid: pick.u.schoolId ?? undefined, user: pick.u }, "Connected an outside account", SOCIAL[person.provider]); await forgetPerson(); }
   await endSession(); await createSession(pick.u.id);
-  redirect(pick.u.schoolId ? "/app" : "/platform");
+  const area = pick.u.schoolId ? "/app" : "/platform"; redirect(safeBack(f.get("back"), area) ?? area); // back to a shared link
 });
 
 export const signup = action(async (f) => {
@@ -83,7 +83,7 @@ export const changePassword = action(async (f) => {
   await endOtherSessions(session.user.id, true);
   await audit({ db, sid: session.user.schoolId ?? undefined, user: session.user }, "Changed own password");
   revalidatePath("/", "layout");
-  if (session.user.mustChangePassword) redirect("/app");
+  if (session.user.mustChangePassword) redirect(safeBack(f.get("back"), "/app") ?? "/app");
   return { ok: "Password changed. Other devices have been signed out." };
 });
 
