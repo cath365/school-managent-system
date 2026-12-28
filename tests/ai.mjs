@@ -129,7 +129,7 @@ await go(owner, "/platform"); ok("the owner's menu has the AI assistant", await 
 await go(owner, "/platform/assistant"); ok("it shows the owner's own use this month", /Your own questions this month: 0, costing US\$0\.00/.test(await owner.innerText("#ai-owner-use").catch(() => "")), await owner.innerText("main"));
 said = await chat(owner, "Is anything in the system failing?"); a = await lastAsked();
 ok("the owner's assistant looks at how the system is running, and says what it can't see", /\d+ emails failed\. Server speed, errors and up-time are not recorded in the app/.test(said), said);
-ok("it has only the platform tools", JSON.stringify([...a.tools].sort()) === JSON.stringify(["commission_income", "platform_overview", "rent_income", "school_lookup", "system_health"]), a.tools.join());
+ok("it has only the platform tools", JSON.stringify([...a.tools].sort()) === JSON.stringify(["commission_income", "platform_overview", "remind_school_by_sms", "rent_income", "school_lookup", "system_health"]), a.tools.join());
 ok("it is told it works for the platform owner and never sees pupils", /helping the platform owner/.test(a.system) && /never pupils, parents or staff/.test(a.system) && !/Greenhill/.test(a.system), a.system.slice(0, 500));
 said = await chat(owner, "How many schools?"); ok("the conversation goes on", /There are \d+ schools with \d+ pupils\./.test(said), said);
 await go(owner, "/platform/assistant"); ok("the owner's own questions are counted", /Your own questions this month: 2, costing US\$0\.\d\d/.test(await owner.innerText("#ai-owner-use")), await owner.innerText("#ai-owner-use"));
@@ -152,6 +152,25 @@ await go(owner, "/platform/settings"); ok("and is told it is paid from their Ope
 await go(admin, "/app/assistant"); said = await chat(admin, "Who owes fees?"); a = await lastAsked();
 ok("schools then ask OpenAI, which is told to store nothing", a.model === "openai-direct/gpt-6.2-sol" && a.providerOptions?.openai?.store === false && /pupils owe fees/.test(said), JSON.stringify(a.providerOptions) + said);
 await go(owner, "/platform/settings"); await owner.selectOption("#ai select[name=model]", "anthropic/claude-haiku-5.5"); await owner.locator("#ai button.primary, #ai button").last().click(); await note(owner, "#ai");
+
+// ---- A text the AI prepares goes only once the person approves it
+await go(admin, "/app/assistant"); said = await chat(admin, "Text the parent of Amina Njoroge at now: fees"); const card = admin.locator(".ai-text-card").last();
+ok("the AI prepares a text and shows a card; nothing is sent", await card.count() === 1 && (await card.getAttribute("data-status")) === "proposed" && /Not sent yet/.test(await card.innerText()) && /goes once you approve/.test(said), `${said} | ${await admin.innerText("#ai-chat")}`);
+ok("the card shows who, the end of the number and the words", /Isaac Njoroge/.test(await card.innerText()) && /…\d{3}/.test(await card.innerText()) && /remember the school fees/.test(await card.innerText()) && !/\+000\d{9}/.test(await card.innerText()), await card.innerText());
+await card.getByRole("button", { name: "Approve and send" }).click(); await card.locator(".note.bad").waitFor({ timeout: 15000 }).catch(() => {});
+ok("with no SMS left, approving says so and nothing goes", /Not enough SMS/.test(await card.innerText()) && (await card.getAttribute("data-status")) === "proposed", await card.innerText());
+await card.getByRole("button", { name: "Cancel" }).click(); await admin.waitForFunction(() => [...document.querySelectorAll(".ai-text-card")].at(-1)?.getAttribute("data-status") === "cancelled", null, { timeout: 15000 }).catch(() => {});
+ok("cancelling it sends nothing", /Cancelled\. Nothing was sent\./.test(await card.innerText()), await card.innerText());
+await go(admin, "/app/sms"); ok("and nothing waits on the SMS page", await admin.locator("#later").count() === 0 && !/remember the school fees/.test(await admin.innerText("main")), await admin.innerText("main").then((x) => x.slice(0, 300)));
+await go(teacher, "/app/assistant"); await chat(teacher, "How many classes?"); a = await lastAsked();
+ok("a teacher's assistant can't prepare texts, but sees homework and the timetable", !a.tools.includes("remind_by_sms") && a.tools.includes("homework") && a.tools.includes("timetable"), a.tools.join(", "));
+const soon = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10) + "t09:00";
+await go(owner, "/platform/assistant"); said = await chat(owner, `Text school greenhill at ${soon}: rent`); const oc = owner.locator(".ai-text-card").last();
+ok("the owner's AI prepares a text to a school", await oc.count() === 1 && /Greenhill Academy/.test(await oc.innerText()) && /your rent is due/.test(await oc.innerText()), `${said} | ${await owner.innerText("#ai-chat")}`);
+await oc.getByRole("button", { name: "Approve and send" }).click();
+ok("approved, it waits for its time", await oc.getByText(/Approved\. It will be sent on/).waitFor({ timeout: 15000 }).then(() => true, () => false), await oc.innerText());
+await go(owner, "/platform/sms"); ok("Text schools lists it, to cancel", /your rent is due/.test(await owner.locator("#later").innerText().catch(() => "")), await owner.innerText("main").then((x) => x.slice(0, 400)));
+await owner.locator("#later button").first().click(); await owner.waitForTimeout(1500); await go(owner, "/platform/sms"); ok("cancelled there, it is gone", await owner.locator("#later").count() === 0);
 
 // ---- In French
 await teacher.context().addCookies([{ name: "lang", value: "fr", url: base }]); await go(teacher, "/app/assistant"); ok("the page is in French", !/Ask a question or ask for a draft/.test(await teacher.innerText("main")), await teacher.innerText("main"));

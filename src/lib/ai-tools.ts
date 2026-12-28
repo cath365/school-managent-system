@@ -14,10 +14,12 @@ import type { Ctx } from "./core";
 import { teacherClassIds } from "./core";
 import { expenseOverview, feesByClass, feesByMethod, financeAlerts, moneyIn } from "./proprietor";
 import { budgetUse } from "./approvals";
+import { smsLeft } from "./sms";
+import { REMIND_ROLES, proposeSchoolText } from "./reminders";
 
 /** The least a tool needs from the person asking. */
-export type ToolCtx = Pick<Ctx, "db" | "sid" | "role" | "today" | "tz"> & { has: (m?: Module | null) => boolean; classIds: string[] | null };
-export const toolCtx = async (ctx: Ctx): Promise<ToolCtx> => ({ db: ctx.db, sid: ctx.sid, role: ctx.role, today: ctx.today, tz: ctx.tz, has: ctx.has, classIds: await teacherClassIds(ctx) });
+export type ToolCtx = Pick<Ctx, "db" | "sid" | "role" | "today" | "tz"> & { has: (m?: Module | null) => boolean; classIds: string[] | null; userId?: string; userName?: string; country?: string | null };
+export const toolCtx = async (ctx: Ctx): Promise<ToolCtx> => ({ db: ctx.db, sid: ctx.sid, role: ctx.role, today: ctx.today, tz: ctx.tz, has: ctx.has, classIds: await teacherClassIds(ctx), userId: ctx.user.id, userName: ctx.user.name, country: ctx.school.country });
 
 const PUPILS = ["admin", "teacher", "receptionist", "accountant", "librarian", "hostel_manager"];
 const STAFF = ["admin", "teacher", "accountant", "librarian", "receptionist", "hostel_manager"];
@@ -522,6 +524,186 @@ export function staffTools(x: ToolCtx): ToolSet {
         ...(atMost !== undefined ? { low: items.filter((i) => i.qty <= atMost).map(shape), lowMeans: `${atMost} or fewer` } : { note: "No reorder levels are kept. Ask what quantity counts as low before naming items as running low." }),
         list: items.slice(0, 80).map(shape), more: Math.max(0, items.length - 80) };
     },
+  });
+
+  /* ------------------------------------------------ library, hostel, bus, learning, welfare, notices */
+  const nameOf = (r: { first: string | null; last: string | null }) => [r.first, r.last].filter(Boolean).join(" ");
+  const NONE = "00000000-0000-0000-0000-000000000000";
+  const mine = (col: unknown) => (x.classIds ? inArray(col as typeof s.students.classId, x.classIds.concat(NONE)) : undefined);
+
+  if (may(["admin", "librarian"], "library")) tools.library = tool({
+    description: "The library: how many books and copies, books out now, and overdue loans with who has them. Can search a title or author.",
+    inputSchema: z.object({ search: z.string().optional().describe("Part of a title or author") }),
+    execute: async ({ search }) => {
+      const B = s.books, L = s.bookLoans; const q = clean(search);
+      const [[tot], out, found] = await Promise.all([
+        x.db.select({ titles: sql<number>`count(*)::int`, copies: sql<number>`coalesce(sum(${B.copies}), 0)::int` }).from(B).where(eq(B.schoolId, x.sid)),
+        x.db.select({ title: B.title, due: L.dueOn, first: sql<string | null>`coalesce(${s.students.firstName}, ${s.staff.firstName})`, last: sql<string | null>`coalesce(${s.students.lastName}, ${s.staff.lastName})`, staff: sql<boolean>`${L.staffId} is not null` })
+          .from(L).innerJoin(B, eq(B.id, L.bookId)).leftJoin(s.students, eq(s.students.id, L.studentId)).leftJoin(s.staff, eq(s.staff.id, L.staffId))
+          .where(and(eq(L.schoolId, x.sid), isNull(L.returnedOn))).orderBy(asc(L.dueOn)).limit(300),
+        q ? x.db.select({ id: B.id, title: B.title, author: B.author, shelf: B.shelf, copies: B.copies }).from(B).where(and(eq(B.schoolId, x.sid), sql`(${B.title} || ' ' || coalesce(${B.author}, '')) ilike ${`%${q}%`}`)).limit(20) : Promise.resolve([]),
+      ]);
+      const late = out.filter((r) => r.due < x.today);
+      return { titles: tot.titles, copies: tot.copies, outNow: out.length, overdue: late.length,
+        overdueList: late.slice(0, 40).map((r) => ({ book: r.title, borrower: nameOf(r), isStaff: r.staff, due: r.due })),
+        ...(q && { found: found.map((b) => ({ title: b.title, author: b.author, shelf: b.shelf, copies: b.copies, out: out.filter((o) => o.title === b.title).length })) }) };
+    },
+  });
+
+  if (may(["admin", "hostel_manager"], "hostel")) tools.hostel = tool({
+    description: "Boarding: each hostel's rooms, beds, beds taken and free, and who sleeps in a room. Can find which room a pupil is in.",
+    inputSchema: z.object({ pupil: z.string().optional().describe("Part of a boarder's name") }),
+    execute: async ({ pupil }) => {
+      const H = s.hostels, R = s.hostelRooms, A = s.hostelAllocations; const live = and(eq(A.schoolId, x.sid), lte(A.fromDay, x.today), sql`(${A.toDay} is null or ${A.toDay} >= ${x.today})`);
+      const [rooms, boarders] = await Promise.all([
+        x.db.select({ hostel: H.name, kind: H.kind, room: R.name, beds: R.beds, id: R.id }).from(R).innerJoin(H, eq(H.id, R.hostelId)).where(eq(R.schoolId, x.sid)).orderBy(asc(H.name), asc(R.name)),
+        x.db.select({ roomId: A.roomId, first: s.students.firstName, last: s.students.lastName, cls: s.classes.name }).from(A).innerJoin(s.students, eq(s.students.id, A.studentId)).leftJoin(s.classes, eq(s.classes.id, s.students.classId)).where(live),
+      ]);
+      const hostels = new Map<string, { kind: string; rooms: number; beds: number; taken: number }>();
+      for (const r of rooms) { const h = hostels.get(r.hostel) ?? { kind: r.kind, rooms: 0, beds: 0, taken: 0 }; h.rooms++; h.beds += r.beds; h.taken += boarders.filter((b) => b.roomId === r.id).length; hostels.set(r.hostel, h); }
+      const where = new Map(rooms.map((r) => [r.id, `${r.hostel}, ${r.room}`])); const q = clean(pupil).toLowerCase();
+      return { boarders: boarders.length, hostels: [...hostels].map(([name, h]) => ({ name, ...h, free: h.beds - h.taken })),
+        rooms: rooms.slice(0, 60).map((r) => { const n = boarders.filter((b) => b.roomId === r.id); return { hostel: r.hostel, room: r.room, beds: r.beds, taken: n.length, who: n.map(nameOf) }; }),
+        ...(q && { found: boarders.filter((b) => nameOf(b).toLowerCase().includes(q)).map((b) => ({ name: nameOf(b), class: b.cls, room: where.get(b.roomId) })) }) };
+    },
+  });
+
+  if (may(["admin", "receptionist"], "transport")) tools.transport = tool({
+    description: "School buses: each route with its bus, driver, fare and how many pupils ride, buses on the road now, and which route a pupil rides. No phone numbers.",
+    inputSchema: z.object({ pupil: z.string().optional().describe("Part of a rider's name") }),
+    execute: async ({ pupil }) => {
+      const R = s.routes, V = s.vehicles, T = s.transportAllocations; const live = and(eq(T.schoolId, x.sid), lte(T.fromDay, x.today), sql`(${T.toDay} is null or ${T.toDay} >= ${x.today})`);
+      const [routes, riders, trips] = await Promise.all([
+        x.db.select({ id: R.id, name: R.name, fare: R.fare, stops: R.stops, bus: V.plate, seats: V.seats, driver: V.driverName }).from(R).leftJoin(V, eq(V.id, R.vehicleId)).where(eq(R.schoolId, x.sid)).orderBy(asc(R.name)),
+        x.db.select({ routeId: T.routeId, stop: T.stop, first: s.students.firstName, last: s.students.lastName }).from(T).innerJoin(s.students, eq(s.students.id, T.studentId)).where(live),
+        x.db.select({ route: R.name, kind: s.busTrips.kind, driver: s.busTrips.driverName, at: s.busTrips.at }).from(s.busTrips).innerJoin(R, eq(R.id, s.busTrips.routeId)).where(and(eq(s.busTrips.schoolId, x.sid), isNull(s.busTrips.endedAt))),
+      ]);
+      const q = clean(pupil).toLowerCase(); const rn = new Map(routes.map((r) => [r.id, r.name]));
+      return { routes: routes.map((r) => ({ route: r.name, bus: r.bus, seats: r.seats, driver: r.driver, fare: r.fare, stops: r.stops?.slice(0, 200), riders: riders.filter((p) => p.routeId === r.id).length })),
+        onTheRoadNow: trips.map((t) => ({ route: t.route, trip: t.kind === "dropoff" ? "taking pupils home" : "bringing pupils to school", driver: t.driver, lastSeen: t.at })),
+        ...(q && { found: riders.filter((p) => nameOf(p).toLowerCase().includes(q)).map((p) => ({ name: nameOf(p), route: rn.get(p.routeId), stop: p.stop })) }) };
+    },
+  });
+
+  if (may(["admin", "teacher"], "learning")) tools.homework = tool({
+    description: `Homework set between two dates (by due date): class, subject, due date, how many pupils handed it in and how many are still to be marked.${mineOnly(x)}`,
+    inputSchema: z.object({ from: day, to: day, className: z.string().optional() }),
+    execute: async ({ from, to, className }) => {
+      const classes = await classesNamed(x, className); if (!classes.length) return { note: "No class matches." };
+      const H = s.assignments, S = s.submissions; const ids = classes.map((c) => c.id);
+      const [rows, sizes] = await Promise.all([
+        x.db.select({ id: H.id, title: H.title, classId: H.classId, subject: s.subjects.name, due: H.dueOn, handedIn: sql<number>`count(${S.id})::int`, unmarked: sql<number>`count(${S.id}) filter (where ${S.marks} is null)::int` })
+          .from(H).leftJoin(S, eq(S.assignmentId, H.id)).leftJoin(s.subjects, eq(s.subjects.id, H.subjectId))
+          .where(and(eq(H.schoolId, x.sid), gte(H.dueOn, from), lte(H.dueOn, to), inArray(H.classId, ids))).groupBy(H.id, s.subjects.name).orderBy(asc(H.dueOn)).limit(60),
+        x.db.select({ classId: s.students.classId, n: sql<number>`count(*)::int` }).from(s.students).where(and(eq(s.students.schoolId, x.sid), eq(s.students.status, "active"), inArray(s.students.classId, ids))).groupBy(s.students.classId),
+      ]);
+      const cls = new Map(classes.map((c) => [c.id, c.name])); const size = new Map(sizes.map((r) => [r.classId, r.n]));
+      return { from, to, homework: rows.map((r) => ({ title: r.title, class: cls.get(r.classId), subject: r.subject, due: r.due, pupils: size.get(r.classId) ?? 0, handedIn: r.handedIn, notHandedIn: Math.max(0, (size.get(r.classId) ?? 0) - r.handedIn), toMark: r.unmarked })) };
+    },
+  });
+
+  if (may(STAFF, "attendance")) tools.timetable = tool({
+    description: `The class timetable: lessons with times, subject, teacher and room, for a class or a teacher, on one weekday or the whole week.${mineOnly(x)}`,
+    inputSchema: z.object({ className: z.string().optional(), teacher: z.string().optional().describe("Part of a teacher's name"), weekday: z.number().int().min(1).max(7).optional().describe("1 Monday … 7 Sunday; leave out for the whole week") }),
+    execute: async ({ className, teacher, weekday }) => {
+      const classes = await classesNamed(x, className); if (!classes.length) return { note: "No class matches." };
+      const T = s.timetable; const tq = clean(teacher);
+      const rows = await x.db.select({ classId: T.classId, day: T.day, from: T.startsAt, to: T.endsAt, subject: s.subjects.name, first: s.staff.firstName, last: s.staff.lastName, room: T.room })
+        .from(T).innerJoin(s.subjects, eq(s.subjects.id, T.subjectId)).leftJoin(s.staff, eq(s.staff.id, T.staffId))
+        .where(and(eq(T.schoolId, x.sid), inArray(T.classId, classes.map((c) => c.id)), weekday ? eq(T.day, weekday) : undefined, tq ? sql`(${s.staff.firstName} || ' ' || ${s.staff.lastName}) ilike ${`%${tq}%`}` : undefined))
+        .orderBy(asc(T.day), asc(T.startsAt)).limit(200);
+      const cls = new Map(classes.map((c) => [c.id, c.name])); const days = ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+      return { lessons: rows.map((r) => ({ class: cls.get(r.classId), day: days[r.day], from: r.from.slice(0, 5), to: r.to.slice(0, 5), subject: r.subject, teacher: r.first ? nameOf(r) : null, room: r.room })) };
+    },
+  });
+
+  if (may(["admin", "teacher"], "exams")) tools.online_exams = tool({
+    description: `Online exams: which are open, coming or closed, how many pupils wrote each, the average score, and how many written answers still need marking.${mineOnly(x)}`,
+    inputSchema: z.object({ className: z.string().optional() }),
+    execute: async ({ className }) => {
+      const classes = await classesNamed(x, className); if (!classes.length) return { note: "No class matches." };
+      const Q = s.quizzes, A = s.quizAttempts;
+      const rows = await x.db.select({ title: Q.title, classId: Q.classId, subject: s.subjects.name, opens: Q.opensOn, closes: Q.closesOn, published: Q.published,
+        wrote: sql<number>`count(${A.id}) filter (where ${A.submittedAt} is not null)::int`, avg: sql<number | null>`avg(${A.score} * 100.0 / nullif(${A.maxScore}, 0)) filter (where ${A.markedAt} is not null)::float8`,
+        toMark: sql<number>`count(${A.id}) filter (where ${A.submittedAt} is not null and ${A.markedAt} is null)::int` })
+        .from(Q).leftJoin(A, eq(A.quizId, Q.id)).leftJoin(s.subjects, eq(s.subjects.id, Q.subjectId))
+        .where(and(eq(Q.schoolId, x.sid), inArray(Q.classId, classes.map((c) => c.id)))).groupBy(Q.id, s.subjects.name).orderBy(desc(Q.opensOn)).limit(40);
+      const cls = new Map(classes.map((c) => [c.id, c.name]));
+      const state = (r: (typeof rows)[number]) => (!r.published ? "not published" : r.opens > x.today ? "coming" : r.closes < x.today ? "closed" : "open now");
+      return { exams: rows.map((r) => ({ title: r.title, class: cls.get(r.classId), subject: r.subject, opens: r.opens, closes: r.closes, state: state(r), wrote: r.wrote, averagePercent: r.avg === null ? null : Math.round(r.avg), attemptsToMark: r.toMark })) };
+    },
+  });
+
+  if (may(["admin", "accountant"], "finance")) tools.receipts = tool({
+    description: "Fee payments received between two dates, newest first: receipt number, pupil, amount, how it was paid and who took it. Can be kept to one pupil. Voided receipts are left out.",
+    inputSchema: z.object({ from: day, to: day, pupil: z.string().optional().describe("Part of the pupil's name") }),
+    execute: async ({ from, to, pupil }) => {
+      const P = s.payments; const q = clean(pupil);
+      const rows = await x.db.select({ no: P.number, amount: P.amount, method: P.method, on: P.paidOn, by: P.receivedBy, first: s.students.firstName, last: s.students.lastName })
+        .from(P).innerJoin(s.students, eq(s.students.id, P.studentId))
+        .where(and(eq(P.schoolId, x.sid), eq(P.voided, false), gte(P.paidOn, from), lte(P.paidOn, to), q ? sql`(${s.students.firstName} || ' ' || ${s.students.lastName}) ilike ${`%${q}%`}` : undefined))
+        .orderBy(desc(P.paidOn), desc(P.number)).limit(101);
+      return { from, to, count: rows.length > 100 ? "more than 100" : rows.length, total: round(rows.slice(0, 100).reduce((n, r) => n + r.amount, 0)), receipts: rows.slice(0, 100).map((r) => ({ receipt: r.no, pupil: nameOf(r), amount: r.amount, method: r.method, on: r.on, takenBy: r.by })) };
+    },
+  });
+
+  if (may(["admin", "teacher"], "welfare")) tools.behaviour = tool({
+    description: `Behaviour records between two dates: merits and concerns, with the pupil, what happened in a few words and what was done. Can be kept to one pupil.${mineOnly(x)}`,
+    inputSchema: z.object({ from: day, to: day, pupil: z.string().optional() }),
+    execute: async ({ from, to, pupil }) => {
+      const B = s.behaviour; const q = clean(pupil);
+      const rows = await x.db.select({ kind: B.kind, title: B.title, on: B.day, action: B.action, first: s.students.firstName, last: s.students.lastName, cls: s.classes.name })
+        .from(B).innerJoin(s.students, eq(s.students.id, B.studentId)).leftJoin(s.classes, eq(s.classes.id, s.students.classId))
+        .where(and(eq(B.schoolId, x.sid), gte(B.day, from), lte(B.day, to), mine(s.students.classId), q ? sql`(${s.students.firstName} || ' ' || ${s.students.lastName}) ilike ${`%${q}%`}` : undefined))
+        .orderBy(desc(B.day)).limit(60);
+      const kinds: Record<string, number> = {}; for (const r of rows) kinds[r.kind] = (kinds[r.kind] ?? 0) + 1;
+      return { from, to, byKind: kinds, records: rows.map((r) => ({ pupil: nameOf(r), class: r.cls, kind: r.kind, what: r.title, on: r.on, action: r.action })) };
+    },
+  });
+
+  if (may(["admin", "receptionist", "accountant", "teacher"])) tools.find_parents = tool({
+    description: `Find parents by part of their name or their child's name: the parent, their children and classes, and whether a phone number is saved (the number itself is never given).${mineOnly(x)}`,
+    inputSchema: z.object({ name: z.string().describe("Part of the parent's or the child's name") }),
+    execute: async ({ name }) => {
+      const q = clean(name); if (!q) return { note: "Give part of a name." };
+      const rows = await x.db.select({ id: s.parents.id, parent: s.parents.name, relation: s.parents.relation, phone: s.parents.phone, first: s.students.firstName, last: s.students.lastName, cls: s.classes.name })
+        .from(s.parents).innerJoin(s.students, and(eq(s.students.parentId, s.parents.id), eq(s.students.status, "active"))).leftJoin(s.classes, eq(s.classes.id, s.students.classId))
+        .where(and(eq(s.parents.schoolId, x.sid), mine(s.students.classId), sql`(${s.parents.name} || ' ' || ${s.students.firstName} || ' ' || ${s.students.lastName}) ilike ${`%${q}%`}`)).limit(60);
+      const out = new Map<string, { parent: string; relation: string; hasPhone: boolean; children: string[] }>();
+      for (const r of rows) { const p = out.get(r.id) ?? out.set(r.id, { parent: r.parent, relation: r.relation, hasPhone: !!r.phone?.trim(), children: [] }).get(r.id)!; p.children.push(`${nameOf(r)}${r.cls ? ` (${r.cls})` : ""}`); }
+      return { parents: [...out.values()].slice(0, 20) };
+    },
+  });
+
+  if (may(STAFF)) tools.notices = tool({
+    description: "Notices on the school noticeboard, newest first, with who each is for. Can search the words.",
+    inputSchema: z.object({ search: z.string().optional() }),
+    execute: async ({ search }) => {
+      const N = s.notices; const q = clean(search);
+      const rows = await x.db.select({ title: N.title, body: N.body, on: N.publishOn, audience: N.audience }).from(N)
+        .where(and(eq(N.schoolId, x.sid), lte(N.publishOn, x.today), x.role === "admin" ? undefined : ne(N.audience, "department"), q ? sql`(${N.title} || ' ' || ${N.body}) ilike ${`%${q}%`}` : undefined)).orderBy(desc(N.publishOn)).limit(15);
+      return { notices: rows.map((n) => ({ title: n.title, on: n.on, for: n.audience, text: n.body.slice(0, 400) })) };
+    },
+  });
+
+  if (may(["admin", "accountant", "receptionist"])) tools.sms_summary = tool({
+    description: "Text messages (SMS): how many the school has left, how many went out and failed this month, and texts set for later that are waiting.",
+    inputSchema: z.object({}),
+    execute: async () => {
+      const M = s.smsMessages; const month = `${x.today.slice(0, 8)}01`;
+      const [left, byStatus, waiting] = await Promise.all([smsLeft(x.db, x.sid),
+        x.db.select({ status: M.status, n: sql<number>`coalesce(sum(${M.parts}), 0)::int` }).from(M).where(and(eq(M.schoolId, x.sid), ne(M.kind, "owner"), sql`(${M.createdAt} at time zone ${x.tz})::date >= ${month}`)).groupBy(M.status),
+        x.db.select({ to: s.smsReminders.toName, at: s.smsReminders.sendAt, status: s.smsReminders.status }).from(s.smsReminders).where(and(eq(s.smsReminders.schoolId, x.sid), inArray(s.smsReminders.status, ["approved", "proposed"]))).orderBy(asc(s.smsReminders.sendAt)).limit(20)]);
+      return { smsLeft: left, thisMonthParts: Object.fromEntries(byStatus.map((r) => [r.status, r.n])), setForLater: waiting.map((w) => ({ to: w.to, at: w.at, approved: w.status === "approved" })) };
+    },
+  });
+
+  /* -------------------------------------------------- texts, only once the person approves */
+  if (may(REMIND_ROLES) && x.userId) tools.remind_by_sms = tool({
+    description: "Prepare one text message (SMS) to one parent or member of staff, to go now or at a set time. It is NOT sent: the person sees a card and must tap Approve, and can cancel it until it goes.",
+    inputSchema: z.object({ to: z.enum(["parent", "staff"]), name: z.string().describe("The person's name; for a parent, the parent's or the child's name"),
+      message: z.string().describe("The text itself, starting with the school's name, under 160 characters when possible"), sendAt: z.string().describe("When, on the school's clock, written YYYY-MM-DDTHH:MM; or now") }),
+    execute: (i) => proposeSchoolText(x.db, { sid: x.sid, userId: x.userId!, byName: x.userName ?? "AI assistant", role: x.role, tz: x.tz, country: x.country ?? null }, i),
   });
   return tools;
 }

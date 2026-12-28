@@ -32,10 +32,15 @@ function chat(prompt, tools) {
     if (r?.toolName === "pupils_at_risk") return { say: `${v.atRisk} of ${v.pupilsLookedAt} pupils may be falling behind.` };
     if (r?.toolName === "system_health") return { say: `In the last 7 days ${v.last7Days?.emails?.failed ?? 0} emails failed. ${v.notKept}` };
     if (r?.toolName === "platform_overview") return { say: `There are ${v.schools} schools with ${v.activePupils} pupils.` };
+    if (r?.toolName === "remind_by_sms" || r?.toolName === "remind_school_by_sms") return { say: v.prepared ? `I prepared a text to ${v.prepared.to} for ${v.prepared.sendsAt}. It goes once you approve it below.` : String(v.error ?? v.ask) };
     if (r?.toolName === "school_overview") return { say: `The school has **${v.pupils} pupils** in ${v.classes?.length} classes.\n- Term now: ${v.termNow?.name ?? "none"}` };
     return { say: `I looked at ${r?.toolName}.` };
   }
   const q = text(last ?? {}).toLowerCase();
+  // "text the parent of Amina Njoroge at 2027-01-05T09:00: …" or "text school greenhill at …: …"
+  const when = q.match(/ at (\d{4}-\d\d-\d\dt\d\d:\d\d|now)/)?.[1]?.toUpperCase().replace("NOW", "now");
+  if (/^text the parent of /.test(q) && names.includes("remind_by_sms")) return { call: "remind_by_sms", input: { to: "parent", name: q.match(/parent of (\w+ \w+)/)?.[1] ?? "", message: "Greenhill Academy: please remember the school fees. Thank you.", sendAt: when ?? "now" } };
+  if (/^text school /.test(q) && names.includes("remind_school_by_sms")) return { call: "remind_school_by_sms", input: { school: q.match(/text school (\w+)/)?.[1] ?? "", message: "SchoolDesk: your rent is due on the 1st.", sendAt: when ?? "now" } };
   if (/fee|owe/.test(q) && names.includes("fees_owed")) return { call: "fees_owed", input: {} };
   if (/fail|system/.test(q) && names.includes("system_health")) return { call: "system_health", input: {} };
   if (names.includes("platform_overview")) return { call: "platform_overview", input: {} };

@@ -9,6 +9,8 @@ import { joinNames, sendSms, smsFamilies, smsProspects, staffPhones } from "@/li
 import { fillSms, smsNumber } from "@/lib/sms-count";
 import { isProspectGroup, mayFollowUp, phoneKey, prospectDays, prospectsIn } from "@/lib/prospects";
 import type { Ctx } from "@/lib/core";
+import { isUuid } from "@/lib/format";
+import { cancelText } from "@/lib/reminders";
 
 export const sendSmsNow = action(async (f) => {
   const ctx = await requireSchool(guard("sms")); const { t } = ctx; const to = str(f, "to", 60); const text = str(f, "message", 700); if (text.length < 3) throw new UserError("Write the message.");
@@ -38,4 +40,12 @@ async function followUp(ctx: Ctx, f: FormData, group: string, text: string) {
 export const saveSmsAuto = action(async (f) => {
   const ctx = await requireSchool({ roles: ["admin"] }); await ctx.db.update(s.schools).set({ sms: { absence: f.get("absence") === "on", receipts: f.get("receipts") === "on", bus: f.get("bus") === "on", busStart: f.get("busStart") === "on", plans: f.get("plans") === "on" } }).where(eq(s.schools.id, ctx.sid));
   await audit(ctx, "Changed automatic SMS"); revalidatePath("/app/sms"); return { ok: "Saved." };
+});
+
+/** Cancels a text set for later through the assistant, before it goes: the person who set it, or the administrator. */
+export const cancelLaterText = action(async (f) => {
+  const ctx = await requireSchool(guard("sms")); const id = str(f, "id", 40); if (!isUuid(id)) throw new UserError("Choose a text.");
+  if (ctx.supportBy) throw new UserError("Messages can't be changed during a support visit.");
+  const r = await cancelText(ctx.db, { userId: ctx.user.id, schoolId: ctx.sid, role: ctx.role }, id); if (r.error) throw new UserError(r.error);
+  await audit(ctx, "Cancelled a text set for later"); revalidatePath("/app/sms"); return { ok: ctx.t("Cancelled. Nothing was sent.") };
 });

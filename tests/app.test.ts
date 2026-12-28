@@ -1582,7 +1582,7 @@ test("the AI: what a call costs, each school's allowance, and what each role's a
   assert.equal(AI.aiConnected("groq/openai/gpt-oss-120b"), false, "an OpenAI key doesn't reach Groq"); assert.equal(AI.keyFor("openai-direct/gpt-6-luna"), "OPENAI_API_KEY"); assert.equal(AI.keyFor("anthropic/claude-opus-5.6"), null);
   assert.ok(Math.abs(AI.costOf("openai-direct/gpt-6.2-sol", { inputTokens: 1e6, outputTokens: 1e6 }) - 12) < 1e-9); delete process.env.OPENAI_API_KEY;
   const { APICallError } = await import("ai"); const failSays = (status: number) => AI.aiFailure(new APICallError({ message: "x", url: "u", requestBodyValues: {}, statusCode: status }));
-  assert.match(failSays(429), /reached its limit/); assert.match(failSays(401), /isn't available right now/); assert.match(AI.aiFailure(new APICallError({ message: "x", url: "u", requestBodyValues: {}, statusCode: 402 }), true), /key and credit/); assert.match(failSays(500), /didn't answer/); assert.match(AI.aiFailure(new Error("x")), /didn't answer/);
+  assert.match(failSays(429), /reached its limit/); assert.match(failSays(413), /new conversation/); assert.match(failSays(401), /isn't available right now/); assert.match(AI.aiFailure(new APICallError({ message: "x", url: "u", requestBodyValues: {}, statusCode: 402 }), true), /key and credit/); assert.match(failSays(500), /didn't answer/); assert.match(AI.aiFailure(new Error("x")), /didn't answer/);
   process.env.AI_TEST_URL = prev ?? ""; if (!prev) delete process.env.AI_TEST_URL; if (wasVercel) process.env.VERCEL = wasVercel;
 
   // The tools each role gets, and that a teacher sees only their classes
@@ -1591,12 +1591,13 @@ test("the AI: what a call costs, each school's allowance, and what each role's a
   const tools = (role: string, o: object = {}) => T.staffTools({ db, sid: a.sid, role, today: "2026-06-01", tz: "UTC", has: () => true, classIds: null, ...o } as any);
   const names = (role: string, o: object = {}) => Object.keys(tools(role, o)).sort();
   const MONEY = ["expenses_summary", "fee_collection", "finance_alerts", "money_compare", "purchasing"];
-  assert.deepEqual(names("admin"), ["admissions", "attendance", "calendar", "compare_classes", "day_summary", "exam_results", "expenses_summary", "fee_collection", "fees_owed", "finance_alerts", "find_students", "inventory", "money_compare", "money_totals", "pupils_at_risk", "purchasing", "school_overview", "staff_list", "staff_report", "student_record", "teaching_materials", "things_to_check"]);
-  assert.deepEqual(names("teacher", { classIds: [c1.id] }), ["attendance", "calendar", "compare_classes", "exam_results", "find_students", "pupils_at_risk", "school_overview", "student_record", "teaching_materials"]);
-  assert.deepEqual(names("accountant"), ["calendar", ...MONEY, "fees_owed", "find_students", "inventory", "money_totals", "school_overview", "student_record"].sort());
-  assert.deepEqual(names("receptionist"), ["admissions", "calendar", "find_students", "inventory", "school_overview", "student_record"]);
+  const MORE = { admin: ["behaviour", "find_parents", "homework", "hostel", "library", "notices", "online_exams", "receipts", "sms_summary", "timetable", "transport"], teacher: ["behaviour", "find_parents", "homework", "notices", "online_exams", "timetable"], accountant: ["find_parents", "notices", "receipts", "sms_summary", "timetable"], receptionist: ["find_parents", "notices", "sms_summary", "timetable", "transport"] };
+  assert.deepEqual(names("admin"), ["admissions", "attendance", "calendar", "compare_classes", "day_summary", "exam_results", "expenses_summary", "fee_collection", "fees_owed", "finance_alerts", "find_students", "inventory", "money_compare", "money_totals", "pupils_at_risk", "purchasing", "school_overview", "staff_list", "staff_report", "student_record", "teaching_materials", "things_to_check", ...MORE.admin].sort());
+  assert.deepEqual(names("teacher", { classIds: [c1.id] }), ["attendance", "calendar", "compare_classes", "exam_results", "find_students", "pupils_at_risk", "school_overview", "student_record", "teaching_materials", ...MORE.teacher].sort());
+  assert.deepEqual(names("accountant"), ["calendar", ...MONEY, "fees_owed", "find_students", "inventory", "money_totals", "school_overview", "student_record", ...MORE.accountant].sort());
+  assert.deepEqual(names("receptionist"), ["admissions", "calendar", "find_students", "inventory", "school_overview", "student_record", ...MORE.receptionist].sort());
   assert.deepEqual(names("proprietor"), [...MONEY, "money_totals", "school_overview"].sort(), "the proprietor sees money, not pupils");
-  assert.deepEqual(names("admin", { has: (m?: string) => !m || m === "attendance" }), ["attendance", "calendar", "day_summary", "find_students", "pupils_at_risk", "school_overview", "staff_list", "staff_report", "student_record", "teaching_materials", "things_to_check"], "a part the plan lacks takes its tools away");
+  assert.deepEqual(names("admin", { has: (m?: string) => !m || m === "attendance" }), ["attendance", "calendar", "day_summary", "find_parents", "find_students", "notices", "pupils_at_risk", "school_overview", "sms_summary", "staff_list", "staff_report", "student_record", "teaching_materials", "things_to_check", "timetable"], "a part the plan lacks takes its tools away");
   const run = (t: any, input: object) => t.execute(input, { toolCallId: "1", messages: [] });
   const all = await run(tools("admin").find_students, {}); assert.deepEqual(all.pupils.map((p: any) => p.name), ["Ann One", "Ben Two"], "never another school's pupils");
   assert.equal(JSON.stringify(all).includes("phone"), false, "no phone numbers");
@@ -1672,4 +1673,44 @@ test("the AI: what a call costs, each school's allowance, and what each role's a
   assert.ok((await run(owner.system_health, {})).notKept); assert.ok(Array.isArray((await run(owner.rent_income, { from: "2026-01-01", to: "2026-12-31" })).byMonth)); assert.ok((await run(owner.commission_income, { from: "2026-01-01", to: "2026-12-31" })).byCurrency);
   const before = await AI.monthUse(db, a.sid); await AI.recordOwnerUse(db, { id: a.user.id, name: "Owner" }, "How are we doing?", "anthropic/claude-sonnet-5.6", { inputTokens: 1e6, outputTokens: 0 });
   assert.deepEqual(await AI.ownerMonthUse(db), { cost: 2, n: 1 }); assert.deepEqual(await AI.monthUse(db, a.sid), before, "the owner's questions are not on any school's allowance");
+});
+
+test("texts set for later through the AI: prepared, approved only by the one who set it, sent once at its time, and cancelled before", async () => {
+  const R = await import("../src/lib/reminders"); const T = await import("../src/lib/ai-tools"); const P = await import("../src/lib/ai-platform"); const { and } = await import("drizzle-orm");
+  const { db, s, eq, a, b } = await world("remone", "remtwo");
+  // The clock: a time on the school's clock, and back
+  assert.equal(R.clockToDate("2026-12-30T08:00", "Africa/Lusaka")!.toISOString(), "2026-12-30T06:00:00.000Z"); assert.equal(R.clockToDate("2026-12-30 08:00", "UTC")!.toISOString(), "2026-12-30T08:00:00.000Z");
+  assert.equal(R.clockToDate("tomorrow", "UTC"), null); assert.equal(R.onClock(new Date("2026-12-30T06:00:00Z"), "Africa/Lusaka"), "Wednesday 2026-12-30 08:00");
+  const ps = await db.insert(s.parents).values([{ schoolId: a.sid, name: "Mary Banda", phone: "+260971234567" }, { schoolId: a.sid, name: "Mary Phiri", phone: "0961234567" }, { schoolId: a.sid, name: "Nora None" }]).returning();
+  await db.insert(s.students).values(ps.map((p, i) => ({ schoolId: a.sid, firstName: ["Abel", "Bwalya", "Chola"][i], lastName: "Kid", admissionNo: `R${i}`, parentId: p.id })));
+  const tools = (role: string, o: object = {}) => T.staffTools({ db, sid: a.sid, role, today: "2026-06-01", tz: "UTC", has: () => true, classIds: null, userId: a.user.id, userName: "Grace", country: "Zambia", ...o } as any);
+  const run = (x: any, input: object) => x.execute(input, { toolCallId: "1", messages: [] });
+  for (const r of ["admin", "accountant", "receptionist"]) assert.ok(tools(r).remind_by_sms, r); for (const r of ["teacher", "proprietor", "librarian"]) assert.ok(!tools(r).remind_by_sms, `${r} can't text`);
+  const later = new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 16); const text = (name: string, sendAt = later) => run(tools("admin").remind_by_sms, { to: "parent", name, message: "remone: fees are due on Friday.", sendAt });
+  assert.equal((await text("Mary")).choices.length, 2, "two Marys: the AI asks which"); assert.match((await text("Nora")).error, /no phone number/);
+  assert.match((await text("Banda", "2020-01-01T08:00")).error, /already passed/); assert.match((await text("Banda", "next week")).error, /YYYY-MM-DD/);
+  const one = await text("Abel"); assert.equal(one.prepared.to, "Mary Banda", "found by the child's name"); assert.equal(one.prepared.phoneEnds, "…567"); assert.ok(!JSON.stringify(one).includes("971234567"), "the AI never gets the number");
+  const id = one.prepared.id; const me = { userId: a.user.id, schoolId: a.sid, role: "admin" };
+  await db.update(s.smsReminders).set({ sendAt: new Date(Date.now() - 1000) }).where(eq(s.smsReminders.id, id)); assert.equal(await R.sendDueTexts(db), 0, "nothing goes before it is approved");
+  assert.ok((await R.approveText(db, { ...me, userId: b.user.id }, id)).error, "only the one who set it approves it"); assert.ok((await R.approveText(db, { ...me, schoolId: b.sid }, id)).error, "not from another school");
+  assert.ok((await R.approveText(db, { ...me, role: "teacher" }, id)).error, "nor once they can't use SMS"); assert.match((await R.approveText(db, me, id)).error!, /Not enough SMS/);
+  await db.insert(s.designPurchases).values({ schoolId: a.sid, item: "sms-200", amount: 70, currency: "ZMW", method: "mobile", reference: "x", status: "approved", decidedAt: new Date() });
+  assert.equal((await R.approveText(db, me, id)).status, "sent", "due already: it goes at once");
+  const sent = await db.select().from(s.smsMessages).where(eq(s.smsMessages.ref, `text:${id}`)); assert.equal(sent.length, 1); assert.equal(sent[0].to, "+260971234567"); assert.equal(sent[0].kind, "later"); assert.equal(sent[0].userName, "Grace");
+  assert.equal(await R.sendDueTexts(db), 0); assert.equal((await R.approveText(db, me, id)).status, "sent", "approving again sends nothing more");
+  // One for later waits, can be cancelled, and then never goes
+  const two = (await run(tools("accountant").remind_by_sms, { to: "parent", name: "Phiri", message: "remone: thank you.", sendAt: later })).prepared;
+  const acc = { userId: a.user.id, schoolId: a.sid, role: "accountant" }; assert.equal((await R.approveText(db, acc, two.id)).status, "approved");
+  assert.deepEqual((await R.waitingTexts(db, a.sid)).map((r) => r.toPhone), ["+260961234567"]); assert.equal(await R.sendDueTexts(db), 0, "not yet");
+  assert.ok((await R.cancelText(db, { userId: b.user.id, schoolId: a.sid, role: "accountant" }, two.id)).error, "someone else's, not an administrator");
+  assert.equal((await R.cancelText(db, { userId: b.user.id, schoolId: a.sid, role: "admin" }, two.id)).status, "cancelled", "the administrator can");
+  await db.update(s.smsReminders).set({ sendAt: new Date(Date.now() - 1000) }).where(eq(s.smsReminders.id, two.id)); assert.equal(await R.sendDueTexts(db), 0); assert.equal((await R.waitingTexts(db, a.sid)).length, 0);
+  // The owner texts a school, from the owner's wallet
+  await db.update(s.schools).set({ phone: "+260955555555" }).where(eq(s.schools.id, b.sid));
+  const owner = P.platformTools(db, { graceDays: 5, currency: "USD" } as any, "2026-06-01", { id: a.user.id, name: "Owner" });
+  const o = (await run(owner.remind_school_by_sms, { school: "remtwo", message: "Your rent is due.", sendAt: later })).prepared; assert.equal(o.to, "remtwo");
+  const boss = { userId: a.user.id, schoolId: null, role: "owner" }; assert.equal((await R.approveText(db, boss, o.id)).status, "approved");
+  assert.ok((await R.approveText(db, me, o.id)).error, "a school can't approve the owner's text");
+  await db.update(s.smsReminders).set({ sendAt: new Date(Date.now() - 1000) }).where(eq(s.smsReminders.id, o.id)); assert.equal(await R.sendDueTexts(db), 1);
+  const [om] = await db.select().from(s.smsMessages).where(and(eq(s.smsMessages.schoolId, b.sid), eq(s.smsMessages.kind, "owner"))); assert.equal(om.to, "+260955555555");
 });

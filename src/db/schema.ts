@@ -714,6 +714,17 @@ export const smsMessages = pgTable("sms_messages", {
   status: text("status").notNull(), // queued | sent | failed | practice
   outsideId: text("outside_id"), error: text("error"), userName: text("user_name"),
 }, (t) => [index("sms_school_idx").on(t.schoolId, t.createdAt), index("sms_ref_idx").on(t.schoolId, t.ref)]);
+/** A text set for later through the AI assistant. Nothing goes until the person who set it approves it; then it goes once, at send_at.
+    No school: the platform owner's text to a school. lib/reminders.ts */
+export const smsReminders = pgTable("sms_reminders", {
+  id: id(), createdAt: createdAt(), schoolId: uuid("school_id").references(() => schools.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }), byName: text("by_name").notNull(),
+  toKind: text("to_kind").notNull(), // parent | staff | school
+  toId: uuid("to_id"), toName: text("to_name").notNull(), toPhone: text("to_phone").notNull(),
+  body: text("body").notNull(), sendAt: timestamp("send_at", { withTimezone: true }).notNull(),
+  status: text("status").notNull().default("proposed"), // proposed | approved | sending | sent | cancelled | failed
+  approvedAt: timestamp("approved_at", { withTimezone: true }), doneAt: timestamp("done_at", { withTimezone: true }), error: text("error"),
+}, (t) => [index("sms_reminders_due_idx").on(t.status, t.sendAt), index("sms_reminders_school_idx").on(t.schoolId, t.createdAt)]);
 /** Each time someone used the AI: what was asked, by whom, and what it cost (US dollars, worked out from the words in and out). */
 export const aiUses = pgTable("ai_uses", {
   id: id(), createdAt: createdAt(), schoolId: uuid("school_id").references(() => schools.id, { onDelete: "cascade" }), // none for the platform owner's own questions

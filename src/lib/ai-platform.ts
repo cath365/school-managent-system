@@ -8,7 +8,8 @@ import { z } from "zod";
 import { and, desc, eq, gte, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { s, type DB } from "@/db";
 import { STATE_LABEL, allSchools } from "./schools";
-import { currencies, readFilters, summary, bySchool as commissionBySchool } from "./revenue";
+import { ZONE, currencies, readFilters, summary, bySchool as commissionBySchool } from "./revenue";
+import { onClock, proposeOwnerText } from "./reminders";
 import { KINDS, lastRuns, openCounts } from "./reconcile";
 
 type Platform = { graceDays: number; currency: string };
@@ -18,9 +19,14 @@ const ymd = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : 
 const cnt = sql<number>`count(*)::int`;
 const monthStart = (now = new Date()) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
 
-export function platformTools(db: DB, platform: Platform, today: string): ToolSet {
+export function platformTools(db: DB, platform: Platform, today: string, owner?: { id: string; name: string }): ToolSet {
   const schools = () => allSchools(db, platform.graceDays);
   return {
+    ...(owner && { remind_school_by_sms: tool({
+      description: "Prepare one text message (SMS) from you to one school's phone, to go now or at a set time. It is NOT sent: the owner sees a card and must tap Approve, and can cancel it until it goes. Paid from the owner's Zambox wallet.",
+      inputSchema: z.object({ school: z.string().describe("Part of the school's name"), message: z.string().describe("The text itself, under 160 characters when possible"), sendAt: z.string().describe("When, on the Lusaka clock, written YYYY-MM-DDTHH:MM; or now") }),
+      execute: (i) => proposeOwnerText(db, { userId: owner.id, byName: owner.name, tz: ZONE }, i),
+    }) }),
     platform_overview: tool({
       description: "The platform at a glance: schools by where their subscription stands (free trial, paying, payment due, ended, paused), active pupils on the platform, paying schools by plan, schools that joined each month for the last 12 months, trials and paid time ending in the next 14 days, and schools nobody has signed in to for 14 days.",
       inputSchema: z.object({}),
@@ -117,13 +123,13 @@ export function platformTools(db: DB, platform: Platform, today: string): ToolSe
 
 /** Plans and schools in a few lines, for the owner's assistant to start from. */
 export const ownerBrief = (platform: { name: string; currency: string }, today: string) => [
-  `You work for ${platform.name}, a school management system that schools rent. You are helping the platform owner. Today is ${today}. Rent is mostly in ${platform.currency}.`,
+  `You work for ${platform.name}, a school management system that schools rent. You are helping the platform owner. Today is ${today}; the time in Lusaka now is ${onClock(new Date(), ZONE)}. Rent is mostly in ${platform.currency}.`,
   "Write in English, in plain words, with short paragraphs and simple lists that start with \"- \". Do not use tables or ** marks.",
   "Use the tools before answering about schools, subscriptions, money or how the system is running, and say in plain words what each number comes from, never a tool's own name. Never make up names or numbers. If no tool can tell you something, say so and say which page of the owner's control panel (under /platform) shows it.",
-  "You only see schools as accounts: never pupils, parents or staff. You can't change anything, approve payments or send messages: the owner does that in the control panel. Advice on a decision is advice: give the facts and leave the decision to the owner.",
+  "You only see schools as accounts: never pupils, parents or staff. You can't change anything or approve payments. To text a school, prepare it with remind_school_by_sms: it goes only once the owner taps Approve on the card, so never say a text was sent. Advice on a decision is advice: give the facts and leave the decision to the owner.",
   "Money in different currencies is never added together.",
 ].join("\n");
 
 export const PLATFORM_TOOL_LABELS: Record<string, string> = {
-  platform_overview: "the schools and subscriptions", rent_income: "rent received", commission_income: "commission", school_lookup: "a school's account", system_health: "how the system is running",
+  remind_school_by_sms: "a text to prepare", platform_overview: "the schools and subscriptions", rent_income: "rent received", commission_income: "commission", school_lookup: "a school's account", system_health: "how the system is running",
 };

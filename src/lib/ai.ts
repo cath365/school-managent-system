@@ -71,6 +71,7 @@ export function aiFailure(e: unknown, owner = false) {
   const last = RetryError.isInstance(e) ? e.lastError : e;
   // Groq's errors are APICallErrors; the gateway's have their own kinds (GatewayRateLimitError and so on), each with the HTTP status
   const status = APICallError.isInstance(last) ? last.statusCode : typeof last === "object" && last && "statusCode" in last ? Number((last as { statusCode: unknown }).statusCode) : undefined;
+  if (status === 413) return "That was too much for the AI at once. Start a new conversation and ask again, a little shorter."; // Groq: one request above its words a minute
   if (status === 429) return "The AI has reached its limit for now. Please try again in a few minutes, or tomorrow if today's limit is used.";
   // 401/403: a wrong key; 402: no credit left. Schools are just told to try later; the owner is told what to check.
   if (status === 401 || status === 402 || status === 403) return owner ? "The AI service turned the request down: check the chosen model's key and credit in Settings → AI assistant." : "The assistant isn't available right now. Please try again later.";

@@ -28,3 +28,8 @@
 .ai-draft label.check { align-items: flex-start; }
 @media (prefers-reduced-motion: reduce) { .ai-wait { animation: none; } }
 .ai-why:empty { display: none; }
+
+.ai-text-card { border: 1px solid var(--brand); border-radius: 12px; padding: .7rem .9rem; margin: .5rem 0; display: grid; gap: .45rem; background: var(--brand-soft); }
+.ai-text-card dl { display: grid; grid-template-columns: auto 1fr; gap: .15rem .7rem; margin: 0; font-size: .9rem; } .ai-text-card dt { color: var(--muted); } .ai-text-card dd { margin: 0; }
+.ai-text-body { margin: 0; padding: .55rem .7rem; border-radius: 10px; background: var(--card); white-space: pre-wrap; }
+.ai-text-card .bad { color: var(--bad, #b42318); }
