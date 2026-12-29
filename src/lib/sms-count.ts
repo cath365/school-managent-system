@@ -16,3 +16,15 @@ const START: Record<string, number[]> = { ZMW: [70, 300, 1250], USD: [4, 15, 60]
 export const smsPrices = (raw: Record<string, number> | null | undefined, currency: string) => Object.fromEntries(SMS_PACKS.map((n, i) => [n, typeof raw?.[n] === "number" && raw[n] >= 0 ? raw[n] : (START[currency] ?? START.ZMW)[i]])) as Record<number, number>;
 /** Fills {parent}, {child}, {balance} and {school}. */
 export const fillSms = (text: string, v: Record<string, string>) => text.replace(/\{(\w+)\}/g, (m, k: string) => (Object.hasOwn(v, k) ? v[k] : m));
+
+const TITLES = new Set("mr mrs ms miss mister mistress madam madame sir dr doctor prof professor pastor rev reverend bishop father fr hon honourable eng engineer chief bwana bw bi mme mlle m".split(" "));
+const KIN = new Set("mama baba bana ba bashi tata taata mum dad mother aunt auntie uncle sister brother".split(" "));
+/** How a text greets someone, from the name they gave: "Grace" for Grace Mwale, "Mr Banda" for Mr Joseph Banda, "Mama Chipo" for Mama Chipo Banda. A couple, or a name that starts with an initial, stays as written. */
+export function callName(name: string | null | undefined) {
+  const w = (name ?? "").trim().split(/\s+/).filter(Boolean); if (w.length < 2) return w[0] ?? "";
+  const plain = (x: string) => x.toLowerCase().replace(/[.,]/g, "");
+  if (w.some((x) => /^(&|and|et|na)$/i.test(x))) return w.join(" ");
+  if (KIN.has(plain(w[0]))) return `${w[0]} ${w[1]}`;
+  if (TITLES.has(plain(w[0]))) return `${w[0]} ${w.at(-1)}`;
+  return /^\p{L}\.?$/u.test(w[0]) ? w.join(" ") : w[0];
+}

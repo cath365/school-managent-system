@@ -1715,3 +1715,9 @@ test("texts set for later through the AI: prepared, approved only by the one who
   await db.update(s.smsReminders).set({ sendAt: new Date(Date.now() - 1000) }).where(eq(s.smsReminders.id, o.id)); assert.equal(await R.sendDueTexts(db), 1);
   const [om] = await db.select().from(s.smsMessages).where(and(eq(s.smsMessages.schoolId, b.sid), eq(s.smsMessages.kind, "owner"))); assert.equal(om.to, "+260955555555");
 });
+
+test("texts greet people by the name they gave, and never by a title alone", async () => {
+  const { callName, fillSms } = await import("../src/lib/sms-count");
+  for (const [typed, greeted] of [["Grace Mwale", "Grace"], ["Mr Banda", "Mr Banda"], ["Mr Joseph Banda", "Mr Banda"], ["MRS. Ruth Sakala", "MRS. Sakala"], ["Dr Phiri", "Dr Phiri"], ["Mr and Mrs Banda", "Mr and Mrs Banda"], ["Mr & Mrs Banda", "Mr & Mrs Banda"], ["Mama Chipo Banda", "Mama Chipo"], ["Bana Chipo", "Bana Chipo"], ["J. Banda", "J. Banda"], ["J Banda", "J Banda"], ["  Agnes   Mushi ", "Agnes"], ["Banda", "Banda"], ["Mr", "Mr"], ["Bridget Mrs", "Bridget"], ["", ""], [null, ""]] as const) assert.equal(callName(typed), greeted, String(typed));
+  assert.equal(fillSms("Dear {parent}, places are still open.", { parent: callName("Mr Banda") }), "Dear Mr Banda, places are still open.");
+});

@@ -30,6 +30,11 @@ await go(rec, "/app/enquiries"); ok("the enquiries now read contacted", (await r
 await go(rec, "/app/sms"); ok("so nobody is left waiting for an answer", await count(rec, "p:enquired-new") === 0); ok("they still count among everyone who enquired", await count(rec, "p:enquired") === 2);
 ok("the history names it a follow-up", (await rec.locator("table tbody tr", { hasText: "Follow-up" }).count()) === 2);
 
+// People who typed a title are greeted with their name, not "Dear Mr".
+for (const [name, phone] of [["Mr Banda", "0971000101"], ["Mrs Ruth Sakala", "0971000102"], ["Grace Mwale", "0971000103"]]) { await go(rec, "/app/enquiries/new"); await rec.fill("[name=name]", name); await rec.fill("[name=phone]", phone); await rec.fill("[name=message]", "Is there a place in Grade 1?"); await rec.locator("main form button.primary").click(); await rec.waitForURL((u) => !u.pathname.endsWith("/new")); }
+await go(rec, "/app/sms?to=p:enquired-new"); await rec.getByRole("button", { name: "Places still available" }).click(); b0 = (await sent()).length; await send(rec); await wait(b0 + 3); got = (await sent()).slice(b0).map((m) => JSON.stringify(m));
+ok("a title keeps the name after it", got.length === 3 && ["Dear Mr Banda,", "Dear Mrs Sakala,", "Dear Grace,"].every((x) => got.some((m) => m.includes(x))), got.join(" "));
+
 // Applicants, from the applications list: one parent who also enquired, texted once with the child's name.
 await go(rec, "/app/applications"); await rec.getByRole("link", { name: "Text them" }).click(); await rec.waitForURL(/to=p:applied/); await rec.waitForLoadState("networkidle");
 ok("one applicant is waiting", await count(rec, "p:applied") === 1); ok("no marking for applicants", await rec.locator("input[name=mark]").count() === 0);

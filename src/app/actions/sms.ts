@@ -6,7 +6,7 @@ import { UserError, action, audit, requireSchool, str } from "@/lib/core";
 import { fmtMoney } from "@/lib/format";
 import { guard } from "@/lib/nav";
 import { joinNames, sendSms, smsFamilies, smsProspects, staffPhones } from "@/lib/sms";
-import { fillSms, smsNumber } from "@/lib/sms-count";
+import { callName, fillSms, smsNumber } from "@/lib/sms-count";
 import { isProspectGroup, mayFollowUp, phoneKey, prospectDays, prospectsIn } from "@/lib/prospects";
 import type { Ctx } from "@/lib/core";
 import { isUuid } from "@/lib/format";
@@ -18,7 +18,7 @@ export const sendSmsNow = action(async (f) => {
   if (to.startsWith("p:")) return followUp(ctx, f, to.slice(2), text);
   const head = `${ctx.school.name}: `; const money = (n: number) => fmtMoney(n, ctx.school.currency);
   const list = to === "staff" ? (await staffPhones(ctx)).map((p) => ({ to: p.phone, body: head + fillSms(text, { parent: p.name, child: "", balance: "", school: ctx.school.name }), kind: "manual" }))
-    : (await smsFamilies(ctx)).filter((p) => to === "parents" || (to === "owing" ? p.balance > 0.004 : to.startsWith("class:") && p.classes.has(to.slice(6)))).map((p) => ({ to: p.phone, kind: to === "owing" ? "reminder" : "manual", body: head + fillSms(text, { parent: p.name.split(" ")[0], child: joinNames(p.children, t("and")), balance: money(p.balance), school: ctx.school.name }) }));
+    : (await smsFamilies(ctx)).filter((p) => to === "parents" || (to === "owing" ? p.balance > 0.004 : to.startsWith("class:") && p.classes.has(to.slice(6)))).map((p) => ({ to: p.phone, kind: to === "owing" ? "reminder" : "manual", body: head + fillSms(text, { parent: callName(p.name), child: joinNames(p.children, t("and")), balance: money(p.balance), school: ctx.school.name }) }));
   if (!list.length) throw new UserError("Nobody is in this group.");
   const n = await sendSms(ctx.db, ctx.school, list, ctx.user.name); await audit(ctx, "Sent SMS", `${n} messages`); revalidatePath("/app/sms");
   return { ok: `${n} ${t(n === 1 ? "message is on its way." : "messages are on their way.")}` };
@@ -28,7 +28,7 @@ async function followUp(ctx: Ctx, f: FormData, group: string, text: string) {
   const { t } = ctx; if (!isProspectGroup(group) || !mayFollowUp(ctx)) throw new UserError("Nobody is in this group.");
   const all = await smsProspects(ctx); const people = prospectsIn(all, group, prospectDays(f.get("since"))); if (!people.length) throw new UserError("Nobody is in this group.");
   const head = `${ctx.school.name}: `;
-  const list = people.map((p) => ({ to: p.phone, kind: "followup", body: head + fillSms(text, { parent: p.name.trim().split(/\s+/)[0] ?? "", child: p.child || t("your child"), balance: "", school: ctx.school.name }) }));
+  const list = people.map((p) => ({ to: p.phone, kind: "followup", body: head + fillSms(text, { parent: callName(p.name), child: p.child || t("your child"), balance: "", school: ctx.school.name }) }));
   const n = await sendSms(ctx.db, ctx.school, list, ctx.user.name);
   // Every enquiry not answered yet from a phone that was texted, also an older one from the same phone.
   const texted = new Set(people.filter((p) => smsNumber(p.phone, ctx.school.country)).map((p) => phoneKey(p.phone)));
