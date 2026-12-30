@@ -56,8 +56,16 @@ The page shows each tracker's last position, so the school can see the box is se
 
 Without a routing service, "about N minutes" is the straight line plus 30%, at the bus's speed. With one, it is worked out along the real roads, about once a minute a trip, and the page says "by road". Set one of these in Vercel:
 
-- `MAPBOX_TOKEN`: Mapbox's Matrix API. Free up to a monthly number of answers, then paid. Make the token at mapbox.com.
+- `MAPBOX_TOKEN`: Mapbox. The only one that knows the **traffic**: live and usual, and Zambia is on its list. Tried on real roads in Lusaka, Kitwe and Ndola on 30 December 2026: the times follow the traffic, but it doesn't say which stretch is slow, so there the map has no traffic colours and a way says "+3 min more than usual" instead. Free up to 100,000 ways a month, then $2 for each 1,000 (December 2026). One bus asks about 80 times an hour. Make the token at mapbox.com.
 - `ROUTING_URL`: any OSRM server, for example your own on the relay server. `https://router.project-osrm.org` works for trying it out, but it is a demo and must not carry a live school.
+
+## The best way for the driver
+
+**Drive the bus** puts the stops in the fastest order when the trip starts. In the morning the way ends at the school, in the afternoon it starts there: set the place once under **Pick-up points → Where the school is**. With `MAPBOX_TOKEN` the driver sees slow traffic on the map and up to three ways to the next stop; the way is drawn again every minute from where the bus is. A stop is ticked off when the bus stands within 60 metres of it, or by the driver. With `ROUTING_URL` it is the same without traffic. With neither, the way is straight lines, and **Guide me in Google Maps** opens the next stop there, with Google's own traffic.
+
+Google's own routes can't be drawn on these maps: its terms allow them only on a Google map.
+
+Test: `node tests/routing-stub.mjs 54511 ways`, then start the app with `MAPBOX_TOKEN=test MAPBOX_TEST_URL=http://127.0.0.1:54511` on fresh demo data, and run `node tests/route.mjs <url>`.
 
 ## Satellite maps
 

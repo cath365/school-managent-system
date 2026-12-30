@@ -6,8 +6,8 @@ import type { Ctx } from "./core";
 import { notify } from "./alerts";
 import { sendSms, smsAuto } from "./sms";
 import { translator } from "./i18n";
-import { OFF_ROAD_MS, STALE_MS, WATCH_ALL_ROLES, addToTrail, isPoint, metres, minutesAway, nearNow, type Point } from "./bus";
-import { ROADS_EVERY_MS, ROADS_FRESH_MS, roadTimes, routing } from "./routing";
+import { OFF_ROAD_MS, STALE_MS, WATCH_ALL_ROLES, addToTrail, isPoint, ROAD, metres, minutesAway, nearNow, stopsHere, type Point } from "./bus";
+import { ROADS_EVERY_MS, ROADS_FRESH_MS, roadTimes, roadWay, routing, waysTo, type Road, type Way } from "./routing";
 
 /* Where the bus is: the database side of lib/bus.ts. */
 
@@ -36,15 +36,15 @@ export async function liveFor(ctx: Ctx) {
   const trips = await openTrips(ctx.db, ctx.sid, all ? undefined : [...new Set(mine.map((m) => m.routeId))]); const now = Date.now();
   const name = new Map(ctx.children.map((c) => [c.id, c.firstName]));
   const riders = all && trips.length ? new Map((await ridersOf(ctx.db, ctx.sid, ctx.today, [...new Set(trips.map((x) => x.trip.routeId))])).map((r) => [r.id, r.name])) : new Map<string, string>();
-  const way = (trip: Trip) => (trip.plan ? { line: trip.plan.line, road: trip.plan.road, start: trip.plan.start, stops: all ? trip.plan.stops.map((p, i) => ({ id: p.id, n: i + 1, at: p.at, name: riders.get(p.id) ?? "" })) : [] } : null); // a family sees the way, not the other children
+  const way = (trip: Trip) => (trip.plan ? { line: trip.plan.line, road: trip.plan.road, jams: trip.plan.jams ?? null, start: trip.plan.start, end: trip.plan.end ?? null, stops: all ? trip.plan.stops.map((p, i) => ({ id: p.id, n: i + 1, at: p.at, done: !!trip.plan!.done?.includes(p.id), name: riders.get(p.id) ?? "" })) : [] } : null); // a family sees the way, not the other children
   return {
-    now,
+    now, mapbox: routing()?.kind === "mapbox",
     trips: trips.map(({ trip, route, plate }) => ({ id: trip.id, routeId: trip.routeId, route, plate, kind: trip.kind, source: trip.source, plan: way(trip), driver: trip.driverName, lat: trip.lat, lng: trip.lng, speed: trip.speed, at: trip.at?.getTime() ?? null, stale: !trip.at || now - trip.at.getTime() > STALE_MS, trail: trip.trail })),
     spots: mine.map((m) => {
       const trip = trips.find((x) => x.trip.routeId === m.routeId)?.trip; const here = m.lat !== null && m.lng !== null; const bus = trip && trip.lat !== null && trip.lng !== null ? { lat: trip.lat, lng: trip.lng } : null;
       const away = here && bus ? metres(bus, { lat: m.lat!, lng: m.lng! }) : null; const road = trip && bus && here ? byRoad(trip, m.id, now, away) : null;
       const order = trip?.plan?.stops.findIndex((p) => p.id === m.id) ?? -1;
-      return { id: m.id, child: name.get(m.studentId) ?? "", routeId: m.routeId, lat: m.lat, lng: m.lng, road: !!road, stop: order >= 0 ? { n: order + 1, of: trip!.plan!.stops.length } : null, metres: road ? road.m : away === null ? null : Math.round(away), minutes: road ? road.min : away === null ? null : minutesAway(away, trip?.speed) };
+      return { id: m.id, passed: !!trip?.plan?.done?.includes(m.id), child: name.get(m.studentId) ?? "", routeId: m.routeId, lat: m.lat, lng: m.lng, road: !!road, stop: order >= 0 ? { n: order + 1, of: trip!.plan!.stops.length } : null, metres: road ? road.m : away === null ? null : Math.round(away), minutes: road ? road.min : away === null ? null : minutesAway(away, trip?.speed) };
     }),
   };
 }
@@ -78,7 +78,8 @@ export async function recordPosition(ctx: Ctx, tripId: string, p: Fix) {
 export async function moveBus(db: DB, sid: string, day: string, trip: Trip, p: Fix, more: Partial<Trip> = {}) {
   const riders = await ridersOf(db, sid, day, [trip.routeId]);
   const near = nearNow(p, riders, trip.told);
-  await db.update(s.busTrips).set({ lat: p.lat, lng: p.lng, accuracy: p.accuracy, speed: p.speed, at: new Date(), trail: addToTrail(trip.trail, p), ...more, ...(near.length && { told: [...trip.told, ...near.map((n) => n.id)] }) }).where(eq(s.busTrips.id, trip.id));
+  const here = trip.plan ? stopsHere(p, trip.plan.stops, trip.plan.done ?? []) : [];
+  await db.update(s.busTrips).set({ lat: p.lat, lng: p.lng, accuracy: p.accuracy, speed: p.speed, at: new Date(), trail: addToTrail(trip.trail, p), ...(here.length && { plan: { ...trip.plan!, done: [...(trip.plan!.done ?? []), ...here] } }), ...more, ...(near.length && { told: [...trip.told, ...near.map((n) => n.id)] }) }).where(eq(s.busTrips.id, trip.id));
   if (near.length) await tellNear(db, sid, trip, near.map((n) => ({ studentId: n.studentId, name: n.name, minutes: byRoad(trip, n.id, Date.now(), n.metres)?.min ?? minutesAway(n.metres, p.speed), placeId: n.id })));
   return near.length;
 }
@@ -89,11 +90,34 @@ export async function roadsSoon(db: DB, sid: string, tripId: string, day: string
   try { after(run); } catch { await run(); } // outside a request (tests): now
 }
 
-/** By road from where the bus is to each child's pick-up point on its route, nearest first. Claimed first, so two positions don't both ask. */
+/** Seconds and metres by road from the bus to each stop on the way, through the stops before it. */
+export function roadsOf(bus: Point, stops: (Point & { id: string })[], way: Way): Record<string, Road> {
+  let sec = 0, m = 0; let at = bus;
+  return Object.fromEntries(stops.map((p, i) => { sec += way.legs[i]; m += way.dists?.[i] ?? Math.round(metres(at, p) * ROAD); at = p; return [p.id, { s: sec, m, d: Math.round(metres(bus, p)) }]; }));
+}
+const left = (trip: Pick<Trip, "plan">) => (trip.plan?.stops ?? []).filter((p) => !trip.plan!.done?.includes(p.id)).map((p) => ({ id: p.id, lat: p.at[0], lng: p.at[1] }));
+
+/** What the driver needs now: the way from the bus through the stops that are left, the minutes to each, and (when asked) the ways to the next stop to choose from. */
+export async function driverWay(ctx: Ctx, tripId: string, choices: boolean) {
+  const mine = await myTrip(ctx); if (!mine || mine.id !== tripId) return null;
+  if (routing()) await refreshRoads(ctx.db, ctx.sid, tripId, ctx.today).catch((e) => console.error("road times", e));
+  const trip = (await myTrip(ctx)) ?? mine; const plan = trip.plan; const bus = trip.lat !== null && trip.lng !== null ? { lat: trip.lat, lng: trip.lng } : null; const stops = left(trip);
+  const end = plan?.end ? { lat: plan.end[0], lng: plan.end[1] } : null; const next = stops[0] ?? (end ? { id: "school", ...end } : null);
+  const ways = choices && bus && next ? await waysTo(bus, next) : null;
+  return { plan: plan ? { line: plan.line, road: plan.road, jams: plan.jams ?? null, start: plan.start, end: plan.end ?? null, order: plan.stops.map((p) => p.id), done: plan.done ?? [] } : null, next, ways, minutes: Object.fromEntries(stops.map((p) => [p.id, byRoad(trip, p.id, Date.now(), bus && metres(bus, p))?.min ?? null])), service: routing()?.kind ?? null };
+}
+
+/** By road from where the bus is to each child's pick-up point on its route: along the way it will go, drawn again past the traffic of this minute; for a trip
+    without a way, straight to each, nearest first. Claimed first, so two positions don't both ask. */
 export async function refreshRoads(db: DB, sid: string, tripId: string, day: string) {
   const [trip] = await db.update(s.busTrips).set({ roadsAt: new Date() }).where(and(eq(s.busTrips.id, tripId), eq(s.busTrips.schoolId, sid), isNull(s.busTrips.endedAt),
     or(isNull(s.busTrips.roadsAt), lt(s.busTrips.roadsAt, new Date(Date.now() - ROADS_EVERY_MS))))).returning();
   if (!trip || trip.lat === null || trip.lng === null) return false; const bus = { lat: trip.lat, lng: trip.lng };
+  const stops = left(trip); const end = trip.plan?.end; const points = [bus, ...stops, ...(end ? [{ lat: end[0], lng: end[1] }] : [])]; const way = points.length > 1 ? await roadWay(points) : null;
+  if (way) return db.transaction(async (tx) => { // the bus may have reached a stop, or the driver changed the order, while the service was asked: then the next minute draws it
+    const [now] = await tx.select({ plan: s.busTrips.plan }).from(s.busTrips).where(eq(s.busTrips.id, trip.id)).for("update"); if (!now?.plan || left(now).map((p) => p.id).join() !== stops.map((p) => p.id).join()) return false;
+    const { jams: _, ...plan } = now.plan; await tx.update(s.busTrips).set({ roads: roadsOf(bus, stops, way), plan: { ...plan, line: way.line, road: true, ...(way.jams && { jams: way.jams }) } }).where(eq(s.busTrips.id, trip.id)); return true;
+  });
   const spots = (await ridersOf(db, sid, day, [trip.routeId])).flatMap((r) => (r.lat !== null && r.lng !== null ? [{ id: r.id, lat: r.lat, lng: r.lng, d: metres(bus, { lat: r.lat, lng: r.lng }) }] : [])).sort((x, y) => x.d - y.d);
   const got = await roadTimes(bus, spots); if (!got) { await db.update(s.busTrips).set({ roads: {} }).where(eq(s.busTrips.id, trip.id)); return false; } // no answer: the straight-line guess, not an old answer
   const roads = Object.fromEntries(spots.flatMap((p, i) => (got[i] ? [[p.id, { ...got[i]!, d: Math.round(p.d) }]] : [])));

@@ -22,11 +22,40 @@ export const startTrip = action(async (f) => {
   await ctx.db.update(s.busTrips).set({ endedAt: new Date() }).where(and(eq(s.busTrips.schoolId, ctx.sid), isNull(s.busTrips.endedAt), eq(s.busTrips.driverUserId, ctx.user.id))); // one trip a driver
   for (const x of open.filter((y) => !onRoad(y))) await ctx.db.update(s.busTrips).set({ endedAt: x.at ?? x.createdAt }).where(eq(s.busTrips.id, x.id)); // forgotten ones
   const [lat, lng] = [Number(str(f, "lat", 20)), Number(str(f, "lng", 20))]; const chosen = str(f, "lat", 20) && isPoint(lat, lng) ? { lat, lng } : null;
-  const start = chosen ?? (route.startLat !== null && route.startLng !== null ? { lat: route.startLat, lng: route.startLng } : null);
-  if (chosen) await ctx.db.update(s.routes).set({ startLat: chosen.lat, startLng: chosen.lng }).where(eq(s.routes.id, route.id));
+  const drop = busKind(str(f, "kind", 10)) === "dropoff"; const [home] = await ctx.db.select({ lat: s.schools.lat, lng: s.schools.lng }).from(s.schools).where(eq(s.schools.id, ctx.sid));
+  const school = drop && home && home.lat !== null && home.lng !== null ? { lat: home.lat, lng: home.lng } : null; // the afternoon trip starts at the school, once the school is on the map
+  const start = chosen ?? school ?? (route.startLat !== null && route.startLng !== null ? { lat: route.startLat, lng: route.startLng } : null);
+  if (chosen && !school) await ctx.db.update(s.routes).set({ startLat: chosen.lat, startLng: chosen.lng }).where(eq(s.routes.id, route.id));
   const [trip] = await ctx.db.insert(s.busTrips).values({ schoolId: ctx.sid, routeId: route.id, vehicleId: route.vehicleId, driverUserId: ctx.user.id, driverName: ctx.user.name, kind: busKind(str(f, "kind", 10)), ...(start && { lat: start.lat, lng: start.lng }) }).returning();
   await planTrip(ctx.db, ctx.sid, ctx.today, trip.id, start); await startedSoon(ctx.db, ctx.sid, ctx.today, trip.id, start, true);
   await audit(ctx, "Started a bus trip", route.name); done(); return { ok: "The trip has started. The families on the route are told." };
+});
+
+/** The driver ticks a stop off (nobody there, or the bus stood too far away to tell), or takes that back. */
+export const stopDone = action(async (f) => {
+  const ctx = await requireSchool({ roles: DRIVE_ROLES, module: "transport" }); const id = str(f, "trip", 40), stop = str(f, "stop", 40), undo = str(f, "undo", 2) === "1"; if (!isUuid(id)) throw new UserError("This trip has ended.");
+  await ctx.db.transaction(async (tx) => {
+    const [trip] = await tx.select().from(s.busTrips).where(and(eq(s.busTrips.id, id), eq(s.busTrips.schoolId, ctx.sid), eq(s.busTrips.driverUserId, ctx.user.id), isNull(s.busTrips.endedAt))).for("update");
+    if (!trip?.plan || !trip.plan.stops.some((p) => p.id === stop)) throw new UserError("This trip has ended.");
+    const rest = (trip.plan.done ?? []).filter((x) => x !== stop); await tx.update(s.busTrips).set({ plan: { ...trip.plan, done: undo ? rest : [...rest, stop] }, roadsAt: null }).where(eq(s.busTrips.id, trip.id)); // roadsAt: the way is drawn again now
+  });
+  done(); return { ok: undo ? "The stop is back on the way." : "The stop is done." };
+});
+
+/** The fastest order again, from where the bus is now, through the stops that are left. */
+export const orderAgain = action(async (f) => {
+  const ctx = await requireSchool({ roles: DRIVE_ROLES, module: "transport" }); const id = str(f, "trip", 40);
+  const [trip] = isUuid(id) ? await ctx.db.select().from(s.busTrips).where(and(eq(s.busTrips.id, id), eq(s.busTrips.schoolId, ctx.sid), eq(s.busTrips.driverUserId, ctx.user.id), isNull(s.busTrips.endedAt))) : [];
+  if (!trip) throw new UserError("This trip has ended."); if (trip.lat === null || trip.lng === null) throw new UserError("Wait until the phone knows where the bus is.");
+  await planTrip(ctx.db, ctx.sid, ctx.today, trip.id, { lat: trip.lat, lng: trip.lng }, true); done(); return { ok: "The stops are in the fastest order from here." };
+});
+
+/** Where the school is on the map: the morning trip ends there and the afternoon one starts there. Empty clears it. */
+export const saveSchoolPlace = action(async (f) => {
+  const ctx = await requireSchool({ roles: ["admin", "receptionist"], module: "transport" }); if (ctx.supportBy) throw new UserError("Pick-up points can't be changed during a support visit.");
+  const raw = [str(f, "lat", 20), str(f, "lng", 20)]; const clear = !raw[0] && !raw[1]; const [lat, lng] = raw.map(Number); if (!clear && !isPoint(lat, lng)) throw new UserError("Choose the place on the map.");
+  await ctx.db.update(s.schools).set(clear ? { lat: null, lng: null } : { lat, lng }).where(eq(s.schools.id, ctx.sid)); await audit(ctx, "Set where the school is on the map"); done(); revalidatePath("/app/bus/spots");
+  return { ok: clear ? "The place of the school was removed." : "The place of the school is saved." };
 });
 
 /** The trip is over: parents stop seeing the bus. The driver ends their own; the school can end any, for one left on. */

@@ -6,23 +6,45 @@ import type { TripPlan } from "@/db/schema";
 import { notify, notifyRoles } from "./alerts";
 import { sendSms, smsAuto } from "./sms";
 import { translator } from "./i18n";
-import { BUS_KINDS, WATCH_ALL_ROLES, orderStops, straightLegs, type Point } from "./bus";
-import { ridersOf } from "./bus-live";
-import { roadWay } from "./routing";
+import { BUS_KINDS, WATCH_ALL_ROLES, bestOrder, straightLegs, type Point } from "./bus";
+import { ridersOf, roadsOf } from "./bus-live";
+import { roadOrder, roadWay, type Way } from "./routing";
 
 /* The way a trip will go, and "the bus has left". The driver chooses where the trip starts on Drive the bus (kept on the route for next
-   time); a tracker's trip starts where the bus drove off. The pick-up points follow, the nearest next each time. With a routing service
-   the line follows the roads and the times are the road's; without, straight lines and a guess. */
+   time); a tracker's trip starts where the bus drove off. The pick-up points follow in the fastest order, and in
+   the morning the school. With a routing service the line follows the roads, past the traffic where it knows it; without, straight lines and a guess. */
 
-/** Works out the way and keeps it on the trip. */
-export async function planTrip(db: DB, sid: string, day: string, tripId: string, start: Point | null): Promise<TripPlan | null> {
-  const [trip] = await db.select().from(s.busTrips).where(and(eq(s.busTrips.id, tripId), eq(s.busTrips.schoolId, sid))); if (!trip) return null;
-  const spots = (await ridersOf(db, sid, day, [trip.routeId])).flatMap((r) => (r.lat !== null && r.lng !== null ? [{ id: r.id, lat: r.lat, lng: r.lng }] : []));
-  const order = orderStops(start, spots); const points: Point[] = [...(start ? [start] : []), ...order];
-  const way = points.length >= 2 ? await roadWay(points) : null; const legs = way?.legs ?? straightLegs(points);
+/** Seconds for the whole way. */
+const total = (x: Way) => x.legs.reduce((n, s) => n + s, 0);
+/** The stops in the fastest order. Straight lines give one order; the routing service, which knows the roads and the traffic, may give others: each is
+    driven on the map and the fastest wins. Children at the same gate are one stop for this. */
+export async function fastest<T extends Point>(start: Point | null, spots: T[], end: Point | null): Promise<{ order: T[]; way: Way | null }> {
+  const at = new Map<string, T[]>(); for (const p of spots) { const k = `${p.lat.toFixed(4)},${p.lng.toFixed(4)}`; at.set(k, [...(at.get(k) ?? []), p]); }
+  const places = [...at.values()].map((l) => ({ lat: l[0].lat, lng: l[0].lng, l })); const flat = (o: typeof places) => o.flatMap((p) => p.l);
+  const orders = [bestOrder(start, places, end)];
+  if (start) { const got = await roadOrder([start, ...orders[0], ...(end ? [end] : [])], !!end); if (got) { const o = got.filter((i) => i > 0 && i <= places.length).map((i) => orders[0][i - 1]); orders.push(o); if (!end) orders.push([...o].reverse()); } } // a round trip can be driven either way
+  const seen = new Set<string>(); const tries = orders.map(flat).filter((o) => { const k = o.map((p) => spots.indexOf(p)).join(); return seen.has(k) ? false : !!seen.add(k); });
+  const ways = await Promise.all(tries.map((o) => { const pts: Point[] = [...(start ? [start] : []), ...o, ...(end ? [end] : [])]; return pts.length >= 2 ? roadWay(pts) : null; }));
+  let k = 0; ways.forEach((w, i) => { if (w && (!ways[k] || total(w) < total(ways[k]!))) k = i; });
+  return { order: tries[k], way: ways[k] };
+}
+
+/** Works out the way and keeps it on the trip. With `again`, for a trip on the road: from where the bus is now, through the stops that are left. */
+export async function planTrip(db: DB, sid: string, day: string, tripId: string, from: Point | null, again = false): Promise<TripPlan | null> {
+  const [[trip], [school]] = await Promise.all([db.select().from(s.busTrips).where(and(eq(s.busTrips.id, tripId), eq(s.busTrips.schoolId, sid))), db.select({ lat: s.schools.lat, lng: s.schools.lng }).from(s.schools).where(eq(s.schools.id, sid))]); if (!trip) return null;
+  const home = school && school.lat !== null && school.lng !== null ? { lat: school.lat, lng: school.lng } : null; const drop = trip.kind === "dropoff";
+  const start = from ?? (drop ? home : null); const end = drop ? null : home; const old = again ? trip.plan : null; const done = old?.done ?? [];
+  const spots = (await ridersOf(db, sid, day, [trip.routeId])).flatMap((r) => (r.lat !== null && r.lng !== null && !done.includes(r.id) ? [{ id: r.id, lat: r.lat, lng: r.lng }] : []));
+  const { order, way } = await fastest(start, spots, end); const points: Point[] = [...(start ? [start] : []), ...order, ...(end ? [end] : [])]; const legs = way?.legs ?? straightLegs(points);
   let t = 0; const stops = order.map((p, i) => { t += (start ? legs[i] : i ? legs[i - 1] : 0) ?? 0; return { id: p.id, at: [p.lat, p.lng] as [number, number], s: t }; });
-  const plan: TripPlan = { start: start ? [start.lat, start.lng] : null, stops, line: way?.line ?? points.map((p) => [p.lat, p.lng] as [number, number]), road: !!way };
-  await db.update(s.busTrips).set({ plan }).where(eq(s.busTrips.id, trip.id)); return plan;
+  const begun = again ? old?.start ?? null : start ? [start.lat, start.lng] as [number, number] : null;
+  const make = (now: string[], was: TripPlan["stops"]): TripPlan => ({ start: begun, stops: [...was, ...stops], line: way?.line ?? points.map((p) => [p.lat, p.lng] as [number, number]), road: !!way, ...(end && { end: [end.lat, end.lng] as [number, number] }), ...(now.length && { done: now }), ...(way?.jams && { jams: way.jams }) });
+  const roads = start && way ? roadsOf(start, order, way) : null;
+  return db.transaction(async (tx) => { // a stop may have been ticked off while the service was asked
+    const [now] = await tx.select({ plan: s.busTrips.plan }).from(s.busTrips).where(eq(s.busTrips.id, trip.id)).for("update"); const ticked = again ? now?.plan?.done ?? [] : [];
+    const plan = make(ticked, (old?.stops ?? []).filter((p) => done.includes(p.id)));
+    await tx.update(s.busTrips).set({ plan, ...(roads && { roads, roadsAt: new Date() }) }).where(eq(s.busTrips.id, trip.id)); return plan;
+  });
 }
 
 /** "The bus has left", once a trip: each family on the route (when it should reach their child), and the people who watch the buses. */

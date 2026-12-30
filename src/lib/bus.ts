@@ -31,6 +31,38 @@ export function orderStops<T extends Point>(start: Point | null, spots: T[]): T[
   while (left.length) { let k = 0; if (at) { let best = Infinity; left.forEach((p, i) => { const d = metres(at!, p); if (d < best) { best = d; k = i; } }); } const [next] = left.splice(k, 1); out.push(next); at = next; }
   return out;
 }
+/** The shortest order in straight lines: the nearest next, then turned round wherever that makes the whole way shorter. The way ends at `end` when there is one. */
+export function bestOrder<T extends Point>(start: Point | null, spots: T[], end: Point | null): T[] {
+  let best = orderStops(start ?? null, spots); if (best.length < 2 || (!start && !end)) return best;
+  const long = (o: T[]) => { const w: Point[] = [...(start ? [start] : []), ...o, ...(end ? [end] : [])]; let m = 0; for (let i = 1; i < w.length; i++) m += metres(w[i - 1], w[i]); return m; };
+  let now = long(best);
+  for (let round = 0, better = true; better && round < 20; round++) { better = false;
+    for (let i = 0; i < best.length - 1; i++) for (let j = i + 1; j < best.length; j++) {
+      const flip = [...best.slice(0, i), ...best.slice(i, j + 1).reverse(), ...best.slice(j + 1)]; const m = long(flip);
+      if (m < now - 1) { best = flip; now = m; better = true; }
+    } }
+  return best;
+}
+export const AT_STOP = 60; // metres: the bus is at the pick-up point
+/** The stops of the way the bus is at now: close by, on a sure position, and not driving past at speed. */
+export function stopsHere(bus: Point & { accuracy?: number | null; speed?: number | null }, stops: { id: string; at: [number, number] }[], done: string[]) {
+  if ((bus.accuracy ?? 0) > AT_STOP || (bus.speed ?? 0) > 5) return [];
+  return stops.filter((p) => !done.includes(p.id) && metres(bus, { lat: p.at[0], lng: p.at[1] }) <= AT_STOP).map((p) => p.id);
+}
+/** Which way something faces going from a to b: 0 is north, 90 east. */
+export function bearing(a: Point, b: Point) {
+  const y = Math.sin(rad(b.lng - a.lng)) * Math.cos(rad(b.lat)), x = Math.cos(rad(a.lat)) * Math.sin(rad(b.lat)) - Math.sin(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.cos(rad(b.lng - a.lng));
+  return (Math.round((Math.atan2(y, x) * 180) / Math.PI) + 360) % 360;
+}
+/** Which way the bus faces: from where it was before to where it is, else along the way it will go. */
+export function facing(trail: [number, number][], line: [number, number][] = []) {
+  const [a, b] = trail.length > 1 ? trail.slice(-2) : line; return a && b ? bearing({ lat: a[0], lng: a[1] }, { lat: b[0], lng: b[1] }) : 0;
+}
+/** The part of a line from the point nearest to `p` on: the way after the next stop. */
+export function lineAfter(line: [number, number][], p: Point): number {
+  let k = 0, best = Infinity; line.forEach(([lat, lng], i) => { const m = metres(p, { lat, lng }); if (m < best - 1) { best = m; k = i; } }); return k;
+}
+
 /** Seconds to each point along the way, guessed from straight lines (roads 1.3 times longer, at 25 km/h). */
 export const straightLegs = (points: Point[]) => points.slice(1).map((p, i) => Math.round((metres(points[i], p) * ROAD) / SLOW));
 
@@ -56,7 +88,7 @@ export const kindAt = (hour: number): BusKind => (hour < 12 ? "pickup" : "dropof
 /** The words the bus screens show, in the reader's language. */
 export const busWords = (t: (x: string) => string) => ({
   pickup: t(BUS_KINDS.pickup), dropoff: t(BUS_KINDS.dropoff), map: t("Map of the bus"), mapView: t("Map"), satellite: t("Satellite"), byRoad: t("by road"), tracker: t("GPS tracker"), min: t("min"), start: t("Start"), went: t("Where the bus went"), willGo: t("The way it will go"), stopOf: t("Stop {n} of {of} on the way"),
-  route: t("Route"), trip: t("Trip"), startHere: t("Where the trip starts"), startHint: t("Tap the map where the bus starts, or use where this phone is. The route keeps it for next time."), startNew: t("A new place to start, kept for next time."), startSaved: t("Where this route started last time."), startNone: t("No place yet: the way starts at the first pick-up point."),
+  route: t("Route"), trip: t("Trip"), startHere: t("Where the trip starts"), startHint: t("Tap the map where the bus starts, or use where this phone is. The route keeps it for next time."), startNew: t("A new place to start, kept for next time."), startSaved: t("Where this route started last time."), startSchool: t("The afternoon trip starts at the school."), startOther: t("Another place to start, for this trip only."), startNone: t("No place yet: the way starts at the first pick-up point."),
   toldOnStart: t("When you start, every family on the route is told the bus has left, and about when it reaches their child."), startTrip: t("Start the trip"), spot: t("pick-up point"), driver: t("Driver"), seen: t("Seen"), justNow: t("just now"), minAgo: t("min ago"),
   waiting: t("Waiting for the first position from the driver's phone."), none: t("No bus is on the road now. The bus shows here while the driver shares it."), offline: t("The newest position can't be fetched. Check the internet connection."),
   noSpot: t("No pick-up point on the map yet, so you can't be told when the bus is near."), notOn: t("The bus isn't on the road now."), about: t("The bus is about"), minutes: t("minutes away"),
@@ -66,5 +98,9 @@ export const busWords = (t: (x: string) => string) => ({
   keepOpen: t("Keep this page open with the screen on while you drive. If you close it or lock the phone, parents stop seeing the bus."), accuracy: t("Accurate to about"),
   end: t("End the trip"), endSure: t("End the trip? Parents stop seeing the bus."), riders: t("Children on this route"), ridersHint: t("At a child's pick-up point, press the button to save it, so the family is told when the bus is near."),
   noSpotYet: t("No pick-up point yet"), spotSet: t("Pick-up point saved"), saveHere: t("Save this spot as the pick-up point"), moveSure: t("This child already has a pick-up point. Move it to where the bus is now?"),
+  next: t("Next stop"), toSchool: t("To the school"), school: t("School"), allDone: t("Every stop is done."), fastest: t("Fastest now"), otherWay: t("Another way"), via: t("via"), usual: t("more than usual because of traffic"),
+  traffic0: t("Light traffic"), traffic1: t("Some traffic"), traffic2: t("Heavy traffic"), slow: t("Slow"), heavy: t("Heavy"), standing: t("Standing still"), 
+  noRoads: t("The way is shown as straight lines, without roads or traffic. Open the next stop in Google Maps to be guided."), gmaps: t("Guide me in Google Maps"), gmapsHint: t("While Google Maps is on the screen, parents may stop seeing the bus move, unless the bus has a GPS tracker. Come back to this page at the stop."),
+  stopDone: t("Done, next stop"), stopUndo: t("Not done yet"), done: t("Done"), again: t("Find the best order again"), signs: t("Road signs and the police always come before the map. Look at the phone only when the bus is standing."), passed: t("The bus has been at this stop."),
   tap: t("Tap the map where the bus picks the child up, or use where this phone is now."), useHere: t("Use where I am now"), save: t("Save the pick-up point"), remove: t("Remove"), removeSure: t("Remove this pick-up point?"),
 });

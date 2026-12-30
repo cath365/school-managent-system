@@ -68,6 +68,7 @@ export const schools = pgTable("schools", {
   aiLimit: numeric("ai_limit", { precision: 10, scale: 2, mode: "number" }), // this school's monthly AI allowance in US dollars, when the owner set one; else the platform's: lib/ai.ts
   site: jsonb("site").$type<Record<string, unknown>>().notNull().default({}), // the school's own website: lib/site.ts
   emailParents: boolean("email_parents").notNull().default(true), // news about their children
+  lat: doublePrecision("lat"), lng: doublePrecision("lng"), // where the school is on the map: the morning bus ends there, the afternoon one starts there
   trialEndsAt: timestamp("trial_ends_at", { withTimezone: true }).notNull(),
   paidUntil: timestamp("paid_until", { withTimezone: true }),
   planId: uuid("plan_id").references(() => plans.id, { onDelete: "set null" }),
@@ -628,7 +629,14 @@ export const transportAllocations = pgTable("transport_allocations", {
 }, bySchool("transport_allocations"));
 /** A bus on the road: the driver's phone sends where it is, parents and the school watch it. lib/bus.ts */
 /** The way a trip will go: where it started, the pick-up points in order with about how many seconds from the start, and the line to draw. */
-export type TripPlan = { start: [number, number] | null; stops: { id: string; at: [number, number]; s: number }[]; line: [number, number][]; road: boolean };
+export type TripPlan = {
+  start: [number, number] | null; stops: { id: string; at: [number, number]; s: number }[]; line: [number, number][]; road: boolean;
+  end?: [number, number]; // the school, on the morning trip
+  done?: string[]; // the stops the bus has been to, or the driver ticked off
+  jams?: Jam[]; // slow traffic on the line, when the routing service knows it
+};
+/** Slow traffic on a line: how bad (1 slow, 2 heavy, 3 standing), and from which point of the line to which. */
+export type Jam = [level: number, from: number, to: number];
 export const busTrips = pgTable("bus_trips", {
   ...base(), routeId: uuid("route_id").notNull().references(() => routes.id, { onDelete: "cascade" }),
   vehicleId: uuid("vehicle_id").references(() => vehicles.id, { onDelete: "set null" }),

@@ -1466,6 +1466,56 @@ test("GPS trackers and road times: what a tracker sends, trips that start and en
   } finally { delete process.env.ROUTING_URL; srv.close(); }
 });
 
+test("the best way: the order of the stops, the school at the end, traffic, stops ticked off, and the way from here", async () => {
+  const B = await import("../src/lib/bus"); const R = await import("../src/lib/routing"); const L = await import("../src/lib/bus-live"); const P = await import("../src/lib/bus-plan");
+  // Nearest next goes back and forth; the best order doesn't.
+  const at = (id: string, x: number) => ({ id, lat: -15.4, lng: 28.3 + x }); const row = [at("a", 0.01), at("b", -0.012), at("c", 0.034), at("d", -0.05)];
+  const long = (o: B2[]) => o.reduce((n, p, i) => n + B.metres(i ? o[i - 1] : at("s", 0), p), 0); type B2 = { lat: number; lng: number };
+  const best = B.bestOrder(at("s", 0), row, null); assert.ok(long(best) <= long(B.orderStops(at("s", 0), row))); assert.deepEqual(best.map((x) => x.id).sort(), ["a", "b", "c", "d"]);
+  assert.deepEqual(B.bestOrder(at("s", 0), [at("a", 0.01), at("b", -0.012)], at("end", 0.05)).map((x) => x.id), ["b", "a"], "the school is east, so the west one goes first");
+  assert.deepEqual(B.bestOrder(null, [], null), []);
+  assert.equal(B.bearing(at("", 0), at("", 0.01)), 90); assert.equal(B.facing([[-15.4, 28.3], [-15.39, 28.3]]), 0); assert.equal(B.facing([[-15.4, 28.3]], [[-15.4, 28.3], [-15.41, 28.3]]), 180, "standing at the start: along the way"); assert.equal(B.facing([]), 0);
+  const stop = [{ id: "a", at: [-15.4, 28.3] as [number, number] }]; const near = { lat: -15.4003, lng: 28.3, accuracy: 10 };
+  assert.deepEqual(B.stopsHere(near, stop, []), ["a"]); assert.deepEqual(B.stopsHere(near, stop, ["a"]), []); assert.deepEqual(B.stopsHere({ ...near, speed: 14 }, stop, []), [], "driving past"); assert.deepEqual(B.stopsHere({ ...near, accuracy: 200 }, stop, []), [], "not sure where it is"); assert.deepEqual(B.stopsHere({ ...near, lat: -15.402 }, stop, []), []);
+  // What the service answers: slow parts by place on the line, kept when the line is thinned.
+  const line = (n: number) => Array.from({ length: n }, (_, i) => [28 + i / 1e4, -15] as [number, number]); const cong = (n: number, f: (i: number) => string) => Array.from({ length: n - 1 }, (_, i) => f(i));
+  const w = R.readWay({ code: "Ok", routes: [{ duration: 700, duration_typical: 500, geometry: { coordinates: line(6) }, legs: [{ duration: 700, distance: 900, summary: "Great East Road", annotation: { congestion: ["low", "heavy", "heavy", "severe", "unknown"] } }] }] }, 1)!;
+  assert.deepEqual([w.jams, w.late, w.via, w.dists], [[[2, 1, 3], [3, 3, 4]], 200, "Great East Road", [900]]);
+  const big = R.readWay({ code: "Ok", routes: [{ geometry: { coordinates: line(4000) }, legs: [{ duration: 9, annotation: { congestion: cong(4000, (i) => (i >= 2000 && i < 2600 ? "heavy" : "low")) } }] }] }, 1)!;
+  assert.equal(big.jams!.length, 1); const [, a0, b0] = big.jams![0]; assert.ok(Math.abs(big.line[a0][1] - 28.2) < 0.001 && Math.abs(big.line[b0][1] - 28.26) < 0.001, "the same place on the thinned line"); assert.ok(b0 < big.line.length);
+  assert.equal(R.readWay({ code: "Ok", routes: [{ geometry: { coordinates: line(6) }, legs: [{ duration: 1, annotation: { congestion: ["heavy"] } }] }] }, 1)!.jams, undefined, "words that don't fit the line are left out");
+  const dark = R.readWay({ code: "Ok", routes: [{ duration: 1314, duration_typical: 1140, geometry: { coordinates: line(6) }, legs: [{ duration: 1314, annotation: { congestion: cong(6, () => "unknown") } }] }] }, 1)!; assert.equal(dark.jams, undefined, "Lusaka: not known is not light traffic"); assert.equal(dark.late, 174);
+  assert.deepEqual(R.readOrder({ code: "Ok", waypoints: [{ waypoint_index: 0 }, { waypoint_index: 2 }, { waypoint_index: 1 }] }, 3), [0, 2, 1]); assert.equal(R.readOrder({ code: "Ok", waypoints: [{ waypoint_index: 0 }, { waypoint_index: 0 }] }, 2), null);
+  assert.deepEqual(L.roadsOf({ lat: 0, lng: 0 }, [{ id: "x", lat: 0, lng: 0.01 }, { id: "y", lat: 0, lng: 0.02 }], { line: [], legs: [60, 90], dists: [1500, 1600] }), { x: { s: 60, m: 1500, d: 1112 }, y: { s: 150, m: 3100, d: 2224 } }, "through the stop before it");
+
+  // A morning trip in the database, with a stand-in for Mapbox that is slow on the straight-line order.
+  const { db, s, eq, a } = await world("wa", "wb"); const [cls] = await db.insert(s.classes).values({ schoolId: a.sid, name: "C", level: 1 }).returning(); const school = { lat: -15.4, lng: 28.36 }; await db.update(s.schools).set(school).where(eq(s.schools.id, a.sid));
+  const kids = await db.insert(s.students).values(["Ada", "Ben", "Cho"].map((n, i) => ({ schoolId: a.sid, admissionNo: `W${i}`, firstName: n, lastName: "Z", classId: cls.id, status: "active", admittedOn: "2026-01-10" })) as any).returning();
+  const [route] = await db.insert(s.routes).values({ schoolId: a.sid, name: "East" }).returning(); const spot = [0.01, 0.02, 0.03].map((x) => ({ lat: -15.4, lng: 28.3 + x })); const start = { lat: -15.4, lng: 28.3 };
+  const places = await db.insert(s.transportAllocations).values(kids.map((k: any, i: number) => ({ schoolId: a.sid, studentId: k.id, routeId: route.id, fromDay: "2026-01-01", ...spot[i] }))).returning(); const [A, Be, C] = places.map((p: any) => p.id);
+  const [trip] = await db.insert(s.busTrips).values({ schoolId: a.sid, routeId: route.id, driverUserId: a.user.id, driverName: "Moses", kind: "pickup", ...start }).returning(); const get = async () => (await db.select().from(s.busTrips).where(eq(s.busTrips.id, trip.id)))[0];
+  let plan = (await P.planTrip(db, a.sid, a.today, trip.id, start))!; assert.deepEqual(plan.stops.map((p) => p.id), [A, Be, C], "no service: in a straight line east"); assert.deepEqual(plan.end, [school.lat, school.lng]); assert.deepEqual(plan.line.at(-1), [school.lat, school.lng], "the morning way ends at the school"); assert.equal(plan.road, false);
+  const http = await import("node:http"); const asked: string[] = []; const srv = http.createServer((q, res) => {
+    asked.push(q.url ?? ""); res.setHeader("content-type", "application/json"); const u = new URL(q.url!, "http://x"); const pts = u.pathname.split("/").at(-1)!.split(";").map((p) => p.split(",").map(Number));
+    if (u.pathname.startsWith("/optimized-trips")) return res.end(JSON.stringify({ code: "Ok", waypoints: pts.map((_, i) => ({ waypoint_index: [0, 2, 1, 3, 4][i] })) }));
+    const jam = pts.length > 2 && pts[1][0] < pts[2][0] && pts.length === 5; // the straight-line order meets the jam
+    res.end(JSON.stringify({ code: "Ok", routes: [{ duration: 1, geometry: { coordinates: pts }, legs: pts.slice(1).map(() => ({ duration: jam ? 600 : 300, distance: 2000, annotation: { congestion: [jam ? "severe" : "low"] } })) }] })); });
+  await new Promise<void>((ok) => srv.listen(0, "127.0.0.1", ok)); process.env.MAPBOX_TOKEN = "pk.test"; process.env.MAPBOX_TEST_URL = `http://127.0.0.1:${(srv.address() as any).port}`;
+  try {
+    plan = (await P.planTrip(db, a.sid, a.today, trip.id, start))!; assert.deepEqual(plan.stops.map((p) => [p.id, p.s]), [[Be, 300], [A, 600], [C, 900]], "round the jam is faster"); assert.equal(plan.road, true); assert.deepEqual(plan.jams, []);
+    assert.ok(asked.some((x) => /optimized-trips\/v1\/mapbox\/driving-traffic\/.*source=first&destination=last&roundtrip=false/.test(x))); assert.ok(asked.some((x) => /directions\/v5\/mapbox\/driving-traffic\/.*annotations=congestion/.test(x)));
+    let now = await get(); assert.deepEqual(now.roads[C], { s: 900, m: 6000, d: 3216 }, JSON.stringify(now.roads));
+    // The bus reaches Ben's stop: ticked off, and the next minute's way leaves it out.
+    await L.recordPosition(a, trip.id, { ...spot[1], accuracy: 8, speed: 1 }); now = await get(); assert.deepEqual(now.plan?.done, [Be]);
+    await db.update(s.busTrips).set({ roadsAt: null }).where(eq(s.busTrips.id, trip.id)); asked.length = 0; assert.equal(await L.refreshRoads(db, a.sid, trip.id, a.today), true); assert.equal(asked.length, 1, "one question a minute"); now = await get();
+    assert.deepEqual(Object.keys(now.roads).sort(), [A, C].sort()); assert.equal(now.plan!.line.length, 4, "the bus, two stops, the school"); assert.deepEqual(now.plan!.done, [Be]); assert.deepEqual(now.plan!.start, [start.lat, start.lng]);
+    const way = (await L.driverWay(a, trip.id, true))!; assert.equal(way.next?.id, A); assert.equal(way.ways?.length, 1); assert.equal(way.minutes[A], 5); assert.equal(await L.driverWay(a, route.id, true), null, "only the driver's own trip");
+    plan = (await P.planTrip(db, a.sid, a.today, trip.id, spot[1], true))!; assert.equal(plan.stops[0].id, Be, "done stops keep their place"); assert.deepEqual(plan.done, [Be]); assert.equal(plan.stops.length, 3); assert.deepEqual(plan.start, [start.lat, start.lng], "still where the trip began");
+    // Going home: the bus starts at the school and doesn't come back to it on the plan.
+    const [home] = await db.insert(s.busTrips).values({ schoolId: a.sid, routeId: route.id, driverUserId: a.user.id, driverName: "Moses", kind: "dropoff" }).returning(); plan = (await P.planTrip(db, a.sid, a.today, home.id, null))!; assert.deepEqual(plan.start, [school.lat, school.lng]); assert.equal(plan.end, undefined); assert.equal(plan.stops.length, 3);
+  } finally { delete process.env.MAPBOX_TOKEN; delete process.env.MAPBOX_TEST_URL; srv.close(); }
+});
+
 test("bursaries and sibling discounts: what comes off which lines, and never more than the lines", async () => {
   const D = await import("../src/lib/discounts");
   const lines = [{ category: "fees", amount: 1000 }, { category: "boarding", amount: 500 }];
