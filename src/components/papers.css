@@ -42,6 +42,8 @@
   .sheet { box-shadow: none; max-width: none !important; break-inside: avoid; break-after: page; } .sheet:last-child { break-after: auto; }
   .sheet.land { page: land; width: 297mm; height: 209.8mm; aspect-ratio: auto; } .sheet.port { page: port; width: 210mm; height: 296.8mm; aspect-ratio: auto; }
   .main:has(.sheet) { display: block; } .main:has(.sheet) > :not(.sheet, .sheets) { display: none !important; } .sheets { display: block !important; }
+  /* on paper the page is narrow, so the phone layout applies: without this its padding pushes the first sheet over two pages */
+  .burger, .veil { display: none !important; } .main:has(.sheet) { padding: 0 !important; } .shell:has(.sheet) { min-height: 0; }
 }
 .sheets { display: grid; gap: 1.2rem; }
 
@@ -90,3 +92,8 @@
 .cx-rainbow { font-family: "Baloo 2 Variable", system-ui, sans-serif; } .cx-rainbow .in { padding: 14.4em 24em 13.6em; } .cx-rainbow .crest { height: 5.4em; } .cx-rainbow .crest.mono { height: 1.9em; font-size: 2.8em; } .cx-rainbow .sch { font: 700 1.9em/1.2 "Baloo 2 Variable", sans-serif; letter-spacing: 0; } .cx-rainbow .motto { display: none; } .cx-rainbow h1 { font: 800 5em/1 "Baloo 2 Variable", sans-serif; color: #e2483f; margin-top: .16em; } .cx-rainbow.broad h1 { font-size: 3.7em; } .cx-rainbow.wide h1 { font-size: 3em; } .cx-rainbow .nm { font: 800 4.5em/1.12 "Baloo 2 Variable", sans-serif; color: var(--a); border-bottom: .05em dotted #ffb627; } .cx-rainbow.mid .nm { font-size: 3.8em; } .cx-rainbow.long .nm { font-size: 3em; } .cx-rainbow .lead { margin-top: .2em; } .cx-rainbow .txt { font-weight: 550; font-size: 1.6em; margin-top: .4em; max-width: 27em; } .cx-rainbow footer { gap: 1em; } .cx-rainbow footer .sg { min-width: 11em; }
 .cx-own .in { padding: var(--top) 14em 8em; } .cx-own h1 { margin-top: 0; } .cx-own.light, .cx-own.light :is(h1, .nm, .lead, .txt, .no) { color: #fff; }
 
+
+/* a soft shadow on the screen only: printed, it would turn the drawing into a huge picture */
+@media screen { .sheet .soft { filter: drop-shadow(0 .4px .5px #0003); } }
+/* a whole graduation: hundreds of certificates on one page, drawn only as they come into view. Printing draws them all. */
+@media screen { .sheets.lots > .sheet { content-visibility: auto; } }

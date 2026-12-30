@@ -1727,3 +1727,13 @@ test("texts greet people by the name they gave, and never by a title alone", asy
   for (const [typed, greeted] of [["Grace Mwale", "Grace"], ["Mr Banda", "Mr Banda"], ["Mr Joseph Banda", "Mr Banda"], ["MRS. Ruth Sakala", "MRS. Sakala"], ["Dr Phiri", "Dr Phiri"], ["Mr and Mrs Banda", "Mr and Mrs Banda"], ["Mr & Mrs Banda", "Mr & Mrs Banda"], ["Mama Chipo Banda", "Mama Chipo"], ["Bana Chipo", "Bana Chipo"], ["J. Banda", "J. Banda"], ["J Banda", "J Banda"], ["  Agnes   Mushi ", "Agnes"], ["Banda", "Banda"], ["Mr", "Mr"], ["Bridget Mrs", "Bridget"], ["", ""], [null, ""]] as const) assert.equal(callName(typed), greeted, String(typed));
   assert.equal(fillSms("Dear {parent}, places are still open.", { parent: callName("Mr Banda") }), "Dear Mr Banda, places are still open.");
 });
+test("a graduation reads pasted names, points out the ones to check and never invents a number", async () => {
+  const { readNames, fixName, checkNames, gradVars, emptyWords } = await import("../src/lib/graduation");
+  assert.deepEqual(readNames("Names\r\n1. Chanda Mwale\r\n2)Mutinta Hamoonga\n\n3 Natasha Ng'andu,\n- *Peter Zulu*\n\u2022 Ruth Phiri\n[12/30, 10:02] Teacher: Joseph Tembo\n(7) Mary-Jane O'Brien"), ["Chanda Mwale", "Mutinta Hamoonga", "Natasha Ng'andu", "Peter Zulu", "Ruth Phiri", "Joseph Tembo", "Mary-Jane O'Brien"]);
+  assert.deepEqual(readNames("No\tFirst name\tSurname\n1\tChanda\tMwale\n2\tGrace\tBanda"), ["Chanda Mwale", "Grace Banda"], "columns copied from Excel"); assert.deepEqual(readNames(" \n\n"), []);
+  for (const [typed, right] of [["CHANDA MWALE", "Chanda Mwale"], ["natasha ng'andu", "Natasha Ng'andu"], ["NG'ANDU Natasha", "Ng'andu Natasha"], ["MARY-JANE O'BRIEN", "Mary-Jane O'Brien"], ["Ian McDonald", "Ian McDonald"], ["T.J. banda", "T.J. Banda"], ["Mutale wa Mutale", "Mutale wa Mutale"], ["John Phiri III", "John Phiri III"], ["ÉLODIE nyembo", "Élodie Nyembo"]]) assert.equal(fixName(typed), right);
+  const row = (key: string, name: string, on = true) => ({ key, name, on, cls: "Grade 12", no: "", born: "", joined: "", session: "2026" }); const list = [row("a", "Chanda Mwale"), row("b", "MWALE Chanda"), row("c", "Grace"), row("d", "Peter Zulu"), row("e", "Peter Zulu", false), row("f", "Ruth phiri")];
+  assert.deepEqual([...checkNames(list)], [["a", ["twice"]], ["b", ["twice", "caps"]], ["c", ["odd"]], ["f", ["small"]]], "an unticked name is not a repeat");
+  assert.equal(gradVars(list[0], "2026-12-05", "Demo School", "en").serial, ""); assert.equal(gradVars({ ...list[0], no: "0142" }, "2026-12-05", "Demo School", "en").serial, "2026/0142");
+  assert.deepEqual(emptyWords("{name}, number {admission_no}, of {class}", [list[0], { ...list[3], no: "7" }]), [{ word: "admission_no", n: 1 }]);
+});

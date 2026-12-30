@@ -18,6 +18,7 @@ export const PAGES: Record<string, Page> = {
   "parent-import": { label: "Import parents", roles: ["admin", "receptionist"] },
   "staff-import": { label: "Import staff", roles: ["admin"] },
   promotion: { label: "Promotion", roles: ["admin"] },
+  graduation: { label: "Graduation", roles: ["admin", "receptionist"] },
   "id-cards": { label: "ID cards", roles: ["admin", "receptionist"] },
   "staff-placement": { label: "Place workers", roles: ["admin"] },
   team: { label: "My department", adminLabel: "Department dashboards", roles: [...STAFF, ...WORKERS] },
@@ -70,7 +71,7 @@ export const PAGES: Record<string, Page> = {
 };
 const GROUPS: [string, string, string[]][] = [
   ["AI assistant", "ai", ["assistant", "assistant/lesson", "report-cards/comments", "assistant/usage"]],
-  ["Students", "students", ["students", "student-import", "promotion", "id-cards", "certificates", "student-categories", "alumni"]],
+  ["Students", "students", ["students", "student-import", "promotion", "graduation", "id-cards", "certificates", "student-categories", "alumni"]],
   ["Parents", "parents", ["parents", "parent-import"]],
   ["Staff", "staff", ["team", "teachers", "librarians", "accountants", "receptionists", "hostel-managers", "staff", "staff-import", "staff-placement", "departments", "positions"]],
   ["Classes", "classes", ["years", "terms", "classes", "sections", "subjects", "class-subjects", "syllabus", "timetable"]],
