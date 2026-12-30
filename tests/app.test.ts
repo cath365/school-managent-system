@@ -459,7 +459,18 @@ test("premium designs: what a school may change is kept safe, and prices have a 
   const { markOnly, reportStyle } = await import("../src/lib/papers"); assert.deepEqual(markOnly(certOptions({ mark: true, markLook: "strong", markSize: "huge", metal: "silver" })), { mark: true, markLook: "strong" }, "free designs keep only the watermark"); assert.deepEqual(markOnly({ markLook: "faint" }), {}); assert.equal(reportStyle({ markSize: "x" }).markSize, "medium"); assert.equal(reportStyle({}).parts.watermark, false);
   assert.equal(ownColor("#ffffff").main !== "#ffffff", true, "a pale colour is darkened so words stay readable"); assert.equal(ownColor("#17386b").main, "#17386b");
   const p = designPrices(null, "ZMW"); assert.equal(p.prices.prestige, 50); assert.equal(p.prices.own, 100); assert.equal(p.pack, 400); assert.equal(designPrices({ prices: { prestige: 75 }, pack: -1 }, "ZMW").prices.prestige, 75); assert.equal(designPrices({ pack: -1 }, "ZMW").pack, 400);
-  assert.ok(isPremium("heritage") && !isPremium("classic") && Object.keys(PREMIUM).length === 13);
+  assert.ok(isPremium("heritage") && !isPremium("classic") && Object.keys(PREMIUM).length === 43);
+});
+
+test("the gallery: every design has its drawing, its words in each language, and prints light", async () => {
+  const { GALLERY, GALLERY_GROUPS } = await import("../src/lib/gallery"); const { PAPER_COLORS, METALS, PREMIUM, designPrices } = await import("../src/lib/papers"); const { GALLERY_ONE } = await import("../src/components/certificate-gallery"); const { GALLERY_TWO } = await import("../src/components/certificate-gallery-more");
+  const { renderToStaticMarkup } = await import("react-dom/server"); const { createElement } = await import("react"); const { fr } = await import("../src/lib/lang/fr"); const { sw } = await import("../src/lib/lang/sw"); const art = { ...GALLERY_ONE, ...GALLERY_TWO };
+  assert.equal(Object.keys(GALLERY).length, 30); assert.deepEqual(Object.keys(art).sort(), Object.keys(GALLERY).sort()); const price = designPrices(null, "ZMW");
+  for (const [k, d] of Object.entries(GALLERY)) {
+    assert.ok(PAPER_COLORS[d.color] && GALLERY_GROUPS[d.group] && (!d.metal || METALS[d.metal]), k); assert.equal(PREMIUM[k].label, d.label); assert.equal(price.prices[k], 50);
+    for (const x of [d.label, d.about, GALLERY_GROUPS[d.group]]) for (const l of [fr, sw] as Record<string, string>[]) assert.ok(l[x], `${k}: "${x}" is not translated`);
+    const svg = renderToStaticMarkup(createElement("svg", null, art[k]("url(#g)", "g"))); assert.ok(!/<(pattern|filter|mask|image)\b/.test(svg), `${k} would print as a huge picture`); assert.ok(!/NaN|undefined/.test(svg), `${k} has a broken number`); assert.ok(svg.length < 400_000, `${k} is ${svg.length} letters long`);
+  }
 });
 
 test("the date stamp is free for three months, then each payment adds three more", async () => {

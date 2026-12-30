@@ -1,3 +1,5 @@
+import { GALLERY } from "./gallery";
+
 /** Designs a school can choose for its certificates and report cards. Names and choices only: the drawing is in components. */
 
 export const PAPER_COLORS: Record<string, { label: string; main: string; deep: string; tint: string }> = {
@@ -18,7 +20,8 @@ export const CERT_ABOUT: Record<string, string> = {
   modern: "Clean, with a band of colour", award: "Medal and laurel, for prizes", junior: "Bright and cheerful, for young children", letter: "Upright page with the student's details, for leaving and character certificates",
 };
 /** Designs schools buy. The order is the order of the shop. */
-export const PREMIUM: Record<string, { label: string; about: string; color: string; metal?: string }> = {
+export const PREMIUM: Record<string, { label: string; about: string; color: string; metal?: string; group?: string }> = {
+  ...GALLERY,
   prestige: { label: "Prestige", about: "Deep colour and gold fans, for your highest honour", color: "navy" }, heritage: { label: "Heritage", about: "Engraved parchment with old lettering, like a university degree", color: "burgundy" },
   floral: { label: "Floral", about: "Leaves and blossoms with touches of gold", color: "green" }, chitenge: { label: "Chitenge", about: "A border of African cloth, full of colour", color: "teal" },
   portrait: { label: "Portrait", about: "With the student's photo in a gold ring", color: "navy" }, marble: { label: "Marble", about: "White marble with golden veins", color: "charcoal" },
