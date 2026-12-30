@@ -368,6 +368,10 @@ test("Bila: calls go through the payment relay, its signed notice settles a paym
   await assert.rejects(M.testAccount({ ...own, settings: { ...own.settings, apiKey: "sk_test_wrong12345678" } }), /did not accept this API key/);
   process.env.BILA_RELAY_KEY = "not-the-relay-key-000000"; await assert.rejects(M.testAccount(own), /relay turned the call away/); process.env.BILA_RELAY_KEY = RK;
 
+  // With Bila or Lenco there is one box to fill, the number; services that reach only one network are still chosen by name.
+  { const acc = (provider: string) => ({ provider }) as any; const ids = (...p: string[]) => M.payThrough(p.map(acc)).map((x) => x.provider).join();
+    assert.equal(ids("lenco", "bila", "mtn"), "bila"); assert.equal(ids("mtn", "lenco"), "lenco"); assert.equal(ids("mtn", "airtel"), "mtn,airtel"); assert.equal(ids("mtn"), "mtn"); assert.equal(ids(), ""); }
+
   // An SMS bundle bought from the owner: the request reaches the phone through the relay.
   const phone = M.payerPhone(own, "097 123 4567"); assert.equal(phone, "260971234567"); assert.throws(() => M.payerPhone(own, "0211 234 567"), /MTN, Airtel or Zamtel/);
   await assert.rejects(M.startRequest(own, { phone, amount: 0.5, currency: "ZMW", reference: "x", about: "SMS", callback: "" }), /at least K1/);

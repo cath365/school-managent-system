@@ -8,24 +8,22 @@ import { Head, Input, Select } from "@/components/ui";
 import { requireSchool } from "@/lib/core";
 import { fmtMoney, isUuid } from "@/lib/format";
 import { fromCents } from "@/lib/cents";
-import { PROVIDERS, ownerAccounts, rentAccounts, type Provider } from "@/lib/momo";
+import { PROVIDERS, ownerAccounts, type Provider } from "@/lib/momo";
+import { PayNow } from "@/components/pay-now";
+import { payNowFor, payNowWords } from "@/lib/purchases";
 import { PAY_METHODS, leftCents, statementView } from "@/lib/statements";
 export const metadata = { title: "Platform statement" };
 export default async function StatementPage({ params }: { params: Promise<{ id: string }> }) {
   const ctx = await requireSchool({ roles: ["admin", "accountant"], evenIfClosed: true }); const { t, db, platform } = ctx; const id = (await params).id; if (!isUuid(id)) notFound();
   const v = await statementView(db, id, ctx.sid); if (!v) notFound();
   const { st } = v; const left = fromCents(leftCents(st)); const open = st.status === "issued" && left > 0; const admin = ctx.role === "admin" && !ctx.supportBy;
-  const accounts = open && admin ? await ownerAccounts(db) : []; const byPhone = rentAccounts(accounts, st.currency); const numbers = accounts.filter((a) => a.numbers);
+  const accounts = open && admin ? await ownerAccounts(db) : []; const now = open && admin ? await payNowFor(ctx, [st.id], "statement", st.currency) : null; const numbers = accounts.filter((a) => a.numbers);
   const service = (p: string) => t(PROVIDERS[p as Provider]?.label ?? p); const methods = Object.fromEntries(Object.entries(PAY_METHODS).map(([k, x]) => [k, t(x)]));
-  const waiting = v.momo.some((m) => m.status === "waiting");
   return <><Head title={`${t("Statement")} ${st.number}`} back="/app/statements" backLabel={t("Platform statements")}><PrintButton>{t("Print")}</PrintButton></Head>
     <StatementPaper v={v} t={t} lang={ctx.lang} platform={platform} />
     {open && admin && <div className="grid-2 no-print">
       <section className="card stack" id="pay"><h2>{t("Pay now")}</h2>
-        {byPhone.length > 0 ? <><p className="muted small">{t("A payment request for what is left comes to the phone. Enter your PIN, and the statement is marked paid as soon as the payment goes through.")}</p>
-          {byPhone.some((a) => a.provider === "practice") && <p className="note">{t("Practice mode: no real money moves.")}</p>}
-          {waiting ? <p className="note">{t("A payment request is waiting for its answer. Answer it on the phone.")}</p> :
-            <ActionForm action={payStatementByPhone}><input type="hidden" name="statement" value={st.id} />{byPhone.length === 1 && <input type="hidden" name="network" value={byPhone[0].provider} />}<div className="fields">{byPhone.length > 1 && <Select label={t("Mobile money service")} name="network" options={byPhone.map((a) => ({ id: a.provider, label: service(a.provider) }))} defaultValue="" blank={t("Choose")} required />}<Input label={t("Mobile money number")} name="phone" type="tel" defaultValue={ctx.school.phone ?? ""} required autoComplete="tel" /></div><div><Submit>{`${t("Send the request to the phone")}: ${fmtMoney(left, st.currency)}`}</Submit></div></ActionForm>}</>
+        {now && now.networks.length > 0 ? <PayNow data={now} phone={payStatementByPhone} items={[{ id: st.id, label: `${t("Statement")} ${st.number}`, price: fmtMoney(left, st.currency), fields: { statement: st.id } }]} back={`/app/statements/${st.id}`} w={{ ...payNowWords(t), how: t("A payment request for what is left comes to the phone. Enter your PIN, and the statement is marked paid as soon as the payment goes through."), paid: t("Paid. Thank you.") }} />
           : <p className="muted small">{t("Paying by phone is not offered for this statement. Use the payment details below.")}</p>}
         {numbers.length > 0 && <><h3>{t("Other ways to pay")}</h3><dl className="facts">{numbers.map((a) => <div key={a.id}><dt>{service(a.provider)}</dt><dd>{a.numbers}{a.settings.receiveName && <><br /><span className="muted small">{a.settings.receiveName}</span></>}</dd></div>)}</dl></>}
         {platform.paymentInstructions && <p className="pre small">{platform.paymentInstructions}</p>}

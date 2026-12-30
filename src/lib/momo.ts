@@ -131,6 +131,8 @@ export async function ownerAccounts(db: DB) {
 }
 /** The owner's accounts that can send a payment request to a school's phone for this currency. */
 export const rentAccounts = (all: Account[], currency: string) => all.filter((a) => hasKeys(a) && (a.provider === "practice" || !a.live ? pretendAllowed() : true) && [null, currency].includes(accountCurrency(a)));
+/** The services a payer is shown. Bila and Lenco each reach MTN, Airtel and Zamtel, so with one of them there is nothing to choose: the payer only types a number. */
+export const payThrough = (offered: Account[]) => { const one = ["practice", "bila", "lenco"].flatMap((p) => offered.find((a) => a.provider === p) ?? [])[0]; return one ? [one] : offered; };
 
 /** Saves one of the owner's services: the number, and the keys if any were given. */
 export async function saveOwnerAccount(db: DB, f: FormData) {
