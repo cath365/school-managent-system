@@ -37,7 +37,7 @@ const over = await driver.evaluate(() => document.documentElement.scrollWidth - 
 
 // ---- The voice: the stop, the reason, each turn, and a new way when the bus leaves the way
 const said = () => driver.evaluate(() => window.__said); const heard = async (re, ms = 12000) => { for (let i = 0; i < ms / 300; i++) { if ((await said()).some((x) => re.test(x))) return true; await sleep(300); } return false; };
-ok("the voice begins by itself: the next stop, the road and why", await heard(/^Next stop: \w+ \w+\. Take Kamloops Road\. It is \d+ minutes faster than Great East Road\.|^Next stop: \w+ \w+\. Take Kamloops Road\. It takes about the same time/), JSON.stringify(await said()));
+ok("the voice begins by itself: the next stop, the road and why", await heard(/^Next stop: \w+ \w+\. Take Kamloops Road\. It is \d+ minutes? faster than Great East Road\.|^Next stop: \w+ \w+\. Take Kamloops Road\. It takes about the same time/), JSON.stringify(await said()));
 ok("choosing the other way, it says that", await heard(/^Take Great East Road\./), JSON.stringify(await said())); ok("the arrow shows the turn and how far", /\d+(\.\d)? k?m\s*Turn right onto Church Road/.test(await driver.innerText("#bus-guide")), await driver.innerText("#bus-guide"));
 const at = async (i, off = 0) => { const [la, lo] = ways[1].line[i]; await driver.context().setGeolocation({ latitude: la + off, longitude: lo + off, accuracy: 8 }); await sleep(900); };
 await at(2); await at(5); await at(8); ok("400 metres before the turn it says so", await heard(/^In 400 meters, Turn right onto Church Road\.$/), JSON.stringify(await said())); await at(9); await at(10); ok("and at the turn", await heard(/^Turn right onto Church Road\.$/), JSON.stringify(await said()));

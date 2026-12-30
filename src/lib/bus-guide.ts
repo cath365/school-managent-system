@@ -59,7 +59,7 @@ export function whyThis(ways: Followed[], pick: number, w: Record<string, string
   if (other) { const d = other.legs[0] - way.legs[0]; const b = other.via && other.via !== way.via ? other.via : w.theOther;
     out.push((d >= 60 ? w.faster : d <= -60 ? w.slower : w.sameTime).replace("{n}", min(Math.abs(d))).replace("{other}", b)); if (d >= 60 && (other.late ?? 0) >= 60) out.push(w.otherSlow.replace("{other}", b).replace("{n}", min(other.late!))); }
   if ((way.late ?? 0) >= 60) out.push(w.addsTime.replace("{n}", min(way.late!)));
-  return out.join(" ");
+  return out.join(" ").replace(/\b1 minutes\b/g, "1 minute"); // the same in English and French
 }
 /** A distance the way people say it. */
 export const nice = (m: number) => (m < 1000 ? `${Math.max(10, Math.round(m / (m < 200 ? 10 : 50)) * (m < 200 ? 10 : 50))} m` : `${(m / 1000).toFixed(1)} km`);
