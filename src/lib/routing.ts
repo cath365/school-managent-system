@@ -8,7 +8,7 @@ import { readGuide, type Guide } from "./bus-guide";
    (that one is a demo, not for a live school); it knows the roads but not the traffic. Both answer the same way. */
 
 export type Road = { s: number; m: number; d?: number }; // seconds and metres by road; d: the straight line when asked, to follow the bus after
-export type Way = { line: [number, number][]; legs: number[]; dists?: number[]; jams?: Jam[]; late?: number; via?: string; guide?: Guide }; // late: seconds more than usual
+export type Way = { line: [number, number][]; legs: number[]; dists?: number[]; jams?: Jam[]; late?: number; via?: string; guide?: Guide; base?: number[]; known?: number; usual?: number; own?: boolean }; // late: seconds more than usual. The last four: lib/bus-learned.ts
 export const ROADS_EVERY_MS = 60_000; // asked again at most once a minute a trip
 export const ROADS_FRESH_MS = 3 * 60_000; // older than this, the straight-line guess is shown instead
 const MAX_POINTS = 50; // pick-up points asked at once, nearest first
@@ -48,6 +48,14 @@ export async function waysTo(from: Point & { dir?: number | null }, to: Point, l
   if (typeof from.dir === "number" && !(j as { routes?: unknown[] } | null)?.routes?.length) return waysTo({ lat: from.lat, lng: from.lng }, to, lang); // no road that way: any way
   const n = Math.min(3, (j as { routes?: unknown[] } | null)?.routes?.length ?? 0);
   return Array.from({ length: n }, (_, i) => { const w = readWay(j, 1, i); const guide = readGuide((j as { routes: { legs?: { steps?: Parameters<typeof readGuide>[0] }[] }[] }).routes[i].legs?.[0]?.steps); return w && guide ? { ...w, guide } : w; }).filter((w): w is Way => !!w).sort((a, b) => a.legs[0] - b.legs[0]);
+}
+
+/** The way along a road the bus took before, with its turns: the service is led through a few places on that road. null when it can't. */
+export async function viaWay(from: Point & { dir?: number | null }, to: Point, line: [number, number][], lang = "en"): Promise<Way | null> {
+  const r = routing(); if (!r || line.length < 3) return null; const inner = line.slice(1, -1); const n = Math.min(8, inner.length);
+  const pts: Point[] = [from, ...Array.from({ length: n }, (_, i) => inner[Math.floor(((i + 0.5) * inner.length) / n)]).map(([lat, lng]) => ({ lat, lng })), to];
+  const j = await ask(`${r.way}/${coords(pts)}`, { overview: "full", geometries: "geojson", steps: "true", waypoints: `0;${pts.length - 1}`, ...(r.kind === "mapbox" && { annotations: "congestion", voice_instructions: "true", voice_units: "metric", language: lang === "fr" ? "fr" : "en" }) }, r.token);
+  const w = readWay(j, 1); if (!w) return null; const guide = readGuide((j as { routes: { legs?: { steps?: Parameters<typeof readGuide>[0] }[] }[] }).routes[0].legs?.[0]?.steps); return guide ? { ...w, guide } : w;
 }
 
 /** The order the service finds fastest, from the first point: to the last one (`end`), or round and back. Positions in `points`; null when it can't say. */

@@ -5,7 +5,7 @@ import { s } from "@/db";
 import { UserError, action, audit, requireSchool, str } from "@/lib/core";
 import { fmtMoney } from "@/lib/format";
 import { guard } from "@/lib/nav";
-import { joinNames, sendSms, smsFamilies, smsProspects, staffPhones } from "@/lib/sms";
+import { joinNames, sendSms, smsAuto, smsFamilies, smsProspects, staffPhones } from "@/lib/sms";
 import { callName, fillSms, smsNumber } from "@/lib/sms-count";
 import { isProspectGroup, mayFollowUp, phoneKey, prospectDays, prospectsIn } from "@/lib/prospects";
 import type { Ctx } from "@/lib/core";
@@ -38,7 +38,7 @@ async function followUp(ctx: Ctx, f: FormData, group: string, text: string) {
   return { ok: `${n} ${t(n === 1 ? "message is on its way." : "messages are on their way.")}${mark.length ? ` ${mark.length} ${t(mark.length === 1 ? "enquiry is marked as contacted." : "enquiries are marked as contacted.")}` : ""}` };
 }
 export const saveSmsAuto = action(async (f) => {
-  const ctx = await requireSchool({ roles: ["admin"] }); await ctx.db.update(s.schools).set({ sms: { absence: f.get("absence") === "on", receipts: f.get("receipts") === "on", bus: f.get("bus") === "on", busStart: f.get("busStart") === "on", plans: f.get("plans") === "on" } }).where(eq(s.schools.id, ctx.sid));
+  const ctx = await requireSchool({ roles: ["admin"] }); const was = smsAuto(ctx.school.sms), rides = ctx.has("transport"); await ctx.db.update(s.schools).set({ sms: { absence: f.get("absence") === "on", receipts: f.get("receipts") === "on", bus: rides ? f.get("bus") === "on" : was.bus, busStart: rides ? f.get("busStart") === "on" : was.busStart, plans: f.get("plans") === "on" } }).where(eq(s.schools.id, ctx.sid));
   await audit(ctx, "Changed automatic SMS"); revalidatePath("/app/sms"); return { ok: "Saved." };
 });
 

@@ -1,10 +1,11 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { after } from "next/server";
-import { and, desc, eq, inArray, like, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, like, ne, sql } from "drizzle-orm";
 import { s, type DB } from "@/db";
 import { UserError } from "./core";
 import { smsNumber, smsParts } from "./sms-count";
+import { notifyRoles } from "./alerts";
 import { freeTrial, rentState } from "./access";
 import type { Prospect } from "./prospects";
 
@@ -36,8 +37,8 @@ export async function smsLeft(db: DB, sid: string) {
 
 /** shown: what the list of sent messages keeps instead of the body, so a password goes to the phone and nowhere else. */
 type Out = { to: string | null | undefined; body: string; kind: string; ref?: string; shown?: string };
-/** Records the messages and sends them once the page has answered. With quiet, a shortage or a missing set-up skips them instead of stopping the work that caused them. */
-export async function sendSms(db: DB, school: { id: string; country: string | null }, list: Out[], by: string, quiet = false) {
+/** Records the messages and sends them once the page has answered. With quiet, a shortage or a missing set-up skips them instead of stopping the work that caused them; with "fit", as many go as the SMS left allow. */
+export async function sendSms(db: DB, school: { id: string; country: string | null }, list: Out[], by: string, quiet: boolean | "fit" = false) {
   const mode = smsMode(); if (mode === "off") { if (quiet) return 0; throw new UserError("Sending SMS isn't switched on yet. Please contact us."); }
   const real = new Map<string, string>(); // id -> the body that is sent, when the list keeps another
   const seen = new Set<string>(); const rows = list.flatMap((m) => { const to = smsNumber(m.to, school.country); const body = m.body.trim().slice(0, 918); if (!to || !body || seen.has(to + body)) return []; seen.add(to + body); const id = randomUUID(); if (m.shown) real.set(id, body); return [{ id, schoolId: school.id, to, body: m.shown ?? body, parts: smsParts(body), kind: m.kind, ref: m.ref ?? null, userName: by, status: mode === "live" ? "queued" : "practice" }]; });
@@ -45,8 +46,9 @@ export async function sendSms(db: DB, school: { id: string; country: string | nu
   const saved = await db.transaction(async (tx) => {
     const t = tx as unknown as DB; await t.execute(sql`select 1 from schools where id = ${school.id} for update`); // one at a time, so the same credit isn't spent twice
     const refs = rows.flatMap((r) => r.ref ?? []); const done = refs.length ? new Set((await t.select({ ref: s.smsMessages.ref }).from(s.smsMessages).where(and(eq(s.smsMessages.schoolId, school.id), inArray(s.smsMessages.ref, refs)))).map((r) => r.ref)) : new Set();
-    const todo = rows.filter((r) => !r.ref || !done.has(r.ref)); if (!todo.length) return [];
-    const need = todo.reduce((n, r) => n + r.parts, 0), left = await smsLeft(t, school.id);
+    let todo = rows.filter((r) => !r.ref || !done.has(r.ref)); if (!todo.length) return [];
+    const left = await smsLeft(t, school.id); if (quiet === "fit") { let n = 0; todo = todo.filter((r) => (n + r.parts <= left ? !!(n += r.parts) : false)); if (!todo.length) return []; }
+    const need = todo.reduce((n, r) => n + r.parts, 0);
     if (need > left) { if (quiet) return []; throw new UserError(`Not enough SMS: this needs ${need} and your school has ${Math.max(0, left)}. Buy more under SMS.`); }
     return t.insert(s.smsMessages).values(todo).returning({ id: s.smsMessages.id, to: s.smsMessages.to, body: s.smsMessages.body, status: s.smsMessages.status });
   });
@@ -76,8 +78,19 @@ async function deliver(db: DB, list: { id: string; to: string; body: string }[])
   } };
   await Promise.all(Array.from({ length: Math.min(6, list.length) }, one));
 }
-/** The school's own choices for messages that go out by themselves. */
-export const smsAuto = (raw: unknown) => { const x = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>; return { absence: x.absence === true, receipts: x.receipts === true, bus: x.bus === true, busStart: x.busStart === true, plans: x.plans === true }; };
+/** The school's own choices for messages that go out by themselves. "The bus is near" goes until the school switches it off; the others once it switches them on. */
+export const smsAuto = (raw: unknown) => { const x = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>; return { absence: x.absence === true, receipts: x.receipts === true, bus: x.bus !== false, busStart: x.busStart === true, plans: x.plans === true }; };
+
+/** Bus messages: nobody has to write or press anything. When the school's SMS run out, those that fit still go, and the administrators hear it once a day. */
+export async function sendBusSms(db: DB, x: { id: string; name: string; country: string | null; lang: string }, list: Out[]) {
+  const n = await sendSms(db, x, list, "Transport", "fit"); if (smsMode() === "off") return n;
+  const refs = list.flatMap((m) => (m.ref && smsNumber(m.to, x.country) ? [m.ref] : [])); if (!refs.length || n >= refs.length) return n;
+  const went = await db.select({ ref: s.smsMessages.ref }).from(s.smsMessages).where(and(eq(s.smsMessages.schoolId, x.id), inArray(s.smsMessages.ref, refs))); if (new Set(went.map((r) => r.ref)).size >= new Set(refs).size) return n;
+  const [ever] = await db.select({ id: s.smsMessages.id }).from(s.smsMessages).where(and(eq(s.smsMessages.schoolId, x.id), ne(s.smsMessages.kind, OWNER))).limit(1); if (!ever) return n; // a school that never used SMS isn't bothered
+  const title = translator(x.lang)("Your school's SMS are finished, so some parents didn't get a text about the bus. Buy more under SMS.");
+  const [said] = await db.select({ id: s.alerts.id }).from(s.alerts).where(and(eq(s.alerts.schoolId, x.id), eq(s.alerts.title, title), gte(s.alerts.createdAt, new Date(Date.now() - 20 * 3600_000)))).limit(1);
+  if (!said) await notifyRoles(db, { schoolId: x.id, kind: "bus", from: x.name, title }, ["admin"], "/app/sms"); return n;
+}
 
 /* ------------------------------------------------------------- who receives */
 type Ctx = { db: DB; sid: string; school: { currency: string } };

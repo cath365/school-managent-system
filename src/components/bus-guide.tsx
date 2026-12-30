@@ -37,7 +37,7 @@ export function useGuide<T extends Followed>({ stop, title, list, pos, spoken, l
   }, [pos, list, chosen, stop, tell, reroute]);
   const choose = useCallback((i: number) => { const x = f.current; if (!x.list?.[i] || x.way === x.list[i]) return; Object.assign(x, { way: x.list[i], hand: true, at: 0, said: -1, off: 0 }); setChosen(i); tell(whyThis(x.list, i, spoken), true); }, [spoken, tell]);
   const toggle = () => { const v = !on; live.current = v; setOn(v); try { localStorage.setItem(KEY, v ? "1" : "0"); } catch { /* private window */ } if (v) speak(last.current || spoken.voiceOn, lang, true); else try { window.speechSynthesis?.cancel(); } catch { /* no voice */ } };
-  return { on, toggle, again: () => speak(turn ? `${nice(turn.to).replace(" km", ` ${spoken.kilometres}`).replace(/ m$/, ` ${spoken.metres}`)}. ${turn.turn.text}` : last.current, lang, true), chosen: list && chosen < list.length ? chosen : 0, faster: !!list?.[chosen] && list[chosen].legs[0] - list[0].legs[0] >= BETTER, choose, turn };
+  return { on, toggle, again: () => speak(turn ? `${nice(turn.to).replace(" km", ` ${spoken.kilometres}`).replace(/ m$/, ` ${spoken.metres}`)}. ${turn.turn.text}` : last.current, lang, true), chosen: list && chosen < list.length ? chosen : 0, faster: !!list?.[chosen] && list[chosen].legs[0] - list[0].legs[0] >= BETTER, choose, turn, tell };
 }
 
 export function GuideBar({ guide, why, w }: { guide: { on: boolean; toggle: () => void; again: () => void; turn: { turn: Turn; to: number } | null }; why: string; w: W }) {

@@ -4,9 +4,10 @@ import { and, desc, eq, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-o
 import { s, type DB } from "@/db";
 import type { Ctx } from "./core";
 import { notify } from "./alerts";
-import { sendSms, smsAuto } from "./sms";
+import { sendBusSms, smsAuto } from "./sms";
 import { translator } from "./i18n";
 import { OFF_ROAD_MS, STALE_MS, WATCH_ALL_ROLES, addToTrail, isPoint, ROAD, metres, minutesAway, nearNow, stopsHere, type Point } from "./bus";
+import { knownOf, knownWays, learn, real } from "./bus-learned";
 import { ROADS_EVERY_MS, ROADS_FRESH_MS, roadTimes, roadWay, routing, waysTo, type Road, type Way } from "./routing";
 
 /* Where the bus is: the database side of lib/bus.ts. */
@@ -61,25 +62,26 @@ export function byRoad(trip: Pick<Trip, "roads" | "roadsAt">, placeId: string, n
 }
 
 /** A position from the driver's phone. Moves the bus, and tells the families whose pick-up point it just came near. */
-export async function recordPosition(ctx: Ctx, tripId: string, p: Fix) {
+export async function recordPosition(ctx: Ctx, tripId: string, p: Fix, now = new Date()) {
   if (!isPoint(p.lat, p.lng)) return { ok: false as const, why: "bad point" };
   const r = await ctx.db.transaction(async (tx) => {
     const db = tx as unknown as DB;
     const [trip] = await db.select().from(s.busTrips).where(and(eq(s.busTrips.id, tripId), eq(s.busTrips.schoolId, ctx.sid))).for("update");
     if (!trip || trip.driverUserId !== ctx.user.id) return { ok: false as const, why: "not yours" };
     if (trip.endedAt) return { ok: false as const, ended: true };
-    return { ok: true as const, told: await moveBus(db, ctx.sid, ctx.today, trip, p) };
+    return { ok: true as const, told: await moveBus(db, ctx.sid, ctx.today, trip, p, {}, now) };
   });
   if (r.ok) await roadsSoon(ctx.db, ctx.sid, tripId, ctx.today);
   return r;
 }
 
 /** Moves a trip the caller holds locked, from the phone or the tracker, and tells who it came near. How many families were told. */
-export async function moveBus(db: DB, sid: string, day: string, trip: Trip, p: Fix, more: Partial<Trip> = {}) {
+export async function moveBus(db: DB, sid: string, day: string, trip: Trip, p: Fix, more: Partial<Trip> = {}, now = new Date()) {
   const riders = await ridersOf(db, sid, day, [trip.routeId]);
   const near = nearNow(p, riders, trip.told);
   const here = trip.plan ? stopsHere(p, trip.plan.stops, trip.plan.done ?? []) : [];
-  await db.update(s.busTrips).set({ lat: p.lat, lng: p.lng, accuracy: p.accuracy, speed: p.speed, at: new Date(), trail: addToTrail(trip.trail, p), ...(here.length && { plan: { ...trip.plan!, done: [...(trip.plan!.done ?? []), ...here] } }), ...more, ...(near.length && { told: [...trip.told, ...near.map((n) => n.id)] }) }).where(eq(s.busTrips.id, trip.id));
+  const leg = await learn(db, trip, p, here, now);
+  await db.update(s.busTrips).set({ lat: p.lat, lng: p.lng, accuracy: p.accuracy, speed: p.speed, at: new Date(), leg, trail: addToTrail(trip.trail, p), ...(here.length && { plan: { ...trip.plan!, done: [...(trip.plan!.done ?? []), ...here] } }), ...more, ...(near.length && { told: [...trip.told, ...near.map((n) => n.id)] }) }).where(eq(s.busTrips.id, trip.id));
   if (near.length) await tellNear(db, sid, trip, near.map((n) => ({ studentId: n.studentId, name: n.name, minutes: byRoad(trip, n.id, Date.now(), n.metres)?.min ?? minutesAway(n.metres, p.speed), placeId: n.id })));
   return near.length;
 }
@@ -112,7 +114,7 @@ export async function driverWay(ctx: Ctx, tripId: string, choices: boolean, at?:
   const trip = (await myTrip(ctx)) ?? mine; const plan = trip.plan; const bus = trip.lat !== null && trip.lng !== null ? { lat: trip.lat, lng: trip.lng } : null; const stops = left(trip);
   const end = plan?.end ? { lat: plan.end[0], lng: plan.end[1] } : null; const home = plan && childrenDone(trip) ? await homeOf(ctx, trip) : null;
   const next = stops[0] ?? (end && !plan!.done?.includes("school") ? { id: "school", ...end } : home ? { id: "home", ...home } : null); const from = at ?? bus;
-  const ways = choices && from && next ? await waysTo(from, next, ctx.lang) : null;
+  const said = choices && from && next ? await waysTo(from, next, ctx.lang) : null; const ways = said && from && next && next.id !== "home" ? await knownWays(ctx.db, ctx.sid, trip.routeId, trip.kind, from, next, said, ctx.lang) : said;
   return { plan: plan ? { line: plan.line, road: plan.road, jams: plan.jams ?? null, start: plan.start, end: plan.end ?? null, order: plan.stops.map((p) => p.id), done: plan.done ?? [] } : null, next, ways, minutes: Object.fromEntries(stops.map((p) => [p.id, byRoad(trip, p.id, Date.now(), bus && metres(bus, p))?.min ?? null])), service: routing()?.kind ?? null };
 }
 
@@ -123,7 +125,7 @@ export async function refreshRoads(db: DB, sid: string, tripId: string, day: str
     or(isNull(s.busTrips.roadsAt), lt(s.busTrips.roadsAt, new Date(Date.now() - ROADS_EVERY_MS))))).returning();
   if (!trip || trip.lat === null || trip.lng === null) return false; const bus = { lat: trip.lat, lng: trip.lng };
   const stops = left(trip); if (childrenDone(trip)) { await db.update(s.busTrips).set({ roads: {} }).where(eq(s.busTrips.id, trip.id)); return true; } // on the way home nobody waits
-  const end = trip.plan?.end; const points = [bus, ...stops, ...(end ? [{ lat: end[0], lng: end[1] }] : [])]; const way = points.length > 1 ? await roadWay(points) : null;
+  const end = trip.plan?.end; const points = [bus, ...stops, ...(end ? [{ lat: end[0], lng: end[1] }] : [])]; const [said, known] = await Promise.all([points.length > 1 ? roadWay(points) : null, knownOf(db, sid, trip.routeId, trip.kind)]); const way = said && real(known, points, said, trip.leg ? { lat: trip.leg.from[0], lng: trip.leg.from[1] } : undefined);
   if (way) return db.transaction(async (tx) => { // the bus may have reached a stop, or the driver changed the order, while the service was asked: then the next minute draws it
     const [now] = await tx.select({ plan: s.busTrips.plan }).from(s.busTrips).where(eq(s.busTrips.id, trip.id)).for("update"); if (!now?.plan || left(now).map((p) => p.id).join() !== stops.map((p) => p.id).join()) return false;
     const { jams: _, ...plan } = now.plan; await tx.update(s.busTrips).set({ roads: roadsOf(bus, stops, way), plan: { ...plan, line: way.line, road: true, ...(way.jams && { jams: way.jams }) } }).where(eq(s.busTrips.id, trip.id)); return true;
@@ -141,5 +143,5 @@ async function tellNear(db: DB, sid: string, trip: Trip, kids: { studentId: stri
   const text = (k: (typeof kids)[number]) => t(trip.kind === "dropoff" ? "The bus with {child} is about {min} minutes from home." : "The bus is about {min} minutes from {child}'s pick-up point.").replace("{child}", k.name).replace("{min}", String(k.minutes));
   const to = kids.flatMap((k) => { const f = fam.find((y) => y.id === k.studentId); return f ? [{ ...f, k, title: text(k) }] : []; });
   await notify(db, { schoolId: sid, kind: "bus", from: x.name }, to.map((y) => ({ userId: y.userId, title: y.title, href: "/app/bus" })));
-  if (smsAuto(x.sms).bus) await sendSms(db, x, to.map((y) => ({ to: y.phone, kind: "bus", ref: `bus:${trip.id}:${y.k.placeId}`, body: `${x.name}: ${y.title}` })), "Transport", true);
+  if (smsAuto(x.sms).bus) await sendBusSms(db, x, to.map((y) => ({ to: y.phone, kind: "bus", ref: `bus:${trip.id}:${y.k.placeId}`, body: `${x.name}: ${y.title}` })));
 }

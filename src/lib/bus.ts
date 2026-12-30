@@ -90,6 +90,7 @@ export const guideWords = (t: (x: string) => string) => ({
   takeRoad: t("Take {road}."), takeThis: t("Take this way."), theOther: t("the other way"), faster: t("It is {n} minutes faster than {other}."), slower: t("It is {n} minutes slower than {other}."), sameTime: t("It takes about the same time as {other}."),
   otherSlow: t("Traffic makes {other} {n} minutes slower than usual."), addsTime: t("Traffic adds about {n} minutes on this way."), newWay: t("New way."), betterWay: t("The traffic has changed."), voiceOn: t("The voice is on."), metres: t("meters"), kilometres: t("kilometers"),
   fasterNow: t("There is a faster way now."), nextStop: t("Next stop: {name}."), nowSchool: t("Every child is on the bus. Now to the school."), nowHome: t("Every child is done. Now drive home."),
+  yourBus: t("Your bus took this road on {k} of its last trips, usually in {n} minutes."), slowAhead: t("Often slow ahead at this time: about {n} minutes."),
 });
 /** The words the bus screens show, in the reader's language. */
 export const busWords = (t: (x: string) => string) => ({
@@ -109,4 +110,5 @@ export const busWords = (t: (x: string) => string) => ({
   noRoads: t("The way is shown as straight lines, without roads or traffic. Open the next stop in Google Maps to be guided."), gmaps: t("Guide me in Google Maps"), gmapsHint: t("While Google Maps is on the screen, parents may stop seeing the bus move, unless the bus has a GPS tracker. Come back to this page at the stop."),
   stopDone: t("Done, next stop"), stopUndo: t("Not done yet"), done: t("Done"), again: t("Find the best order again"), signs: t("Road signs and the police always come before the map. Look at the phone only when the bus is standing."), passed: t("The bus has been at this stop."),
   tap: t("Tap the map where the bus picks the child up, or use where this phone is now."), useHere: t("Use where I am now"), save: t("Save the pick-up point"), remove: t("Remove"), removeSure: t("Remove this pick-up point?"),
+  ownRoad: t("The road your bus uses"), slowIn: t("Often slow at this time: in {km}, about {n} minutes longer."), learnedNone: t("The app learns from every trip: how long each part really takes, and the roads you use."), learnedFew: t("Learned from {k} trips so far. After about 5 the minutes are your bus's own."), learned: t("The minutes come from your bus's last trips on this route."), slowPlaces: t("Places that are often slow at this time: {k}, about {n} minutes in all."),
 });

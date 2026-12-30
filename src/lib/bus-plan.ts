@@ -4,10 +4,12 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { s, type DB } from "@/db";
 import type { TripPlan } from "@/db/schema";
 import { notify, notifyRoles } from "./alerts";
-import { sendSms, smsAuto } from "./sms";
+import { sendBusSms, smsAuto } from "./sms";
 import { translator } from "./i18n";
 import { BUS_KINDS, WATCH_ALL_ROLES, bestOrder, metres, straightLegs, ROAD, type BusKind, type Point } from "./bus";
 import { ridersOf, roadsOf } from "./bus-live";
+import { realLegs, type Known } from "./bus-learn";
+import { drivenOrders, knownOf, knownWays, learnedOf, real } from "./bus-learned";
 import { roadOrder, roadWay, waysTo, type Way } from "./routing";
 
 /* The way a trip will go, and "the bus has left". The driver chooses where the trip starts on Drive the bus (kept on the route for next
@@ -17,14 +19,15 @@ import { roadOrder, roadWay, waysTo, type Way } from "./routing";
 /** Seconds for the whole way. */
 const total = (x: Way) => x.legs.reduce((n, s) => n + s, 0);
 /** The stops in the fastest order. Straight lines give one order; the routing service, which knows the roads and the traffic, may give others: each is
-    driven on the map and the fastest wins. Children at the same gate are one stop for this. */
-export async function fastest<T extends Point>(start: Point | null, spots: T[], end: Point | null): Promise<{ order: T[]; way: Way | null }> {
+    driven on the map and the fastest wins, with the times the bus really needs (`known`) and the orders it drove before (`before`) in the race. Children at
+    the same gate are one stop for this. */
+export async function fastest<T extends Point>(start: Point | null, spots: T[], end: Point | null, known: Known[] = [], before: T[][] = []): Promise<{ order: T[]; way: Way | null }> {
   const at = new Map<string, T[]>(); for (const p of spots) { const k = `${p.lat.toFixed(4)},${p.lng.toFixed(4)}`; at.set(k, [...(at.get(k) ?? []), p]); }
   const places = [...at.values()].map((l) => ({ lat: l[0].lat, lng: l[0].lng, l })); const flat = (o: typeof places) => o.flatMap((p) => p.l);
   const orders = [bestOrder(start, places, end)];
   if (start) { const got = await roadOrder([start, ...orders[0], ...(end ? [end] : [])], !!end); if (got) { const o = got.filter((i) => i > 0 && i <= places.length).map((i) => orders[0][i - 1]); orders.push(o); if (!end) orders.push([...o].reverse()); } } // a round trip can be driven either way
-  const seen = new Set<string>(); const tries = orders.map(flat).filter((o) => { const k = o.map((p) => spots.indexOf(p)).join(); return seen.has(k) ? false : !!seen.add(k); });
-  const ways = await Promise.all(tries.map((o) => { const pts: Point[] = [...(start ? [start] : []), ...o, ...(end ? [end] : [])]; return pts.length >= 2 ? roadWay(pts) : null; }));
+  const seen = new Set<string>(); const tries = [...orders.map(flat), ...(start ? before : [])].filter((o) => { const k = o.map((p) => spots.indexOf(p)).join(); return seen.has(k) ? false : !!seen.add(k); });
+  const ways = await Promise.all(tries.map(async (o) => { const pts: Point[] = [...(start ? [start] : []), ...o, ...(end ? [end] : [])]; const w = pts.length >= 2 ? await roadWay(pts) : null; return w && real(known, pts, w); }));
   let k = 0; ways.forEach((w, i) => { if (w && (!ways[k] || total(w) < total(ways[k]!))) k = i; });
   return { order: tries[k], way: ways[k] };
 }
@@ -34,8 +37,9 @@ export async function previewTrip(db: DB, sid: string, day: string, routeId: str
   const [riders, [school]] = await Promise.all([ridersOf(db, sid, day, [routeId]), db.select({ lat: s.schools.lat, lng: s.schools.lng }).from(s.schools).where(eq(s.schools.id, sid))]);
   const spots = riders.flatMap((r) => (r.lat !== null && r.lng !== null ? [{ id: r.id, lat: r.lat, lng: r.lng, name: `${r.name} ${r.last}` }] : [])); if (!spots.length) return null;
   const end = kind === "pickup" && school && school.lat !== null && school.lng !== null ? { lat: school.lat, lng: school.lng } : null;
-  const { order, way } = await fastest(start, spots, end); const points: Point[] = [start, ...order, ...(end ? [end] : [])]; const legs = way?.legs ?? straightLegs(points); const first = order[0];
-  return { ways: await waysTo(start, first, lang), first, order: order.map((p) => p.name), line: way?.line ?? points.map((p) => [p.lat, p.lng] as [number, number]), road: !!way, seconds: legs.reduce((n, x) => n + x, 0),
+  const [known, before, learned] = await Promise.all([knownOf(db, sid, routeId, kind), drivenOrders(db, sid, routeId, kind, spots), learnedOf(db, sid, routeId, kind)]);
+  const { order, way } = await fastest(start, spots, end, known, before); const points: Point[] = [start, ...order, ...(end ? [end] : [])]; const legs = way?.legs ?? realLegs(known, points, straightLegs(points), false); const first = order[0];
+  return { ways: await knownWays(db, sid, routeId, kind, start, first, await waysTo(start, first, lang), lang), learned, first, order: order.map((p) => p.name), line: way?.line ?? points.map((p) => [p.lat, p.lng] as [number, number]), road: !!way, seconds: legs.reduce((n, x) => n + x, 0),
     metres: way?.dists ? way.dists.reduce((n, x) => n + x, 0) : Math.round(points.slice(1).reduce((n, p, i) => n + metres(points[i], p) * ROAD, 0)) };
 }
 
@@ -45,10 +49,12 @@ export async function planTrip(db: DB, sid: string, day: string, tripId: string,
   const home = school && school.lat !== null && school.lng !== null ? { lat: school.lat, lng: school.lng } : null; const drop = trip.kind === "dropoff";
   const start = from ?? (drop ? home : null); const end = drop ? null : home; const old = again ? trip.plan : null; const done = old?.done ?? [];
   const spots = (await ridersOf(db, sid, day, [trip.routeId])).flatMap((r) => (r.lat !== null && r.lng !== null && !done.includes(r.id) ? [{ id: r.id, lat: r.lat, lng: r.lng }] : []));
-  const { order, way } = await fastest(start, spots, end); const points: Point[] = [...(start ? [start] : []), ...order, ...(end ? [end] : [])]; const legs = way?.legs ?? straightLegs(points);
-  let t = 0; const stops = order.map((p, i) => { t += (start ? legs[i] : i ? legs[i - 1] : 0) ?? 0; return { id: p.id, at: [p.lat, p.lng] as [number, number], s: t }; });
+  const [known, before] = await Promise.all([knownOf(db, sid, trip.routeId, trip.kind), again ? [] : drivenOrders(db, sid, trip.routeId, trip.kind, spots)]);
+  const { order, way } = await fastest(start, spots, end, known, before); const points: Point[] = [...(start ? [start] : []), ...order, ...(end ? [end] : [])]; const straight = straightLegs(points), legs = way?.legs ?? realLegs(known, points, straight, false);
+  const said = way?.base ?? straight; const rawAt = (i: number) => (start ? (again && !i ? undefined : said[i]) : said[i - 1]); // from the middle of a road isn't a whole part
+  let t = 0; const stops = order.map((p, i) => { t += (start ? legs[i] : i ? legs[i - 1] : 0) ?? 0; const raw = rawAt(i); return { id: p.id, at: [p.lat, p.lng] as [number, number], s: t, ...(raw !== undefined && { raw }) }; }); const endRaw = end ? rawAt(order.length) : undefined;
   const begun = again ? old?.start ?? null : start ? [start.lat, start.lng] as [number, number] : null;
-  const make = (now: string[], was: TripPlan["stops"]): TripPlan => ({ start: begun, stops: [...was, ...stops], line: way?.line ?? points.map((p) => [p.lat, p.lng] as [number, number]), road: !!way, ...(end && { end: [end.lat, end.lng] as [number, number] }), ...(now.length && { done: now }), ...(way?.jams && { jams: way.jams }) });
+  const make = (now: string[], was: TripPlan["stops"]): TripPlan => ({ start: begun, stops: [...was, ...stops], line: way?.line ?? points.map((p) => [p.lat, p.lng] as [number, number]), road: !!way, ...(end && { end: [end.lat, end.lng] as [number, number] }), ...(endRaw !== undefined && { endRaw }), ...(now.length && { done: now }), ...(way?.jams && { jams: way.jams }) });
   const roads = start && way ? roadsOf(start, order, way) : null;
   return db.transaction(async (tx) => { // a stop may have been ticked off while the service was asked
     const [now] = await tx.select({ plan: s.busTrips.plan }).from(s.busTrips).where(eq(s.busTrips.id, trip.id)).for("update"); const ticked = again ? now?.plan?.done ?? [] : [];
@@ -72,7 +78,7 @@ export async function tellStart(db: DB, sid: string, day: string, tripId: string
   const to = riders.flatMap((r) => { const f = fam.find((y) => y.id === r.studentId); return f ? [{ ...f, r, title: text(r) }] : []; });
   await notify(db, { schoolId: sid, kind: "bus", from: x.name }, to.map((y) => ({ userId: y.userId, title: y.title, href: "/app/bus" })));
   await notifyRoles(db, { schoolId: sid, kind: "bus", from: x.name, skip: trip.driverUserId ?? undefined, title: t("The bus has left on {route}: {kind}.").replace("{route}", route?.name ?? "").replace("{kind}", t(BUS_KINDS[drop ? "dropoff" : "pickup"]).toLowerCase()) }, WATCH_ALL_ROLES, "/app/bus");
-  if (smsAuto(x.sms).busStart && to.length) await sendSms(db, x, to.map((y) => ({ to: y.phone, kind: "bus", ref: `busstart:${trip.id}:${y.r.id}`, body: `${x.name}: ${y.title}` })), "Transport", true);
+  if (smsAuto(x.sms).busStart && to.length) await sendBusSms(db, x, to.map((y) => ({ to: y.phone, kind: "bus", ref: `busstart:${trip.id}:${y.r.id}`, body: `${x.name}: ${y.title}` })));
   return to.length;
 }
 

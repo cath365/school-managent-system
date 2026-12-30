@@ -100,11 +100,11 @@ export async function trackerFix(db: DB, fix: TrackerFix, relay: boolean, now = 
     const fresh = sql`coalesce(${s.busTrips.at}, ${s.busTrips.createdAt}) > ${new Date(now.getTime() - OFF_ROAD_MS)}`;
     const [trip] = await db.select().from(s.busTrips).where(and(eq(s.busTrips.schoolId, sid), eq(s.busTrips.vehicleId, v.id), isNull(s.busTrips.endedAt), fresh)).orderBy(desc(s.busTrips.createdAt)).limit(1).for("update");
     if (trip) {
-      if (trip.source !== "tracker") { await moveBus(db, sid, day, trip, p); return { ok: true, did: "moved", trip: trip.id, sid, day }; } // the driver's phone trip: the tracker keeps it going
+      if (trip.source !== "tracker") { await moveBus(db, sid, day, trip, p, {}, fix.at); return { ok: true, did: "moved", trip: trip.id, sid, day }; } // the driver's phone trip: the tracker keeps it going
       const rest = trip.restLat !== null && trip.restLng !== null ? { lat: trip.restLat, lng: trip.restLng } : null;
-      if (!rest || metres(rest, fix) > STILL_M) { await moveBus(db, sid, day, trip, p, { restLat: fix.lat, restLng: fix.lng, movedAt: now }); return { ok: true, did: "moved", trip: trip.id, sid, day }; }
+      if (!rest || metres(rest, fix) > STILL_M) { await moveBus(db, sid, day, trip, p, { restLat: fix.lat, restLng: fix.lng, movedAt: now }, fix.at); return { ok: true, did: "moved", trip: trip.id, sid, day }; }
       if (now.getTime() - (trip.movedAt ?? trip.createdAt).getTime() > STILL_MS) { await db.update(s.busTrips).set({ endedAt: now }).where(eq(s.busTrips.id, trip.id)); return { ok: true, did: "ended" }; }
-      await moveBus(db, sid, day, trip, p); return { ok: true, did: "moved", trip: trip.id, sid, day };
+      await moveBus(db, sid, day, trip, p, {}, fix.at); return { ok: true, did: "moved", trip: trip.id, sid, day };
     }
     // Not on a trip: start one if the bus drives off, on a school day, in school hours, not just after the last trip.
     const moving = (fix.speed ?? 0) > START_SPEED || (!!before && now.getTime() - before.at.getTime() < OLD_MS && metres(before, fix) > START_MOVE);

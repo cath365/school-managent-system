@@ -5,7 +5,7 @@ import { metres, type Point } from "./bus";
 
 export type Turn = { at: number; type: string; side: string; road: string; text: string }; // at: metres from the start of the way
 export type Guide = { long: number; turns: Turn[]; say: [at: number, text: string][] }; // say: speak this from so many metres on
-export type Followed = { line: [number, number][]; legs: number[]; late?: number; via?: string; guide?: Guide };
+export type Followed = { line: [number, number][]; legs: number[]; late?: number; via?: string; guide?: Guide; known?: number; usual?: number; own?: boolean }; // known: on how many of its last trips the bus took this road; own: the service didn't suggest it
 export const OFF_WAY = 60; // metres from the way: the driver took another road
 export const BETTER = 120; // seconds: another way must win this much before the driver is sent another way
 const MISSED = 150; // metres: a sentence this far behind is not said any more
@@ -58,6 +58,7 @@ export function whyThis(ways: Followed[], pick: number, w: Record<string, string
   const take = way.via ? w.takeRoad.replace("{road}", way.via) : w.takeThis; const out = [take];
   if (other) { const d = other.legs[0] - way.legs[0]; const b = other.via && other.via !== way.via ? other.via : w.theOther;
     out.push((d >= 60 ? w.faster : d <= -60 ? w.slower : w.sameTime).replace("{n}", min(Math.abs(d))).replace("{other}", b)); if (d >= 60 && (other.late ?? 0) >= 60) out.push(w.otherSlow.replace("{other}", b).replace("{n}", min(other.late!))); }
+  if (way.known && way.usual) out.push(w.yourBus.replace("{k}", String(way.known)).replace("{n}", String(Math.max(1, Math.round(way.usual / 60)))));
   if ((way.late ?? 0) >= 60) out.push(w.addsTime.replace("{n}", min(way.late!)));
   return out.join(" ").replace(/\b1 minutes\b/g, "1 minute"); // the same in English and French
 }

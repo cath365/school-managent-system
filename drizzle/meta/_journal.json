@@ -218,6 +218,13 @@
       "when": 1798895600000,
       "tag": "0031_school_place",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1798895700000,
+      "tag": "0032_bus_learn",
+      "breakpoints": true
     }
   ]
 }

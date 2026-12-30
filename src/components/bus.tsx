@@ -97,7 +97,7 @@ function useBest(trip: string, key: string, on: boolean, where: () => { lat: num
   const again = useCallback(() => askNow.current(), []); return { best, again, ways: ways && ways.stop === best?.next?.id ? ways.list : null };
 }
 /** The driver's phone: sends where it is every 10 seconds while the trip is on, keeps the screen awake, and shows the best way to go. */
-export function BusDriver({ trip, riders, w, end, save, stopDone, again, voice }: { voice: { lang: string; w: W }; trip: { id: string; route: string; kind: string; plan: DrivePlan | null }; riders: { id: string; name: string; stop: string | null; lat: number | null; lng: number | null }[]; w: W; end: Action; save: Action; stopDone: Action; again: Action }) {
+export function BusDriver({ trip, riders, w, end, save, stopDone, again, voice, slow }: { slow: { lat: number; lng: number; s: number }[]; voice: { lang: string; w: W }; trip: { id: string; route: string; kind: string; plan: DrivePlan | null }; riders: { id: string; name: string; stop: string | null; lat: number | null; lng: number | null }[]; w: W; end: Action; save: Action; stopDone: Action; again: Action }) {
   const [pos, setPos] = useState<Pos | null>(null); const [state, setState] = useState<"wait" | "ok" | "denied" | "none" | "net" | "ended">("wait"); const [sent, setSent] = useState(0); const [told, setTold] = useState(0);
   const last = useRef<{ at: number; p: Pos } | null>(null); const now = useRef<Pos | null>(null); const [dir, setDir] = useState<number | null>(null); const turned = useRef<Pos | null>(null);
   useEffect(() => {
@@ -123,6 +123,9 @@ export function BusDriver({ trip, riders, w, end, save, stopDone, again, voice }
   const next = best ? best.next : null; const name = new Map(riders.map((r) => [r.id, r.name])); const v = voice.w;
   const title = !next ? "" : next.id === "school" ? v.nowSchool : next.id === "home" ? v.nowHome : v.nextStop.replace("{name}", name.get(next.id) ?? "");
   const guide = useGuide({ stop: next?.id ?? "", title, list: ways, pos, spoken: v, lang: voice.lang, reroute }); const chosen = guide.chosen, setChosen = guide.choose; const way = ways?.[chosen] ?? null; const last2 = next?.id === "school" || next?.id === "home";
+  // Places that were slow on most past trips at this time: the nearest one ahead is shown, and said once when it comes close.
+  const slowNext = pos && dir !== null ? slow.map((x) => ({ ...x, m: metres(pos, x) })).filter((x) => x.m < 3000 && x.m > 60 && Math.abs(((bearing(pos, x) - dir + 540) % 360) - 180) < 60).sort((a, b) => a.m - b.m)[0] ?? null : null; const slowMin = slowNext ? String(Math.max(1, Math.round(slowNext.s / 60))) : "";
+  const slowSaid = useRef(new Set<string>()); const sayAt = slowNext && slowNext.m < 500 ? `${slowNext.lat},${slowNext.lng}` : ""; const tell = guide.tell; useEffect(() => { if (!sayAt || slowSaid.current.has(sayAt)) return; slowSaid.current.add(sayAt); tell(v.slowAhead.replace("{n}", slowMin).replace(/\b1 minutes\b/, "1 minute")); }, [sayAt, slowMin, tell, v]);
   const n = new Map((plan?.order ?? []).map((id, i) => [id, i + 1])); const list = [...riders].sort((a, b) => (n.get(a.id) ?? 999) - (n.get(b.id) ?? 999));
   const marks: Mark[] = [...(pos ? [{ id: "me", lat: pos.lat, lng: pos.lng, kind: "bus" as const, dir: dir ?? facing([], plan?.line), label: w.here }] : []), ...(plan?.start ? [{ id: "start", lat: plan.start[0], lng: plan.start[1], kind: "start" as const, label: w.start }] : []), ...(plan?.end ? [{ id: "end", lat: plan.end[0], lng: plan.end[1], kind: "school" as const, label: w.school }] : []),
     ...riders.flatMap((r) => (r.lat !== null && r.lng !== null ? [n.has(r.id) ? { id: r.id, lat: r.lat, lng: r.lng, kind: "stop" as const, n: n.get(r.id), dim: done.has(r.id), label: `${n.get(r.id)}. ${r.name}` } : { id: r.id, lat: r.lat, lng: r.lng, kind: "spot" as const, label: r.name }] : []))];
@@ -136,9 +139,10 @@ export function BusDriver({ trip, riders, w, end, save, stopDone, again, voice }
       {!next ? <p style={{ margin: 0 }}><b>{w.allDone}</b></p> : <>
         <div><span className="small muted">{next.id === "school" ? w.toSchool : next.id === "home" ? w.toHome : w.next}</span><h2 data-next={next.id}>{next.id === "school" ? w.school : next.id === "home" ? w.home : `${n.get(next.id)}. ${name.get(next.id) ?? ""}`}</h2></div>
         {!!ways?.length && <GuideBar guide={guide} why={whyThis(ways, chosen, w)} w={w} />}
+        {slowNext && <p className="small" style={{ margin: 0 }} id="bus-slow"><b>{w.slowIn.replace("{km}", km(Math.round(slowNext.m / 50) * 50)).replace("{n}", slowMin).replace(/\b1 minutes\b/, "1 minute")}</b></p>}
         {guide.faster && ways && <div className="bus-faster" id="bus-faster"><span><b>{w.fasterNow}</b> {whyThis(ways, 0, w)}</span><button type="button" className="btn primary" onClick={() => setChosen(0)}>{w.takeIt}</button></div>}
         {!!ways?.length && <div className="bus-ways" id="bus-ways">{ways.map((x, i) => { const tr = trafficOf(x); const late = Math.round((x.late ?? 0) / 60); return <button key={i} type="button" className={i === chosen ? "bus-way on" : "bus-way"} aria-pressed={i === chosen} data-way={i} onClick={() => setChosen(i)}>
-          <span className="small">{i === 0 ? w.fastest : w.otherWay}</span><b>{Math.max(1, Math.round(x.legs[0] / 60))} {w.min}{x.dists && <small> · {km(x.dists[0])}</small>}</b>
+          <span className="small">{x.own ? w.ownRoad : i === 0 ? w.fastest : w.otherWay}</span><b>{Math.max(1, Math.round(x.legs[0] / 60))} {w.min}{x.dists && <small> · {km(x.dists[0])}</small>}</b>
           {x.via && <small>{w.via} {x.via}</small>}{tr !== null && <small className={`bus-t bus-t${tr}`}>{w[`traffic${tr}`]}</small>}{late >= 1 && <small>+{late} {w.min} {w.usual}</small>}</button>; })}</div>}
         {!best.service && <p className="small muted" style={{ margin: 0 }}>{w.noRoads}</p>}
         <div className="row" style={{ flexWrap: "wrap" }}>

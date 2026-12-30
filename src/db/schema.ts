@@ -5,6 +5,7 @@ import {
 import { sql } from "drizzle-orm";
 import type { TaxYears } from "../lib/paye";
 import type { Discount, FeeRules } from "../lib/discounts";
+import type { LegPoint, OpenLeg } from "../lib/bus-learn";
 
 const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({ dataType: () => "bytea" });
 const money = (name: string) => numeric(name, { precision: 14, scale: 2, mode: "number" });
@@ -630,8 +631,9 @@ export const transportAllocations = pgTable("transport_allocations", {
 /** A bus on the road: the driver's phone sends where it is, parents and the school watch it. lib/bus.ts */
 /** The way a trip will go: where it started, the pick-up points in order with about how many seconds from the start, and the line to draw. */
 export type TripPlan = {
-  start: [number, number] | null; stops: { id: string; at: [number, number]; s: number }[]; line: [number, number][]; road: boolean;
+  start: [number, number] | null; stops: { id: string; at: [number, number]; s: number; raw?: number }[]; line: [number, number][]; road: boolean;
   end?: [number, number]; // the school, on the morning trip
+  endRaw?: number; // raw: the seconds of that part alone as the service said, before what the bus learned. lib/bus-learn.ts
   done?: string[]; // the stops the bus has been to, or the driver ticked off
   jams?: Jam[]; // slow traffic on the line, when the routing service knows it
 };
@@ -652,7 +654,15 @@ export const busTrips = pgTable("bus_trips", {
   roads: jsonb("roads").$type<Record<string, { s: number; m: number; d?: number }>>().notNull().default({}), // by road from the bus to each pick-up point: seconds and metres. lib/routing.ts
   roadsAt: timestamp("roads_at", { withTimezone: true }), // when those were worked out
   plan: jsonb("plan").$type<TripPlan>(), // the way the bus will go, from where it started through the pick-up points in order. lib/bus-plan.ts
+  leg: jsonb("leg").$type<OpenLeg>(), // the part being driven now, to learn from. lib/bus-learn.ts
 }, (t) => [index("bus_trips_open_idx").on(t.schoolId, t.endedAt)]);
+/** Parts of trips really driven, from one stop to the next: what the bus learns from. The last ten of each part. lib/bus-learn.ts */
+export const busLegs = pgTable("bus_legs", {
+  ...base(), routeId: uuid("route_id").notNull().references(() => routes.id, { onDelete: "cascade" }), tripId: uuid("trip_id").notNull().references(() => busTrips.id, { onDelete: "cascade" }), kind: text("kind").notNull(),
+  fromLat: doublePrecision("from_lat").notNull(), fromLng: doublePrecision("from_lng").notNull(), toLat: doublePrecision("to_lat").notNull(), toLng: doublePrecision("to_lng").notNull(),
+  seconds: integer("seconds").notNull(), est: integer("est"), road: boolean("road").notNull().default(false), // est: what was said before the trip, by road or in straight lines
+  wait: integer("wait").notNull().default(0), metres: integer("metres").notNull(), line: jsonb("line").$type<LegPoint[]>().notNull(), // wait: seconds it stood at the stop before
+}, (t) => [index("bus_legs_route_idx").on(t.schoolId, t.routeId, t.kind, t.createdAt)]);
 export const assets = pgTable("assets", {
   ...base(), name: text("name").notNull(), category: text("category"), quantity: integer("quantity").notNull().default(1),
   unitCost: money("unit_cost"), location: text("location"), condition: text("condition").notNull().default("good"),
