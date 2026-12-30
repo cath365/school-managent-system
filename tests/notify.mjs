@@ -39,7 +39,7 @@ await owner.fill("main [name=body]", "Open Report cards and press Print."); awai
 ok("the owner's reply rings the school", await rung(admin, /Support message[\s\S]*How do I print report cards/), await popup(admin).innerText().catch(() => "no popup")); await answer(admin);
 
 /* 4. Fees paid online ring the accountant */
-await go(admin, "/app/mobile-money"); await admin.selectOption("#provider", "practice"); await admin.fill("[name=numbers]", "Pay to 0970000000"); await click(admin, admin.locator("button", { hasText: "Save mobile money settings" }));
+await go(admin, "/app/mobile-money"); await admin.check("[name=practice]"); await admin.locator("#business-name summary").click(); await admin.fill("[name=numbers]", "Pay to 0970000000"); await click(admin, admin.locator("button", { hasText: "Save business name" }));
 const acc = await person("accountant@demo.local"); await go(acc, "/app"); const parent = await person("parent@demo.local"); await go(parent, "/app/invoices");
 let inv = null; for (const h of await parent.locator('main a[href^="/app/invoices/"]').evaluateAll((a) => a.map((x) => x.getAttribute("href")))) { await go(parent, h); if ((await parent.innerText("main")).includes("Pay with mobile money")) { inv = h; break; } }
 const pay = parent.locator("form:has([name=phone])").first(); await pay.locator("[name=phone]").fill("0712345678"); await pay.locator("[name=amount]").fill("10"); await click(parent, pay.locator("button"));

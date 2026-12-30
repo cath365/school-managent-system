@@ -14,9 +14,9 @@ const until = async (p, test, ms = 20000) => { const end = Date.now() + ms; whil
 /* 1. The administrator turns on practice mode */
 const admin = await person(); await login(admin, "admin@demo.local"); await go(admin, "/app/mobile-money");
 ok("the page opens", (await admin.innerText("main")).includes("Mobile money"));
-await admin.selectOption("#provider", "mpesa"); ok("M-Pesa asks for its keys", await admin.locator("#set_consumerKey").isVisible() && await admin.locator("#set_passkey").isVisible());
-await admin.selectOption("#provider", "practice"); await admin.fill("[name=numbers]", "Paybill 123456, account: the invoice number");
-await click(admin, admin.locator("button", { hasText: "Save mobile money settings" })); ok("practice mode saved", /Practice mode is on/.test(await note(admin)), await note(admin));
+ok("only the business name is asked", !/API key|Lenco|M-Pesa|Flutterwave|Stripe/.test(await admin.innerText("main")));
+await admin.fill("[name=businessName]", "Demo Fees Office"); await admin.locator("#business-name summary").click(); await admin.fill("[name=numbers]", "Paybill 123456, account: the invoice number"); await admin.check("[name=practice]");
+await click(admin, admin.locator("button", { hasText: "Save business name" })); ok("practice mode saved", /Practice mode is on/.test(await note(admin)), await note(admin));
 
 /* 2. A parent pays from the invoice and approves the request */
 const parent = await person(); await login(parent, "parent@demo.local"); await go(parent, "/app/invoices");
@@ -24,7 +24,7 @@ let invoice = null;
 for (const href of await parent.locator('main a[href^="/app/invoices/"]').evaluateAll((a) => a.map((x) => x.getAttribute("href")))) {
   await go(parent, href); if ((await parent.innerText("main")).includes("Pay with mobile money")) { invoice = href; break; }
 }
-ok("an unpaid invoice offers mobile money", !!invoice);
+ok("an unpaid invoice offers mobile money", !!invoice); ok("the parent sees the business name", (await parent.innerText("main")).includes("You are paying Demo Fees Office"));
 const receipts = async () => parent.locator('main section:has(h2:text-is("Payments")) tbody tr:has(a[href^="/app/receipts/"])').count();
 const before = await receipts();
 const pay = parent.locator("form:has([name=phone])").first(); await pay.locator("[name=phone]").fill("0712345678"); await pay.locator("[name=amount]").fill("10");
@@ -53,12 +53,9 @@ await go(acc, "/app/payments"); ok("it is in Payments received as mobile money",
 
 /* 5. The owner turns on practice mode, and the school pays its rent by phone */
 const owner = await person(); await login(owner, "owner@demo.local"); await go(owner, "/platform/settings");
-for (const [p, label, number, name] of [["mtn", "MTN Mobile Money", "0966 123 456", "Test Owner"], ["airtel", "Airtel Money", "0977 123 456", "Test Owner Two"]]) {
-  const box = owner.locator(`#pay-${p}`); await box.locator("[name=number]").fill(number); await box.locator("[name=receiveName]").fill(name); await click(owner, box.locator("button", { hasText: `Save ${label}` }));
-  ok(`the owner's ${label} number is saved`, /Schools now see this number/.test(await note(owner)), await note(owner));
-}
-await go(owner, "/platform/settings"); ok("both numbers are still there", await owner.locator("#pay-mtn [name=number]").inputValue() === "0966 123 456" && await owner.locator("#pay-airtel [name=number]").inputValue() === "0977 123 456");
-await go(admin, "/app/subscription"); const how = await admin.innerText("main"); ok("the school sees both numbers and names", ["0966 123 456", "Test Owner", "0977 123 456", "Test Owner Two"].every((x) => how.includes(x)), how); ok("but no phone request without keys", !how.includes("Send the request to the phone"));
+const box = owner.locator("#pay-bila"); await box.locator("[name=number]").fill("0966 123 456"); await box.locator("[name=receiveName]").fill("Test Owner"); await click(owner, box.locator("button.primary")); ok("the owner's number is saved", /Schools now see this number/.test(await note(owner)), await note(owner));
+ok("no other service is offered", !/Lenco|M-Pesa|Airtel Money|MTN Mobile/.test(await owner.innerText("#mobile-money"))); ok("the owner sees the school's name", (await owner.innerText("#school-names")).includes("Demo Fees Office"));
+await go(admin, "/app/subscription"); const how = await admin.innerText("main"); ok("the school sees the number and name", ["0966 123 456", "Test Owner"].every((x) => how.includes(x)), how);
 await owner.check("#practice"); await click(owner, owner.locator("button", { hasText: "Save practice mode" })); ok("owner's practice mode saved", /Practice mode is on/.test(await note(owner)), await note(owner));
 await go(admin, "/app/subscription"); const until0 = await admin.locator("dl.facts dd").nth(2).innerText();
 const rent = admin.locator("form:has([name=phone])"); ok("the school can pay now by phone", await rent.isVisible());

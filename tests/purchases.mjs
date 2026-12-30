@@ -1,4 +1,4 @@
-/* Extras paid by phone open by themselves, and logins go out by SMS. Needs fresh demo data, tests/lenco-stub.mjs on 54700 and
+/* Extras paid by phone open by themselves, and logins go out by SMS. Needs fresh demo data, tests/bila-stub.mjs on 54700 and
    tests/sms-stub.mjs on 54500, and the app started with MOMO_TEST_URL=http://127.0.0.1:54700 ZAMBOX_API_KEY=testkey SMS_TEST_URL=http://127.0.0.1:54500:
    node tests/purchases.mjs http://localhost:3230 http://127.0.0.1:54500 */
 import { chromium } from "playwright-core";
@@ -7,11 +7,11 @@ const ok = (n, y, more = "") => { if (!y) bad++; console.log(y ? "ok  " : "FAIL"
 const person = async (login) => { const p = await (await b.newContext({ viewport: { width: 1360, height: 900 } })).newPage(); p.setDefaultTimeout(60000); p.on("pageerror", (e) => ok(`no page error (${login})`, false, e.message)); p.on("dialog", (d) => d.accept()); await p.goto(base + "/login"); await p.fill("[name=login]", login); await p.fill("[name=password]", "demo1234"); await p.click("form button.primary"); await p.waitForURL(/\/(app|platform)/); return p; };
 const go = (p, x) => p.goto(base + x, { waitUntil: "networkidle" }); const sent = async () => (await fetch(stub + "/__sent")).json();
 
-// The owner charges in kwacha and switches on Lenco for automatic payments
+// The owner charges in kwacha and switches on Bila for automatic payments
 const owner = await person("owner@demo.local"); await go(owner, "/platform/settings"); await owner.selectOption("select[name=currency]", "ZMW"); await owner.getByRole("button", { name: "Save settings" }).click(); await owner.locator(".note.good").first().waitFor();
-await go(owner, "/platform/settings"); const lenco = owner.locator("#pay-lenco"); ok("the owner's Lenco note says the owner gets the whole amount", /you receive the whole amount/.test(await lenco.textContent()));
-await lenco.locator("summary").click(); await lenco.locator("[name=set_apiToken]").fill("testtoken"); await lenco.locator("[name=live]").check(); await lenco.locator("button.primary").click(); await lenco.locator(".note.good, .note.bad").first().waitFor();
-ok("Lenco is saved for the owner", await lenco.locator(".note.good").count() > 0, await lenco.innerText());
+await go(owner, "/platform/settings"); const bila = owner.locator("#pay-bila"); ok("the owner's Bila note says the owner gets the whole amount", /you receive the whole amount/.test(await bila.textContent()));
+await owner.locator("#pay-bila summary").click(); await owner.fill("[name=set_apiKey]", "sk_test_good1234567890"); await owner.fill("[name=set_walletId]", "cmrurfctf0002qci31ixsb3xg"); await bila.locator("button.primary").click(); await bila.locator(".note.good, .note.bad").first().waitFor();
+ok("Bila is saved for the owner", await bila.locator(".note.good").count() > 0, await bila.innerText());
 
 // SMS: paid by phone, there at once
 const admin = await person("admin@demo.local"); await go(admin, "/app/sms"); const left = async () => { await go(admin, "/app/sms"); return Number((await admin.locator(".tile b").first().innerText()).trim()); };

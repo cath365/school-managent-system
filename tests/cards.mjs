@@ -1,4 +1,4 @@
-/* Card payments through Stripe's real test system: a parent pays fees and a school pays rent with Stripe's test card.
+/* Card payments through Stripe's real test system: a school pays rent with Stripe's test card.
    Needs fresh demo data, a running app started with STRIPE_SECRET_KEY set to a Stripe test key, and the same key here:
    STRIPE_TEST_KEY=sk_test_... node tests/cards.mjs http://localhost:3000 */
 import { chromium } from "playwright-core";
@@ -26,32 +26,7 @@ const payOnStripe = async (p, back) => {
   await pay.click(); await p.waitForURL(back, { timeout: 180000 }); await p.waitForLoadState("networkidle");
 };
 
-/* 1. The school turns on cards with its Stripe key */
-const admin = await person(); await login(admin, "admin@demo.local"); await go(admin, "/app/mobile-money");
-ok("the page is now called Online payments", (await admin.innerText("main")).includes("Online payments"));
-const cf = admin.locator("form:has([name=cardKey])"); await cf.locator("[name=cardKey]").fill("sk_test_wrongkey1234567890"); await cf.locator("button").click(); await settle(admin);
-ok("a wrong key is refused", /did not accept this key/.test(await note(admin)), await note(admin));
-await cf.locator("[name=cardKey]").fill(key); await cf.locator("button").click(); await settle(admin);
-ok("the right key is saved, in test mode", /test mode/.test(await note(admin)), await note(admin));
-
-/* 2. A parent pays an invoice by card */
-const parent = await person(); await login(parent, "parent@demo.local"); await go(parent, "/app/invoices");
-let invoice = null;
-for (const href of await parent.locator('main a[href^="/app/invoices/"]').evaluateAll((a) => a.map((x) => x.getAttribute("href")))) { await go(parent, href); if ((await parent.innerText("main")).includes("Pay by card")) { invoice = href; break; } }
-ok("an unpaid invoice offers card payment", !!invoice);
-const receipts = () => parent.locator('main section:has(h2:text-is("Payments")) tbody tr:has(a[href^="/app/receipts/"])').count(); const before = await receipts();
-const card = parent.locator("form:has(button:text-is('Pay by card'))"); await card.locator("[name=amount]").fill("25"); await card.locator("button").click();
-await payOnStripe(parent, new RegExp(invoice.replace(/\//g, "\\/")));
-ok("back from Stripe, the receipt is made by itself", await until(parent, async () => (await receipts()) === before + 1), await parent.innerText("main"));
-ok("it shows as a card payment", /pi_\w+/.test(await parent.innerText("main")));
-const acc = await person(); await login(acc, "accountant@demo.local"); await go(acc, "/app/payments?method=card"); ok("Payments received lists it as Card", (await acc.innerText("main")).includes("Card") && /pi_\w+/.test(await acc.innerText("main")));
-
-/* 3. Leaving Stripe's page without paying records nothing */
-await go(parent, invoice); await parent.locator("form:has(button:text-is('Pay by card'))").locator("button").click(); await parent.waitForURL(/checkout\.stripe\.com/, { waitUntil: "commit" });
-await go(parent, invoice); ok("an unfinished card payment waits and makes no receipt", (await parent.innerText("main")).includes("Waiting for the card payment") && (await receipts()) === before + 1);
-
-await parent.locator("form:has(button:text-is('Pay by card'))").locator("button").click(); await parent.waitForURL(/checkout\.stripe\.com/, { waitUntil: "commit" }); await go(parent, invoice);
-ok("a new card payment closes the earlier one", (await parent.innerText("main")).includes("Replaced by a newer card payment"));
+const admin = await person(); await login(admin, "admin@demo.local");
 
 /* 4. A school pays its rent by card */
 await go(admin, "/app/subscription"); const until0 = await admin.locator("dl.facts dd").nth(2).innerText();

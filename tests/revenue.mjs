@@ -9,9 +9,9 @@ const tile = async (p, label) => num(await p.locator(`.tile:has(span:text-is("${
 const csv = (t) => t.replace(/^\uFEFF/, "").split(/\r\n/).map((l) => { const out = []; let cur = "", q = false; for (let i = 0; i < l.length; i++) { const c = l[i]; if (q) { if (c === '"' && l[i + 1] === '"') { cur += '"'; i++; } else if (c === '"') q = false; else cur += c; } else if (c === '"') q = true; else if (c === ",") { out.push(cur); cur = ""; } else cur += c; } out.push(cur); return out; });
 const cents = (n) => Math.round(n * 100);
 
-// A real payment (Real payments ticked, against the pretend Lenco), so there is revenue to count beside the sandbox ones.
-const adm = await login("admin@demo.local"); await adm.goto(base + "/app/mobile-money", { waitUntil: "networkidle" }); await adm.fill("[name=set_apiToken]", "testtoken"); await adm.check("[name=live]");
-await adm.getByRole("button", { name: "Save mobile money settings" }).click(); await adm.locator(".note.good").first().waitFor(); await adm.close();
+// A payment through the owner's Bila account, against the pretend Bila.
+const boss = await login("owner@demo.local"); await boss.goto(base + "/platform/settings", { waitUntil: "networkidle" }); await boss.locator("#pay-bila summary").click(); await boss.fill("[name=set_apiKey]", "sk_test_good1234567890"); await boss.fill("[name=set_walletId]", "cmrurfctf0002qci31ixsb3xg"); await boss.check("[name=schoolFees]"); await boss.locator("#pay-bila button.primary").click(); await boss.locator("#pay-bila .note.good").first().waitFor(); await boss.close();
+const adm = await login("admin@demo.local"); await adm.goto(base + "/app/mobile-money", { waitUntil: "networkidle" }); await adm.getByRole("button", { name: "Save business name" }).click(); await adm.locator(".note.good").first().waitFor(); await adm.close();
 const par = await login("parent@demo.local"); await par.goto(base + "/app/invoices", { waitUntil: "networkidle" });
 const mine = await par.locator("main a[href^='/app/invoices/']").evaluateAll((a) => a.map((x) => x.getAttribute("href")).filter((h) => /[0-9a-f-]{36}$/.test(h))); let box = null;
 for (const h of mine.slice(0, 10)) { await par.goto(base + h, { waitUntil: "networkidle" }); const x = par.locator("section:has(h2:text('Pay with mobile money'))"); if (await x.count()) { box = x; break; } }
@@ -49,7 +49,7 @@ await go("/platform/revenue"); const green = await own.locator("#f-school option
 await own.selectOption("#f-school", green); await own.getByRole("button", { name: "Show" }).click(); await own.waitForURL(/school=/); await own.waitForLoadState("networkidle");
 const schoolsShown = await own.locator("#payments tbody tr td:nth-child(2)").allInnerTexts();
 ok("one school: its payments only", /Revenue: Greenhill/.test(await own.locator("h1").innerText()) && schoolsShown.length > 0 && schoolsShown.every((x) => /Greenhill/.test(x)), schoolsShown.join(", "));
-await go("/platform/revenue?provider=lenco"); const provs = await own.locator("#providers tbody tr").allInnerTexts();
+await go("/platform/revenue?provider=bila"); const provs = await own.locator("#providers tbody tr").allInnerTexts();
 ok("one way of paying", provs.length === 1 && /Lenco/.test(provs[0]), provs.join(" | "));
 await go("/platform/revenue?from=2091-01-01&to=2091-12-31");
 ok("dates with no payments: zero, and the lists say so", (await tile(own, "Commission earned")) === 0 && /No payment matches these filters/.test(await own.locator("#payments").innerText()));

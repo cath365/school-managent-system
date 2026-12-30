@@ -10,7 +10,6 @@ import { SMS_PACKS, smsPrices } from "@/lib/sms-count";
 const VERCEL_ENV = "https://vercel.com/cath365s-projects/school-managent-system/settings/environment-variables";
 const ZAMBOX = "https://zambox.zambrite.com";
 const SMS_COST = 0.25; // what Zambox charges for one SMS, for the first 1,000 each month, before tax
-const SERVICE: Record<string, string> = { lenco: "Lenco", mtn: "MTN", airtel: "Airtel", mpesa: "M-Pesa" };
 const LOW = 20; // below this many kwacha the wallet is shown as running low
 
 type Step = { title: string; done: boolean; optional?: boolean; status: ReactNode; how: ReactNode };
@@ -53,12 +52,12 @@ export async function OwnerGuide({ db, currency, prices }: { db: DB; currency: s
     { title: "Numbers schools pay you on by hand", done: numbers.length > 0,
       status: numbers.length ? `${numbers.length} number${numbers.length > 1 ? "s" : ""} shown to schools.` : "No number yet: schools only see your payment instructions.",
       how: <p>In <Link href="/platform/settings#mobile-money">Settings → Mobile money</Link>, add the number and the name on the account. A school sends the money and types in the transaction number, and you press <b>Confirm payment</b> under <Link href="/platform/payments">Payments</Link>.</p> },
-    { title: "Automatic payments with Lenco", done: auto.length > 0, optional: true,
-      status: auto.length ? `On, through ${auto.map((a) => SERVICE[a.provider] ?? a.provider).join(", ")}.` : "Off: you confirm every payment by hand.",
+    { title: "Automatic payments with Bila", done: auto.length > 0, optional: true,
+      status: auto.length ? "On, through Bila." : "Off: you confirm every payment by hand.",
       how: <><ol className="bullets">
-        <li>In your Lenco dashboard, open <b>Lenco Pay</b> and create an <b>API token</b>.</li>
-        <li>In <Link href="/platform/settings#mobile-money">Settings → Mobile money → Lenco</Link>, open <b>Automatic payments</b>, paste the token, tick <b>Real payments</b> and save.</li>
-      </ol><p className="small muted">Then a request comes to the school's phone, and the subscription, SMS, designs and date stamp open by themselves as soon as it is paid. Lenco's fee is added for the school, so you receive the whole amount.</p></> },
+        <li>In your Bila dashboard, make a <b>secret API key</b> and copy your <b>wallet ID</b>.</li>
+        <li>In <Link href="/platform/settings#mobile-money">Settings → Mobile money</Link>, open <b>Automatic payments</b>, paste them, tick <b>Real payments</b> and save.</li>
+      </ol><p className="small muted">Then a request comes to the school's phone, and the subscription, SMS, designs and date stamp open by themselves as soon as it is paid. Bila's fee is added for the school, so you receive the whole amount.</p></> },
     { title: "Card payments with Stripe", done: !!card && !isTestKey(card), optional: true,
       status: !card ? "Off." : isTestKey(card) ? "A test key is saved, so cards stay off on the live site." : "On.",
       how: <p>Put your live Stripe secret key (<code>sk_live_…</code>) in <code>STRIPE_SECRET_KEY</code> in {ext(VERCEL_ENV, "Vercel")} and redeploy. Stripe takes its fee from what you receive.</p> },

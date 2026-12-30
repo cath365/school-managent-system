@@ -5,7 +5,7 @@ import { UserError } from "@/lib/core";
 import { fmtMoney } from "@/lib/format";
 import { fromCents, toCents } from "@/lib/cents";
 import { ONLINE, chargeCommission } from "@/lib/commission";
-import { cardKeyFor, checkCard, checkFlw, checkRequest, hasKeys, momoAccount, ownerAccounts, refresh, settle, toOwner, type MomoRow } from "@/lib/momo";
+import { accountOf, cardKeyFor, checkCard, checkRequest, refresh, settle, toOwner, type MomoRow } from "@/lib/momo";
 
 /* Payment checks: online payments are matched with what the payment service itself says, and the records are checked against each other.
    A check never changes money by itself, except two safe things: it adds a missing commission record (as the receipt was made) and it notes a
@@ -38,12 +38,8 @@ export async function askProvider(db: DB, m: MomoRow): Promise<Said> {
       const key = await cardKeyFor(db, m.kind, m.schoolId); if (!key || !m.outsideId) return { status: "unknown", message: "The card settings were changed, so Stripe can't be asked." };
       return await checkCard(key, m.outsideId);
     }
-    if (m.provider === "flutterwave") {
-      const key = (await momoAccount(db, m.schoolId))?.flwKey; if (!key) return { status: "unknown", message: "The Flutterwave settings were changed, so Flutterwave can't be asked." };
-      const r = await checkFlw(key, m); return r.amount !== undefined ? { ...r, amount: Math.round((r.amount - m.fee) * 100) / 100 } : r; // Flutterwave's amount has the fee in it
-    }
-    const a = toOwner(m.kind) ? (await ownerAccounts(db)).find((x) => x.provider === m.provider && hasKeys(x)) ?? null : await momoAccount(db, m.schoolId);
-    if (!a || a.provider !== m.provider || !m.outsideId) return { status: "unknown", message: "The mobile money settings were changed, so the service can't be asked." };
+    const a = await accountOf(db, m);
+    if (!a || !m.outsideId) return { status: "unknown", message: "The mobile money settings were changed, so the service can't be asked." };
     return await checkRequest(a, m.outsideId);
   } catch (e) { return { status: "unknown", message: e instanceof Error ? e.message.slice(0, 200) : "The service did not answer." }; }
 }
@@ -93,7 +89,7 @@ export async function runChecks(db: DB, o: { schoolId: string | null; from: stri
         else if (r.status === "waiting") { n.errors++; await issue("unchecked", "Recorded as paid, but the service gave no final answer for it (it may be busy). It is asked again next time."); } // services also say waiting when busy, so this is no proof the money didn't come
         else {
           n.matched++; n.closed += await close(db, and(inArray(s.paymentIssues.kind, PROVIDER_KINDS), eq(s.paymentIssues.subject, m.id)), "Checked again: it agrees with the payment service now.");
-          if (r.fee && !m.fee && m.provider === "lenco") { // the fee the payer paid, which Lenco only says once it is paid
+          if (r.fee && !m.fee && m.provider === "bila") { // the fee the payer paid, which Bila only says once it is paid
             await db.update(s.momoPayments).set({ fee: r.fee }).where(eq(s.momoPayments.id, m.id));
             if (m.paymentId) await db.update(s.platformCommissions).set({ providerFee: r.fee, feePaidBy: "payer" }).where(and(eq(s.platformCommissions.paymentId, m.paymentId), isNull(s.platformCommissions.feePaidBy)));
             n.fixed++;

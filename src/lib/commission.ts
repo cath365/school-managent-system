@@ -120,7 +120,8 @@ export async function endAgreement(db: DB, id: string, lastDay: string) {
 async function testPayment(db: DB, m: MomoRow) {
   const [a] = await db.select().from(s.momoAccounts).where(eq(s.momoAccounts.schoolId, m.schoolId)).limit(1);
   if (m.provider === "stripe") return /^(sk|rk)_test_/.test(a?.cardKey ?? "");
-  if (m.provider === "flutterwave") return /^FLWSECK_TEST/i.test(a?.flwKey ?? "");
+  // Fees through Bila come in on the owner's account, the one with no school.
+  if (m.provider === "bila") return !(await db.select({ live: s.momoAccounts.live }).from(s.momoAccounts).where(and(isNull(s.momoAccounts.schoolId), eq(s.momoAccounts.provider, "bila"), eq(s.momoAccounts.live, true)))).length;
   return !(a && a.provider === m.provider && a.live);
 }
 
@@ -135,7 +136,7 @@ export async function chargeCommission(db: DB, p: Payment, o: { momo?: MomoRow |
   const items = await db.select({ category: s.invoiceItems.category, amount: s.invoiceItems.amount }).from(s.invoiceItems).where(eq(s.invoiceItems.invoiceId, p.invoiceId));
   const [inv] = await db.select({ discounts: s.invoices.discounts }).from(s.invoices).where(eq(s.invoices.id, p.invoiceId));
   const r = calcCommission(ag, allocate(netLines(items, inv?.discounts ?? []).lines, Math.max(0, toCents(p.amount) - toCents(p.excess))), currency);
-  const fee = momo && online ? toCents(momo.fee) : 0; // Lenco and Flutterwave say their fee: the payer paid it on top, so the school still got the whole amount
+  const fee = momo && online ? toCents(momo.fee) : 0; // Bila says its fee: the payer paid it on top, so the school still got the whole amount
   const [row] = await db.insert(s.platformCommissions).values({
     schoolId: p.schoolId, paymentId: p.id, momoPaymentId: momo?.id ?? null, invoiceId: p.invoiceId, paidOn: p.paidOn, currency,
     online, channel: online ? momo!.provider : momo ? "reported" : p.method,

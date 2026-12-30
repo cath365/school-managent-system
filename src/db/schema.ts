@@ -751,16 +751,16 @@ export const designPurchases = pgTable("design_purchases", {
 
 /* ---------------------------------------------------------------- mobile money */
 
-/** Where mobile money goes. One row per school (fees), and one with no school for the platform owner (rent). */
+/** Mobile money goes through the platform owner's Bila account: the row with no school. A school's row holds only the business name parents see, and numbers for money sent by hand. */
 export const momoAccounts = pgTable("momo_accounts", {
   id: id(),
   schoolId: uuid("school_id").references(() => schools.id, { onDelete: "cascade" }), // null = the platform owner
-  provider: text("provider").notNull().default("off"), // off | practice | lenco | bila | mpesa | mtn | airtel
+  provider: text("provider").notNull().default("off"), // off | practice | bila (older rows may name a service that was taken out)
   live: boolean("live").notNull().default(false), // false = the provider's test system
   settings: jsonb("settings").$type<Record<string, string>>().notNull().default({}),
   numbers: text("numbers"), // numbers payers can send money to by themselves
-  cardKey: text("card_key"), // the school's Stripe secret key, for card payments (rent uses STRIPE_SECRET_KEY)
-  flwKey: text("flw_key"), // the school's Flutterwave secret key: parents pay with MTN, Airtel, Zamtel or a card on Flutterwave's page
+  cardKey: text("card_key"), // no longer filled in: only older card payments are checked with it
+  flwKey: text("flw_key"), // no longer used: Flutterwave was taken out
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex("momo_accounts_school_uq").on(t.schoolId)]);
 

@@ -7,7 +7,7 @@ import { fromCents, shareOut, toCents } from "@/lib/cents";
 
 /* Refunds: money a school pays back to a payer, against one receipt.
    The school's money is in its own account, so the school pays it back itself (mobile money, bank, cash...). No payment service is asked to move
-   money from here: Lenco has no refund in its API, and a refund through Flutterwave or Stripe would move real money, which this system never starts on its own.
+   money from here: a refund through Bila or Stripe would move real money, which this system never starts on its own.
    Recording the refund:
    - takes it off what the invoice has been paid (so the balance shows again, unless it was money beyond what was owed);
    - uses up first what was paid beyond what was owed (the excess), which earned no commission;

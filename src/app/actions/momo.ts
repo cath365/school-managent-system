@@ -10,7 +10,7 @@ import { notifyRoles } from "@/lib/alerts";
 import { fmtMoney, isUuid, round2 } from "@/lib/format";
 import { freeToPay, reserveFee, waitingFees } from "@/lib/momo";
 import { fromCents, toCents } from "@/lib/cents";
-import { accountCurrency, checkFlw, closeCard, flwFee, isFlwTestKey, looksLikeFlwKey, saveFlwKey, startFlw, testFlwKey, hasKeys, momoAccount, newToken, ownerAccounts, ownerCardKey, payerPhone, pretendAllowed, purchasePage, ready, refresh, rentAccounts, rentCardKey, saveAccount, saveCardKey, saveOwnerAccount, savePractice, settle, startCard, startRequest, testAccount, testCardKey, toOwner, wholeOnly, type Account, type MomoRow } from "@/lib/momo";
+import { accountCurrency, businessName, closeCard, feeAccount, hasKeys, momoAccount, newToken, ownerAccounts, ownerCardKey, payerPhone, pretendAllowed, purchasePage, refresh, rentAccounts, rentCardKey, saveOwnerAccount, savePractice, saveSchoolAccount, settle, startCard, startRequest, testAccount, toOwner, wholeOnly, type Account, type MomoRow } from "@/lib/momo";
 import { quote } from "@/lib/purchases";
 
 const FINANCE = ["admin", "accountant"];
@@ -22,7 +22,6 @@ async function siteUrl() {
   const h = await headers(); const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost";
   return `${(h.get("x-forwarded-proto") ?? "http").split(",")[0]}://${host}`;
 }
-const callbackUrl = async (token: string) => `${await siteUrl()}/momo/${token}`;
 const amountOf = (raw: string) => {
   if (!/^\d{1,11}(\.\d{1,2})?$/.test(raw)) throw new UserError("Amount: enter an amount such as 1500 or 1500.50.");
   const n = Number(raw); if (n <= 0) throw new UserError("Enter an amount above zero."); return n;
@@ -33,14 +32,13 @@ function checkCurrency(a: Account, currency: string) {
 }
 
 /** Sends the request to the phone and keeps a record of it. If the service refuses, the record shows why. */
-async function send(ctx: Pick<Ctx, "db" | "sid" | "user">, a: Account, v: { kind: "fee" | "rent" | "purchase" | "statement"; phone: string; amount: number; currency: string; invoiceId?: string; planId?: string; cycle?: string; item?: string; statementId?: string; reference: string; about: string }) {
+async function send(ctx: Pick<Ctx, "db" | "sid" | "user">, a: Account, v: { kind: "fee" | "rent" | "purchase" | "statement"; phone: string; amount: number; currency: string; invoiceId?: string; planId?: string; cycle?: string; item?: string; statementId?: string; about: string }) {
   if (!(await underLimit(`momo:${ctx.user.id}`, 6, 10))) throw new UserError("Too many payment requests in a short time. Please wait a few minutes.");
-  if (a.provider === "mpesa" && !Number.isInteger(v.amount)) throw new UserError("M-Pesa takes whole amounts only. Leave out the cents.");
   const phone = payerPhone(a, v.phone); const token = newToken();
   const row = { schoolId: ctx.sid, kind: v.kind, provider: a.provider, phone, amount: v.amount, currency: v.currency, invoiceId: v.invoiceId, planId: v.planId, cycle: v.cycle, item: v.item, statementId: v.statementId, token, userId: ctx.user.id, userName: ctx.user.name };
   const m = v.invoiceId ? await reserveFee(ctx.db, { ...row, invoiceId: v.invoiceId }) : (await ctx.db.insert(s.momoPayments).values(row).returning())[0];
   try {
-    const outsideId = await startRequest(a, { phone, amount: v.amount, currency: v.currency, reference: v.reference, about: v.about, callback: await callbackUrl(token) });
+    const outsideId = await startRequest(a, { phone, amount: v.amount, currency: v.currency, about: v.about });
     await ctx.db.update(s.momoPayments).set({ outsideId }).where(eq(s.momoPayments.id, m.id));
   } catch (e) {
     await settle(ctx.db, m.id, { paid: false, message: e instanceof UserError ? e.message : "The request could not be sent." }); throw e;
@@ -50,13 +48,11 @@ async function send(ctx: Pick<Ctx, "db" | "sid" | "user">, a: Account, v: { kind
 
 /* ------------------------------------------------------------------- settings */
 
-async function saved(a: Account) {
-  try { await testAccount(a); } catch (e) { return { error: `Saved, but the connection test failed. ${e instanceof Error ? e.message : ""}`.trim() }; }
-  return { ok: a.provider === "off" ? "Saved. Requests to phones are switched off." : a.provider === "practice" ? "Saved. Practice mode is on: no real money moves." : "Saved. The keys work." };
-}
 export const saveSchoolMomo = action(async (f) => {
-  const ctx = await requireSchool({ roles: ["admin"], module: "finance" }); const a = await saveAccount(ctx.db, ctx.sid, f);
-  await audit(ctx, "Changed the mobile money settings", a.provider); done(); return saved(a);
+  const ctx = await requireSchool({ roles: ["admin"], module: "finance" }); const a = await saveSchoolAccount(ctx.db, ctx.sid, f); const name = businessName(a);
+  await audit(ctx, "Changed the business name parents see when they pay", name ?? "none"); done();
+  if (a.provider === "practice") return { ok: "Saved. Practice mode is on: no real money moves." };
+  return { ok: !name ? "Saved. Paying by phone is off." : await feeAccount(ctx.db, a) ? `Saved. Parents see "${name}" when they pay.` : `Saved. Parents will see "${name}" as soon as paying fees by phone opens.` };
 });
 export const saveOwnerMomo = action(async (f) => {
   const { db, user, platform } = await requireOwner(); const a = await saveOwnerAccount(db, f);
@@ -72,25 +68,15 @@ export const saveOwnerPractice = action(async (f) => {
   await audit({ db, user }, "Changed the mobile money settings", on ? "practice" : "practice off"); done(); return { ok: on ? "Saved. Practice mode is on: no real money moves." : "Saved. Practice mode is off." };
 });
 
-/** A school's Stripe key for card payments. Empty with "remove" ticked switches cards off. */
-export const saveSchoolCard = action(async (f) => {
-  const ctx = await requireSchool({ roles: ["admin"], module: "finance" }); const key = str(f, "cardKey", 300); const off = f.get("remove") === "on";
-  if (off) { await saveCardKey(ctx.db, ctx.sid, null); await audit(ctx, "Turned off card payments"); done(); return { ok: "Card payments are off." }; }
-  if (!key && (await momoAccount(ctx.db, ctx.sid))?.cardKey) return { ok: "Saved." }; // left empty: keeps the saved key
-  if (!/^(sk|rk)_(test|live)_\w{10,}$/.test(key)) throw new UserError("Paste the secret key from your Stripe dashboard. It starts with sk_live_ or sk_test_.");
-  await testCardKey(key); await saveCardKey(ctx.db, ctx.sid, key); await audit(ctx, "Turned on card payments", key.includes("_test_") ? "test key" : "live key");
-  done(); return { ok: key.includes("_test_") ? "Saved. Card payments are on in test mode: use Stripe's test cards." : "Saved. Card payments are on." };
-});
-
 /** Opens Stripe's card page. The payer comes back to `back`, where the result is checked with Stripe. */
-async function sendToCard(ctx: Pick<Ctx, "db" | "sid" | "user">, key: string, v: { kind: "fee" | "rent" | "purchase"; amount: number; currency: string; invoiceId?: string; planId?: string; cycle?: string; item?: string; name: string; back: string }) {
+async function sendToCard(ctx: Pick<Ctx, "db" | "sid" | "user">, key: string, v: { kind: "rent" | "purchase"; amount: number; currency: string; planId?: string; cycle?: string; item?: string; name: string; back: string }) {
   if (!(await underLimit(`momo:${ctx.user.id}`, 6, 10))) throw new UserError("Too many payment requests in a short time. Please wait a few minutes.");
   if (wholeOnly(v.currency) && !Number.isInteger(v.amount)) throw new UserError(`Card payments in ${v.currency} take whole amounts only.`);
   // An earlier card page for the same thing is closed first. If it turns out to be paid, or is being paid, a second one isn't opened.
-  const open = await ctx.db.select().from(s.momoPayments).where(and(eq(s.momoPayments.schoolId, ctx.sid), eq(s.momoPayments.provider, "stripe"), eq(s.momoPayments.status, "waiting"), v.invoiceId ? eq(s.momoPayments.invoiceId, v.invoiceId) : v.item ? and(eq(s.momoPayments.kind, "purchase"), eq(s.momoPayments.item, v.item)) : eq(s.momoPayments.kind, "rent")));
+  const open = await ctx.db.select().from(s.momoPayments).where(and(eq(s.momoPayments.schoolId, ctx.sid), eq(s.momoPayments.provider, "stripe"), eq(s.momoPayments.status, "waiting"), v.item ? and(eq(s.momoPayments.kind, "purchase"), eq(s.momoPayments.item, v.item)) : eq(s.momoPayments.kind, "rent")));
   for (const x of open) { const st = (await closeCard(ctx.db, x)).status; if (st !== "failed") { done(); throw new UserError(st === "paid" ? "Your earlier card payment has just gone through. Check the balance before paying again." : "An earlier card payment is still being processed. Wait a minute and try again."); } }
-  const row = { schoolId: ctx.sid, kind: v.kind, provider: "stripe", phone: "", amount: v.amount, currency: v.currency, invoiceId: v.invoiceId, planId: v.planId, cycle: v.cycle, item: v.item, token: newToken(), userId: ctx.user.id, userName: ctx.user.name };
-  const m = v.invoiceId ? await reserveFee(ctx.db, { ...row, invoiceId: v.invoiceId }) : (await ctx.db.insert(s.momoPayments).values(row).returning())[0];
+  const row = { schoolId: ctx.sid, kind: v.kind, provider: "stripe", phone: "", amount: v.amount, currency: v.currency, planId: v.planId, cycle: v.cycle, item: v.item, token: newToken(), userId: ctx.user.id, userName: ctx.user.name };
+  const [m] = await ctx.db.insert(s.momoPayments).values(row).returning();
   let page: { id: string; url: string };
   try { page = await startCard(key, { amount: v.amount, currency: v.currency, name: v.name, ref: m.id, back: `${await siteUrl()}${v.back}` }); }
   catch (e) { await settle(ctx.db, m.id, { paid: false, message: e instanceof UserError ? e.message : "The card payment could not be started." }); throw e; }
@@ -113,50 +99,11 @@ const busy = async (ctx: Ctx, invoiceId: string) => {
 /** A parent, or the accountant on the parent's behalf, sends a payment request to a phone. */
 export const payFeeByPhone = action(async (f) => {
   const ctx = await requireSchool({ roles: [...FINANCE, "parent", "student"], module: "finance" }); const { inv, left } = await invoiceFor(ctx, str(f, "invoice", 40));
-  const a = await momoAccount(ctx.db, ctx.sid); if (!ready(a)) throw new UserError("Mobile money payments are not set up for this school yet.");
+  const mine = await momoAccount(ctx.db, ctx.sid); const a = await feeAccount(ctx.db, mine); if (!a) throw new UserError("Mobile money payments are not set up for this school yet.");
   const amount = amountOf(str(f, "amount", 16)); if (amount > left) throw new UserError(`Only ${fmtMoney(left, ctx.school.currency)} is left to pay on this invoice.`);
   checkCurrency(a, ctx.school.currency); await waitingFees(ctx.db, inv.id); await busy(ctx, inv.id);
-  await send(ctx, a, { kind: "fee", phone: str(f, "phone", 30), amount, currency: ctx.school.currency, invoiceId: inv.id, reference: inv.number, about: `${ctx.school.name.slice(0, 40)} ${inv.number}` });
+  await send(ctx, a, { kind: "fee", phone: str(f, "phone", 30), amount, currency: ctx.school.currency, invoiceId: inv.id, about: `${businessName(mine) ?? ctx.school.name.slice(0, 40)} ${inv.number}` });
   return { ok: a.provider === "practice" ? "Practice request made. Answer it below as if you were the phone." : "Request sent. The payer should now see it on their phone and enter their PIN." };
-});
-/** A parent, or the accountant, pays an invoice by card on Stripe's page. */
-export const payFeeByCard = action(async (f) => {
-  const ctx = await requireSchool({ roles: [...FINANCE, "parent", "student"], module: "finance" }); const { inv, left } = await invoiceFor(ctx, str(f, "invoice", 40));
-  const a = await momoAccount(ctx.db, ctx.sid); if (!a?.cardKey) throw new UserError("Card payments are not set up for this school yet.");
-  const amount = amountOf(str(f, "amount", 16)); if (amount > left) throw new UserError(`Only ${fmtMoney(left, ctx.school.currency)} is left to pay on this invoice.`);
-  await waitingFees(ctx.db, inv.id);
-  await sendToCard(ctx, a.cardKey, { kind: "fee", amount, currency: ctx.school.currency, invoiceId: inv.id, name: `${ctx.school.name}: ${inv.number} ${inv.title}`, back: `/app/invoices/${inv.id}` });
-});
-/** A school's Flutterwave key. Empty with "remove" ticked switches Flutterwave off. */
-export const saveSchoolFlutterwave = action(async (f) => {
-  const ctx = await requireSchool({ roles: ["admin"], module: "finance" }); const key = str(f, "flwKey", 300); const off = f.get("remove") === "on";
-  if (off) { await saveFlwKey(ctx.db, ctx.sid, null); await audit(ctx, "Turned off Flutterwave payments"); done(); return { ok: "Flutterwave payments are off." }; }
-  if (!key && (await momoAccount(ctx.db, ctx.sid))?.flwKey) return { ok: "Saved." }; // left empty: keeps the saved key
-  if (!looksLikeFlwKey(key)) throw new UserError("Paste the secret key from your Flutterwave dashboard. It starts with FLWSECK-.");
-  await testFlwKey(key, ctx.school.currency); await saveFlwKey(ctx.db, ctx.sid, key); await audit(ctx, "Turned on Flutterwave payments", isFlwTestKey(key) ? "test key" : "live key");
-  done(); return { ok: isFlwTestKey(key) ? "Saved. Flutterwave is on in test mode: no real money moves." : "Saved. Parents can now pay with MTN, Airtel, Zamtel or a card." };
-});
-/** A parent, or the accountant, pays an invoice on Flutterwave's page. Flutterwave's fee is added on top, so the school gets the whole amount. */
-export const payFeeByFlutterwave = action(async (f) => {
-  const ctx = await requireSchool({ roles: [...FINANCE, "parent", "student"], module: "finance" }); const { inv, left } = await invoiceFor(ctx, str(f, "invoice", 40));
-  const key = (await momoAccount(ctx.db, ctx.sid))?.flwKey; if (!key) throw new UserError("Flutterwave payments are not set up for this school yet.");
-  const amount = amountOf(str(f, "amount", 16)); if (amount > left) throw new UserError(`Only ${fmtMoney(left, ctx.school.currency)} is left to pay on this invoice.`);
-  if (!(await underLimit(`momo:${ctx.user.id}`, 6, 10))) throw new UserError("Too many payment requests in a short time. Please wait a few minutes.");
-  // A payment page opened earlier for this invoice: if it was paid, say so; if it is still open, carry on with it; if it expired, close it.
-  const open = await ctx.db.select().from(s.momoPayments).where(and(eq(s.momoPayments.schoolId, ctx.sid), eq(s.momoPayments.provider, "flutterwave"), eq(s.momoPayments.status, "waiting"), eq(s.momoPayments.invoiceId, inv.id)));
-  for (const x of open) {
-    const r = await checkFlw(key, x).catch(() => ({ status: "waiting" as const })); if (r.status !== "waiting") { await refresh(ctx.db, x, true); if (r.status === "paid") { done(); throw new UserError("Your earlier payment has just gone through. Check the balance before paying again."); } continue; }
-    if (Date.now() - x.createdAt.getTime() > 31 * 60_000) { await settle(ctx.db, x.id, { paid: false, message: "The payment was not finished." }); continue; }
-    if (x.link && x.amount === amount) { done(); redirect(x.link); }
-    throw new UserError("A payment for this invoice was started less than half an hour ago. Finish it, or wait half an hour to start a new one.");
-  }
-  const fee = await flwFee(key, amount, ctx.school.currency); const [parent] = await ctx.db.select({ phone: s.parents.phone }).from(s.students).innerJoin(s.parents, eq(s.parents.id, s.students.parentId)).where(eq(s.students.id, inv.studentId));
-  await waitingFees(ctx.db, inv.id); const m = await reserveFee(ctx.db, { schoolId: ctx.sid, kind: "fee", provider: "flutterwave", phone: "", amount, fee, currency: ctx.school.currency, invoiceId: inv.id, token: newToken(), userId: ctx.user.id, userName: ctx.user.name });
-  let link: string;
-  try { link = await startFlw(key, { total: Math.round((amount + fee) * 100) / 100, currency: ctx.school.currency, ref: m.id, back: `${await siteUrl()}/app/invoices/${inv.id}`, email: ctx.user.login.includes("@") ? ctx.user.login : ctx.school.email, phone: parent?.phone, name: ctx.user.name, title: `${ctx.school.name}: ${inv.number}` }); }
-  catch (e) { await settle(ctx.db, m.id, { paid: false, message: e instanceof UserError ? e.message : "The payment could not be started." }); throw e; }
-  await ctx.db.update(s.momoPayments).set({ link, outsideId: m.id }).where(eq(s.momoPayments.id, m.id));
-  done(); redirect(link);
 });
 /** A parent who sent money by themselves gives the transaction code. The accountant checks it before it counts. */
 export const reportFeePayment = action(async (f) => {
@@ -204,7 +151,7 @@ export const payRentByPhone = action(async (f) => {
   checkCurrency(a, ctx.platform.currency);
   const [wait] = await ctx.db.select({ id: s.momoPayments.id }).from(s.momoPayments).where(and(eq(s.momoPayments.schoolId, ctx.sid), eq(s.momoPayments.kind, "rent"), eq(s.momoPayments.status, "waiting"), gt(s.momoPayments.createdAt, new Date(Date.now() - 2 * 60_000)))).limit(1);
   if (wait) throw new UserError("A payment request is already waiting. Answer it on the phone, or wait two minutes and try again.");
-  await send(ctx, a, { kind: "rent", phone: str(f, "phone", 30), amount, currency: ctx.platform.currency, planId: plan.id, cycle, reference: ctx.school.slug.slice(0, 12), about: `${plan.name} ${CYCLES[cycle].label}` });
+  await send(ctx, a, { kind: "rent", phone: str(f, "phone", 30), amount, currency: ctx.platform.currency, planId: plan.id, cycle, about: `${plan.name} ${CYCLES[cycle].label}` });
   return { ok: a.provider === "practice" ? "Practice request made. Answer it below as if you were the phone." : "Request sent. Check the phone and enter your PIN. Your time is added as soon as the payment goes through." };
 });
 
@@ -239,7 +186,7 @@ export const payPurchaseByPhone = action(async (f) => {
   const offered = rentAccounts(await ownerAccounts(ctx.db), ctx.platform.currency); if (!offered.length) throw new UserError("Paying by phone is not available yet. Use the payment details instead.");
   const network = str(f, "network", 20); const a = offered.find((x) => x.provider === network) ?? (offered.length === 1 && !network ? offered[0] : null); if (!a) throw new UserError("Choose a mobile money service.");
   checkCurrency(a, ctx.platform.currency);
-  await send(ctx, a, { kind: "purchase", item, phone: str(f, "phone", 30), amount, currency: ctx.platform.currency, reference: ctx.school.slug.slice(0, 12), about: name });
+  await send(ctx, a, { kind: "purchase", item, phone: str(f, "phone", 30), amount, currency: ctx.platform.currency, about: name });
   return { ok: a.provider === "practice" ? "Practice request made. Answer it below as if you were the phone." : "Request sent. Check the phone and enter your PIN. It is yours as soon as the payment goes through." };
 });
 export const payPurchaseByCard = action(async (f) => {
@@ -284,7 +231,7 @@ export const payStatementByPhone = action(async (f) => {
   checkCurrency(a, st.currency);
   const [wait] = await ctx.db.select({ id: s.momoPayments.id }).from(s.momoPayments).where(and(eq(s.momoPayments.statementId, st.id), eq(s.momoPayments.status, "waiting"))).limit(1);
   if (wait) throw new UserError("A payment request for this statement is already waiting. Answer it on the phone, or wait for it to end.");
-  await send(ctx, a, { kind: "statement", phone: str(f, "phone", 30), amount: left, currency: st.currency, statementId: st.id, reference: st.number, about: `${st.number} ${st.month}` });
+  await send(ctx, a, { kind: "statement", phone: str(f, "phone", 30), amount: left, currency: st.currency, statementId: st.id, about: `${st.number} ${st.month}` });
   revalidatePath(`/app/statements/${st.id}`);
   return { ok: a.provider === "practice" ? "Practice request made. Answer it below as if you were the phone." : "Request sent. Check the phone and enter your PIN. The statement is marked paid as soon as the payment goes through." };
 });
