@@ -3166,7 +3166,6 @@ export const sw: Record<string, string> = {
   "Draft a reply to a parent asking when next term starts.": "Andika jibu kwa mzazi anayeuliza muhula ujao unaanza lini.",
   "The AI has reached its limit for now. Please try again in a few minutes, or tomorrow if today's limit is used.": "AI imefikia kikomo chake kwa sasa. Tafadhali jaribu tena baada ya dakika chache, au kesho kama kikomo cha leo kimetumika.",
   "The phone that will pay. A message comes to it, and you enter your PIN there.": "Simu itakayolipa. Ujumbe utafika kwenye simu hiyo, na utaweka PIN yako huko.",
-  "The payment service adds a small fee.": "Huduma ya malipo huongeza ada ndogo.",
   "Enter your PIN only on your phone, never on this page.": "Weka PIN yako kwenye simu yako tu, kamwe usiiweke kwenye ukurasa huu.",
   "Nothing came? Try again or use another number": "Hujapokea kitu? Jaribu tena au tumia namba nyingine",
   "Try it first": "Ijaribu kwanza",
@@ -3178,4 +3177,10 @@ export const sw: Record<string, string> = {
   "Paid. Thank you.": "Imelipwa. Asante.",
   "Choose and pay": "Chagua na ulipe",
   "Too small for your school: you have more active students than this plan covers.": "Ni ndogo kwa shule yako: una wanafunzi hai wengi kuliko mpango huu unavyoruhusu.",
+  "There is not enough money on this number for the price and the fee. Add money, then try again.": "Hakuna pesa za kutosha kwenye namba hii kwa bei na ada. Ongeza pesa, kisha jaribu tena.",
+  "The PIN was wrong. Try again.": "PIN haikuwa sahihi. Jaribu tena.",
+  "No PIN was entered in time. Try again.": "PIN haikuwekwa kwa wakati. Jaribu tena.",
+  "The payment service gave no reason. Check that the number has enough money for the price and the fee, and that the PIN is right, then try again.": "Huduma ya malipo haikutoa sababu. Hakikisha namba ina pesa za kutosha kwa bei na ada, na kwamba PIN ni sahihi, kisha jaribu tena.",
+  "The payment service adds a small fee, so have a little more than this on the number.": "Huduma ya malipo huongeza ada ndogo, kwa hiyo uwe na zaidi kidogo ya kiasi hiki kwenye namba.",
+  "The message may show the name Lipila. That is the payment service we use.": "Ujumbe unaweza kuonyesha jina Lipila. Hiyo ndiyo huduma ya malipo tunayotumia.",
 };

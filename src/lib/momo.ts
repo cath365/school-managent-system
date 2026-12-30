@@ -452,6 +452,14 @@ export async function settle(db: DB, id: string, outcome: { paid: boolean; recei
   if (r?.kind === "fee" && r.status === "paid" && r.paymentId) { const { smsReceipt } = await import("./sms"); await smsReceipt(db, r.paymentId).catch((e) => console.error("receipt sms", e)); }
   return r;
 }
+/** Why a payment failed, in words the payer can act on. Bila gives no reason, so the usual ones are named instead of guessing at one. */
+export function whyFailed(said?: string | null) {
+  const x = said?.trim() ?? "";
+  if (/insufficient|not enough|low balance|balance (is )?(too )?low/i.test(x)) return "There is not enough money on this number for the price and the fee. Add money, then try again.";
+  if (/(wrong|invalid|incorrect) pin/i.test(x)) return "The PIN was wrong. Try again.";
+  if (/time[d ]?-?\s?out|expired/i.test(x)) return "No PIN was entered in time. Try again.";
+  return x || "The payment service gave no reason. Check that the number has enough money for the price and the fee, and that the PIN is right, then try again.";
+}
 /** Rows settled just now, so each payment is announced once even if two checks finish together. */
 const fresh = new WeakSet<object>();
 /** Announces a settled payment: money in rings the school's accountants or the owner, an answer rings the parent who reported it. */
@@ -535,7 +543,7 @@ export async function refresh(db: DB, m: MomoRow, now = false): Promise<MomoRow>
   if (!a || a.provider !== m.provider || !m.outsideId) return settle(db, m.id, { paid: false, message: "The mobile money settings were changed before this payment finished, so it can't be checked. Look at your mobile money statement." });
   let r: Result; try { r = await checkRequest(a, m.outsideId, m); } catch { return m; } // try again later
   if (r.status === "paid") return settle(db, m.id, { paid: true, receipt: r.receipt, fee: r.fee });
-  if (r.status === "failed") return settle(db, m.id, { paid: false, message: r.message ?? "The payment did not go through." });
+  if (r.status === "failed") return settle(db, m.id, { paid: false, message: whyFailed(r.message) });
   return old ? settle(db, m.id, { paid: false, message: "Nobody answered on the phone." }) : m;
 }
 

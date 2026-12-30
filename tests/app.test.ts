@@ -370,6 +370,8 @@ test("Bila: calls go through the payment relay, its signed notice settles a paym
 
   // With Bila or Lenco there is one box to fill, the number; services that reach only one network are still chosen by name.
   { const acc = (provider: string) => ({ provider }) as any; const ids = (...p: string[]) => M.payThrough(p.map(acc)).map((x) => x.provider).join();
+    // A failed payment says what to do next, even when the service gives no reason, as Bila does.
+    assert.match(M.whyFailed("INSUFFICIENT_FUNDS"), /not enough money/); assert.match(M.whyFailed("Invalid PIN entered"), /PIN was wrong/); assert.match(M.whyFailed("Request timed out"), /in time/); assert.match(M.whyFailed(null), /gave no reason.*enough money/); assert.equal(M.whyFailed("Number is barred"), "Number is barred");
     assert.equal(ids("lenco", "bila", "mtn"), "bila"); assert.equal(ids("mtn", "lenco"), "lenco"); assert.equal(ids("mtn", "airtel"), "mtn,airtel"); assert.equal(ids("mtn"), "mtn"); assert.equal(ids(), ""); }
 
   // An SMS bundle bought from the owner: the request reaches the phone through the relay.

@@ -35,7 +35,7 @@ export async function payNowFor(ctx: Ctx, items: string[], kind: "purchase" | "r
   return {
     networks: phones.map((a) => ({ id: a.provider, label: ctx.t(PROVIDERS[a.provider as Provider].label) })), card: !!card, cardTest: !!card && card.includes("_test_"),
     practice: phones.some((a) => a.provider === "practice") && pretendAllowed(), phone: ctx.school.phone ?? "",
-    recent: recent.map((m) => ({ id: m.id, status: m.status, provider: m.provider, message: m.message, item: (kind === "rent" ? m.planId : kind === "statement" ? m.statementId : m.item) ?? "", phone: m.phone })),
+    recent: recent.map((m) => ({ id: m.id, status: m.status, provider: m.provider, message: m.message && ctx.t(m.message), item: (kind === "rent" ? m.planId : kind === "statement" ? m.statementId : m.item) ?? "", phone: m.phone })),
   };
 }
 export type PayNowData = Awaited<ReturnType<typeof payNowFor>>;
@@ -43,7 +43,7 @@ export type PayNowData = Awaited<ReturnType<typeof payNowFor>>;
 /** The words of the "Pay now" box. */
 export const payNowWords = (t: (x: string) => string): PayNowWords => ({
   howLong: t("Pay for"), how: t("Pay by mobile money or card. It opens by itself as soon as the payment goes through."), practice: t("Practice mode: no real money moves."),
-  service: t("Mobile money service"), choose: t("Choose"), phone: t("Mobile money number"), phoneHint: t("The phone that will pay. A message comes to it, and you enter your PIN there."), fee: t("The payment service adds a small fee."),
+  service: t("Mobile money service"), choose: t("Choose"), phone: t("Mobile money number"), phoneHint: t("The phone that will pay. A message comes to it, and you enter your PIN there."), fee: t("The payment service adds a small fee, so have a little more than this on the number."), named: t("The message may show the name Lipila. That is the payment service we use."),
   card: t("Pay by card"), cardHow: t("Visa, Mastercard and other cards, on Stripe's secure page."), cardTest: t("Test mode: use Stripe's test card 4242 4242 4242 4242. No real money moves."),
   failed: t("The payment did not go through"), paid: t("Paid. It is yours now."), waiting: t("Waiting for the payer to enter their PIN on the phone."), look: t("Check your phone"), pin: t("Enter your PIN only on your phone, never on this page."), again: t("Nothing came? Try again or use another number"), cardWaiting: t("Waiting for the card payment to finish."),
   pay: t("Pay"), decline: t("Turn down"), other: t("Or send the money yourself"), tryIt: t("Try it first"), close: t("Close this window"), done: t("Finish"),

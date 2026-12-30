@@ -3166,7 +3166,6 @@ export const fr: Record<string, string> = {
   "Draft a reply to a parent asking when next term starts.": "Rédigez une réponse à un parent qui demande quand commence le prochain trimestre.",
   "The AI has reached its limit for now. Please try again in a few minutes, or tomorrow if today's limit is used.": "L'IA a atteint sa limite pour le moment. Réessayez dans quelques minutes, ou demain si la limite du jour est atteinte.",
   "The phone that will pay. A message comes to it, and you enter your PIN there.": "Le téléphone qui va payer. Un message y arrive et vous y saisissez votre code PIN.",
-  "The payment service adds a small fee.": "Le service de paiement ajoute de petits frais.",
   "Enter your PIN only on your phone, never on this page.": "Saisissez votre code PIN uniquement sur votre téléphone, jamais sur cette page.",
   "Nothing came? Try again or use another number": "Rien reçu ? Réessayez ou utilisez un autre numéro",
   "Try it first": "L'essayer d'abord",
@@ -3178,4 +3177,10 @@ export const fr: Record<string, string> = {
   "Paid. Thank you.": "Payé. Merci.",
   "Choose and pay": "Choisir et payer",
   "Too small for your school: you have more active students than this plan covers.": "Trop petit pour votre école : vous avez plus d'élèves actifs que cette formule n'en couvre.",
+  "There is not enough money on this number for the price and the fee. Add money, then try again.": "Il n'y a pas assez d'argent sur ce numéro pour le prix et les frais. Ajoutez de l'argent, puis réessayez.",
+  "The PIN was wrong. Try again.": "Le code PIN était incorrect. Réessayez.",
+  "No PIN was entered in time. Try again.": "Aucun code PIN n'a été saisi à temps. Réessayez.",
+  "The payment service gave no reason. Check that the number has enough money for the price and the fee, and that the PIN is right, then try again.": "Le service de paiement n'a pas donné de raison. Vérifiez que le numéro a assez d'argent pour le prix et les frais, et que le code PIN est correct, puis réessayez.",
+  "The payment service adds a small fee, so have a little more than this on the number.": "Le service de paiement ajoute de petits frais : prévoyez un peu plus que ce montant sur le numéro.",
+  "The message may show the name Lipila. That is the payment service we use.": "Le message peut afficher le nom Lipila. C'est le service de paiement que nous utilisons.",
 };
