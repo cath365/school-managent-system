@@ -56,12 +56,14 @@ The page shows each tracker's last position, so the school can see the box is se
 
 Without a routing service, "about N minutes" is the straight line plus 30%, at the bus's speed. With one, it is worked out along the real roads, about once a minute a trip, and the page says "by road". Set one of these in Vercel:
 
-- `MAPBOX_TOKEN`: Mapbox. The only one that knows the **traffic**: live and usual, and Zambia is on its list. Tried on real roads in Lusaka, Kitwe and Ndola on 30 December 2026: the times follow the traffic, but it doesn't say which stretch is slow, so there the map has no traffic colours and a way says "+3 min more than usual" instead. Free up to 100,000 ways a month, then $2 for each 1,000 (December 2026). One bus asks about 80 times an hour. Make the token at mapbox.com.
+- `MAPBOX_TOKEN`: Mapbox. The only one that knows the **traffic**: live and usual, and Zambia is on its list. Tried on real roads in Lusaka, Kitwe and Ndola on 30 December 2026: the times follow the traffic, but it doesn't say which stretch is slow, so there the map has no traffic colours and a way says "+3 min more than usual" instead. Free up to 100,000 ways a month, then $2 for each 1,000 (December 2026). One bus asks about 90 times an hour. Make the token at mapbox.com.
 - `ROUTING_URL`: any OSRM server, for example your own on the relay server. `https://router.project-osrm.org` works for trying it out, but it is a demo and must not carry a live school.
 
 ## The best way for the driver
 
 **Drive the bus** puts the stops in the fastest order when the trip starts. In the morning the way ends at the school, in the afternoon it starts there: set the place once under **Pick-up points → Where the school is**. With `MAPBOX_TOKEN` the driver sees slow traffic on the map and up to three ways to the next stop; the way is drawn again every minute from where the bus is. A stop is ticked off when the bus stands within 60 metres of it, or by the driver. With `ROUTING_URL` it is the same without traffic. With neither, the way is straight lines, and **Guide me in Google Maps** opens the next stop there, with Google's own traffic.
+
+**Before the start** the driver sees the roads to the first stop, why the first is the best, and how long the whole trip takes; the road tapped there is the one the voice follows. **While driving** the ways are compared again every 2 minutes: each other way shows its time difference on the map, and when the driver chose a slower road, a card offers the faster one.
 
 **The voice** speaks from the driver's phone, with the phone's own voice, so it costs nothing: the next stop, which road and why, and every turn. It begins when the trip is started; after opening the page again the driver taps **Start the voice**. It speaks English or French. A driver who leaves the way is given a new one, and another way is only suggested on the road when it wins at least 2 minutes. After the last child the driver is guided to the school in the morning, then home: where the route's morning starts. Families stop seeing the bus then.
 

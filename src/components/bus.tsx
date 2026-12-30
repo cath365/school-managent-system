@@ -4,6 +4,7 @@ import { ActionForm, Submit } from "./client";
 import { BusMap, type Line, type Mark } from "./bus-map";
 import { BusSide } from "./bus-icon";
 import { GuideBar, useGuide } from "./bus-guide";
+import { PreviewCards, usePreview } from "./bus-preview";
 import { whyThis, type Followed } from "@/lib/bus-guide";
 import { bearing, facing, lineAfter, metres } from "@/lib/bus";
 import type { Jam } from "@/db/schema";
@@ -68,10 +69,12 @@ export function BusWatch({ first, w }: { first: Live; w: W }) {
 }
 
 type Pos = { lat: number; lng: number; accuracy: number; speed: number | null };
+/** What a grey way costs against the one followed: "+3 min", "-2 min". */
+const against = (s: number, w: W) => { const m = Math.round(s / 60); return m ? `${m > 0 ? "+" : "-"}${Math.abs(m)} ${w.min}` : w.sameMin; };
 type DrivePlan = { line: [number, number][]; road: boolean; jams: Jam[] | null; start: [number, number] | null; end: [number, number] | null; order: string[]; done: string[] };
 type Choice = Followed & { dists?: number[]; jams?: Jam[] };
 type Best = { plan: DrivePlan | null; next: { id: string; lat: number; lng: number } | null; ways: Choice[] | null; minutes: Record<string, number | null>; service: string | null };
-const WAYS_EVERY = 3 * 60_000; // the ways to the next stop are compared again this often, and at every new stop
+const WAYS_EVERY = 2 * 60_000; // the ways to the next stop are compared again this often, and at every new stop
 /** The best way now, asked every 30 seconds: the way through the stops that are left, past the traffic, and the ways to the next stop. */
 function useBest(trip: string, key: string, on: boolean, where: () => { lat: number; lng: number; dir: number | null } | null) {
   const askNow = useRef<() => void>(() => {}); const place = useRef(where); place.current = where;
@@ -124,7 +127,7 @@ export function BusDriver({ trip, riders, w, end, save, stopDone, again, voice }
   const marks: Mark[] = [...(pos ? [{ id: "me", lat: pos.lat, lng: pos.lng, kind: "bus" as const, dir: dir ?? facing([], plan?.line), label: w.here }] : []), ...(plan?.start ? [{ id: "start", lat: plan.start[0], lng: plan.start[1], kind: "start" as const, label: w.start }] : []), ...(plan?.end ? [{ id: "end", lat: plan.end[0], lng: plan.end[1], kind: "school" as const, label: w.school }] : []),
     ...riders.flatMap((r) => (r.lat !== null && r.lng !== null ? [n.has(r.id) ? { id: r.id, lat: r.lat, lng: r.lng, kind: "stop" as const, n: n.get(r.id), dim: done.has(r.id), label: `${n.get(r.id)}. ${r.name}` } : { id: r.id, lat: r.lat, lng: r.lng, kind: "spot" as const, label: r.name }] : []))];
   // With ways to choose from, the chosen one is drawn to the next stop, the others in grey, and the rest of the plan after it.
-  const lines: Line[] = !plan ? [] : way && next ? [...ways!.flatMap((x, i) => (i === chosen ? [] : [{ pts: x.line, kind: "other" as const, pick: i }])), ...wayLines({ ...way, road: true }), ...(last2 ? [] : wayLines(plan, lineAfter(plan.line, next)))] : wayLines(plan);
+  const lines: Line[] = !plan ? [] : way && next ? [...ways!.flatMap((x, i) => (i === chosen ? [] : [{ pts: x.line, kind: "other" as const, pick: i, label: against(x.legs[0] - way.legs[0], w) }])), ...wayLines({ ...way, road: true }), ...(last2 ? [] : wayLines(plan, lineAfter(plan.line, next)))] : wayLines(plan);
   const note = { wait: ["note", w.finding], ok: ["note good", `${w.sharing} ${sent ? `${w.sent} ${sent}` : ""}${told ? ` · ${w.told} ${told}` : ""}`], denied: ["note bad", w.denied], none: ["note bad", w.noGps], net: ["note bad", w.noNet], ended: ["note", w.ended] }[state];
   return <div className="stack" id="bus-drive">
     <p className={note[0]} id="drive-state" data-state={state}>{note[1]}</p>
@@ -133,6 +136,7 @@ export function BusDriver({ trip, riders, w, end, save, stopDone, again, voice }
       {!next ? <p style={{ margin: 0 }}><b>{w.allDone}</b></p> : <>
         <div><span className="small muted">{next.id === "school" ? w.toSchool : next.id === "home" ? w.toHome : w.next}</span><h2 data-next={next.id}>{next.id === "school" ? w.school : next.id === "home" ? w.home : `${n.get(next.id)}. ${name.get(next.id) ?? ""}`}</h2></div>
         {!!ways?.length && <GuideBar guide={guide} why={whyThis(ways, chosen, w)} w={w} />}
+        {guide.faster && ways && <div className="bus-faster" id="bus-faster"><span><b>{w.fasterNow}</b> {whyThis(ways, 0, w)}</span><button type="button" className="btn primary" onClick={() => setChosen(0)}>{w.takeIt}</button></div>}
         {!!ways?.length && <div className="bus-ways" id="bus-ways">{ways.map((x, i) => { const tr = trafficOf(x); const late = Math.round((x.late ?? 0) / 60); return <button key={i} type="button" className={i === chosen ? "bus-way on" : "bus-way"} aria-pressed={i === chosen} data-way={i} onClick={() => setChosen(i)}>
           <span className="small">{i === 0 ? w.fastest : w.otherWay}</span><b>{Math.max(1, Math.round(x.legs[0] / 60))} {w.min}{x.dists && <small> · {km(x.dists[0])}</small>}</b>
           {x.via && <small>{w.via} {x.via}</small>}{tr !== null && <small className={`bus-t bus-t${tr}`}>{w[`traffic${tr}`]}</small>}{late >= 1 && <small>+{late} {w.min} {w.usual}</small>}</button>; })}</div>}
@@ -177,13 +181,16 @@ export function TripStart({ routes, kinds, kind: first, school = null, w, start 
   const [pick, setPick] = useState<{ lat: number; lng: number } | null>(null); const [gps, setGps] = useState(""); const at = pick ?? (saved ? { lat: saved[0], lng: saved[1] } : null);
   const onPick = useCallback((p: { lat: number; lng: number }) => setPick(p), []);
   const here = () => { if (!navigator.geolocation) return setGps(w.noGps); setGps(w.finding); navigator.geolocation.getCurrentPosition((g) => { setPick({ lat: g.coords.latitude, lng: g.coords.longitude }); setGps(""); }, () => setGps(w.denied), { enableHighAccuracy: true, timeout: 20000 }); };
+  const pre = usePreview(route, kind, at); const p = pre.p; const mine = p?.ways[pre.pick];
+  const lines: Line[] = !p ? [] : mine ? [...p.ways.flatMap((x, i) => (i === pre.pick ? [] : [{ pts: x.line, kind: "other" as const, pick: i, label: against(x.legs[0] - mine.legs[0], w) }])), { pts: mine.line, kind: "road" }, { pts: p.line.slice(lineAfter(p.line, p.first)), kind: "road" }] : [{ pts: p.line, kind: p.road ? "road" : "plan" }];
   return <section className="card"><ActionForm action={start}>
     <div className="fields"><div><label htmlFor="trip-route">{w.route}</label><select id="trip-route" name="route" value={route} onChange={(e) => { setRoute(e.target.value); setPick(null); }} required>{routes.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}</select></div></div>
     <fieldset className="row" style={{ border: 0, padding: 0, margin: 0, flexWrap: "wrap" }}><legend className="label">{w.trip}</legend>{kinds.map(([k, v]) => <label key={k} className="check"><input type="radio" name="kind" value={k} checked={k === kind} onChange={() => { setKind(k); setPick(null); }} /> {v}</label>)}</fieldset>
     <div className="stack-s" id="trip-start"><span className="label">{w.startHere}</span><p className="small muted" style={{ margin: 0 }}>{w.startHint}</p>
-      <BusMap marks={stops} pick={at && { ...at, label: w.start, kind: "start" }} onPick={onPick} label={w.startHere} height={260} words={{ map: w.mapView, satellite: w.satellite }} />
+      <BusMap marks={stops} lines={lines} onLine={pre.choose} credit={!!p?.road} pick={at && { ...at, label: w.start, kind: "start" }} onPick={onPick} label={w.startHere} height={260} words={{ map: w.mapView, satellite: w.satellite }} />
       <div className="row" style={{ flexWrap: "wrap" }}><button type="button" className="btn slim" onClick={here}>{w.useHere}</button>{gps && <span className="small muted">{gps}</span>}<span className="small muted" id="trip-start-state">{at ? (atSchool ? (pick ? w.startOther : w.startSchool) : pick ? w.startNew : w.startSaved) : w.startNone}</span></div>
       <input type="hidden" name="lat" value={pick?.lat ?? ""} /><input type="hidden" name="lng" value={pick?.lng ?? ""} /></div>
+    <PreviewCards x={pre} w={w} />
     <p className="small muted">{w.toldOnStart}</p>
     <div><Submit className="btn primary big">{w.startTrip}</Submit></div></ActionForm></section>;
 }

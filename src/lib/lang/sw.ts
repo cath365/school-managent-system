@@ -3355,4 +3355,11 @@ export const sw: Record<string, string> = {
   "A row of sharp pencils, ready for school": "Safu ya penseli zilizochongwa, tayari kwa shule",
   "Under the sea": "Chini ya bahari",
   "Fish, bubbles and a happy whale": "Samaki, mapovu na nyangumi mwenye furaha",
+  "There is a faster way now.": "Kuna njia ya haraka zaidi sasa.",
+  "Looking for the best roads…": "Inatafuta barabara bora…",
+  "Best roads to the first stop": "Barabara bora za kwenda kituo cha kwanza",
+  "The whole trip takes about {n} minutes ({km}).": "Safari nzima inachukua takriban dakika {n} ({km}).",
+  "This is a guess in straight lines, without roads or traffic.": "Haya ni makadirio ya mstari ulionyooka, bila barabara wala msongamano.",
+  "Take this way": "Pita njia hii",
+  "same time": "muda sawa",
 };

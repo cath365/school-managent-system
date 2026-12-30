@@ -12,7 +12,7 @@ import { BUS_TOP } from "./bus-icon";
    traffic on it (orange to dark red), other ways (grey, tap to choose), the way it went (green), the pick-up points, the school and where the trip
    started. The bus is kept between updates, so it glides to its new place and turns the way it drives. */
 export type Mark = { id: string; lat: number; lng: number; label: string; kind: "bus" | "spot" | "stop" | "start" | "school"; dim?: boolean; n?: number; dir?: number };
-export type Line = { pts: [number, number][]; kind: "plan" | "road" | "trail" | "other" | "jam1" | "jam2" | "jam3"; pick?: number };
+export type Line = { pts: [number, number][]; kind: "plan" | "road" | "trail" | "other" | "jam1" | "jam2" | "jam3"; pick?: number; label?: string };
 type Point = { lat: number; lng: number };
 const svg = (paths: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 const SCHOOL = svg(`<path d="M14 21v-3a2 2 0 0 0-4 0v3"/><path d="M18 5v16"/><path d="m4 6 7.106-3.79a2 2 0 0 1 1.788 0L20 6"/><path d="m6 11-3.520 2.147a1 1 0 0 0-.48.854V19a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5a1 1 0 0 0-.480-.853L18 11"/><path d="M6 5v16"/><circle cx="12" cy="9" r="2"/>`);
@@ -97,6 +97,7 @@ export function BusMap({ marks, lines = [], pick, onPick, onLine, credit, follow
       const way = kind === "plan" || kind === "road" || kind === "other"; const tap = l.pick !== undefined && !!onLine;
       if (way) lib.polyline(l.pts, { ...round, color: "#ffffff", weight: kind === "plan" ? 9 : 11, opacity: 0.95, interactive: false }).addTo(g);
       const p = lib.polyline(l.pts, { ...round, color: COLOR[kind], weight: kind === "plan" ? 5 : 7, opacity: kind === "trail" ? 0.75 : 1, ...(kind === "plan" && { dashArray: "1 10" }), interactive: false, className: way && kind !== "other" ? "bm-plan" : `bm-${kind}` }).addTo(g);
+      if (l.label) p.bindTooltip(esc(l.label), { permanent: true, direction: "center", className: "bm-way-tip" });
       if (tap) { p.options.interactive = true; lib.polyline(l.pts, { weight: 28, opacity: 0, className: "bm-tap" }).on("click", (e) => { lib.DomEvent.stopPropagation(e); onLine!(l.pick!); }).addTo(g); }
     }
     const all: Mark[] = [...marks, ...(pick ? [{ id: "pick", lat: pick.lat, lng: pick.lng, label: pick.label, kind: pick.kind ?? "spot" }] : [])];

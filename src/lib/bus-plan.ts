@@ -6,9 +6,9 @@ import type { TripPlan } from "@/db/schema";
 import { notify, notifyRoles } from "./alerts";
 import { sendSms, smsAuto } from "./sms";
 import { translator } from "./i18n";
-import { BUS_KINDS, WATCH_ALL_ROLES, bestOrder, straightLegs, type Point } from "./bus";
+import { BUS_KINDS, WATCH_ALL_ROLES, bestOrder, metres, straightLegs, ROAD, type BusKind, type Point } from "./bus";
 import { ridersOf, roadsOf } from "./bus-live";
-import { roadOrder, roadWay, type Way } from "./routing";
+import { roadOrder, roadWay, waysTo, type Way } from "./routing";
 
 /* The way a trip will go, and "the bus has left". The driver chooses where the trip starts on Drive the bus (kept on the route for next
    time); a tracker's trip starts where the bus drove off. The pick-up points follow in the fastest order, and in
@@ -27,6 +27,16 @@ export async function fastest<T extends Point>(start: Point | null, spots: T[], 
   const ways = await Promise.all(tries.map((o) => { const pts: Point[] = [...(start ? [start] : []), ...o, ...(end ? [end] : [])]; return pts.length >= 2 ? roadWay(pts) : null; }));
   let k = 0; ways.forEach((w, i) => { if (w && (!ways[k] || total(w) < total(ways[k]!))) k = i; });
   return { order: tries[k], way: ways[k] };
+}
+
+/** What a trip would be, before it starts: the ways to the first stop, the order of the children, and how long it all takes. Nothing is saved. */
+export async function previewTrip(db: DB, sid: string, day: string, routeId: string, kind: BusKind, start: Point, lang: string) {
+  const [riders, [school]] = await Promise.all([ridersOf(db, sid, day, [routeId]), db.select({ lat: s.schools.lat, lng: s.schools.lng }).from(s.schools).where(eq(s.schools.id, sid))]);
+  const spots = riders.flatMap((r) => (r.lat !== null && r.lng !== null ? [{ id: r.id, lat: r.lat, lng: r.lng, name: `${r.name} ${r.last}` }] : [])); if (!spots.length) return null;
+  const end = kind === "pickup" && school && school.lat !== null && school.lng !== null ? { lat: school.lat, lng: school.lng } : null;
+  const { order, way } = await fastest(start, spots, end); const points: Point[] = [start, ...order, ...(end ? [end] : [])]; const legs = way?.legs ?? straightLegs(points); const first = order[0];
+  return { ways: await waysTo(start, first, lang), first, order: order.map((p) => p.name), line: way?.line ?? points.map((p) => [p.lat, p.lng] as [number, number]), road: !!way, seconds: legs.reduce((n, x) => n + x, 0),
+    metres: way?.dists ? way.dists.reduce((n, x) => n + x, 0) : Math.round(points.slice(1).reduce((n, p, i) => n + metres(points[i], p) * ROAD, 0)) };
 }
 
 /** Works out the way and keeps it on the trip. With `again`, for a trip on the road: from where the bus is now, through the stops that are left. */

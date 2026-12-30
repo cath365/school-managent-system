@@ -3355,4 +3355,11 @@ export const fr: Record<string, string> = {
   "A row of sharp pencils, ready for school": "Une rangée de crayons bien taillés, prêts pour l'école",
   "Under the sea": "Sous la mer",
   "Fish, bubbles and a happy whale": "Des poissons, des bulles et une baleine joyeuse",
+  "There is a faster way now.": "Il y a un chemin plus rapide maintenant.",
+  "Looking for the best roads…": "Recherche des meilleures routes…",
+  "Best roads to the first stop": "Meilleures routes vers le premier arrêt",
+  "The whole trip takes about {n} minutes ({km}).": "Tout le trajet prend environ {n} minutes ({km}).",
+  "This is a guess in straight lines, without roads or traffic.": "C'est une estimation en lignes droites, sans les routes ni la circulation.",
+  "Take this way": "Prendre ce chemin",
+  "same time": "même temps",
 };

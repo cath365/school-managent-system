@@ -36,6 +36,8 @@
 .bus-side { flex: none; }
 .bus-next { display: grid; gap: .8rem; padding: 1rem 1.1rem; border-radius: 16px; background: linear-gradient(135deg, #eef4ff, #ffffff); border: 1px solid #cfdffc; }
 .bus-next h2 { margin: 0; font-size: 1.35rem; }
+.bm-way-tip { border: 0; border-radius: 10px; padding: 3px 9px; background: #475467; color: #fff; font-weight: 700; font-size: 12.5px; box-shadow: 0 2px 8px rgb(16 24 40 / .3); }
+.bus-faster { display: flex; gap: .8rem; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: .8rem 1rem; border-radius: 14px; background: #fff7e6; border: 2px solid #f79009; color: #1d2939; }
 .bus-guide { display: grid; gap: .6rem; padding: .9rem 1rem; border-radius: 16px; background: #0f5132; color: #fff; }
 .bus-guide-turn { display: flex; gap: .9rem; align-items: center; } .bus-guide-turn svg { flex: none; }
 .bus-guide-turn b { display: block; font-size: 2rem; line-height: 1.1; } .bus-guide-turn span { font-size: 1.15rem; font-weight: 600; }
