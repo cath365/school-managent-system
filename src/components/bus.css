@@ -1,6 +1,7 @@
 /* Where is the bus: the map and its markers (components/bus-map.tsx), and the cards around it (components/bus.tsx). */
 .bm-wrap { position: relative; }
 .bm { width: 100%; border-radius: 16px; border: 1px solid var(--line); overflow: hidden; background: #eef1f4; z-index: 0; box-shadow: 0 1px 2px rgb(16 24 40 / .06), 0 8px 24px rgb(16 24 40 / .06); }
+.bm-wait { border-radius: 16px; border: 1px solid var(--line); background: linear-gradient(#b7d6f5 0, #e9f1f7 23%, #dcefc6 34%); }
 .bm .leaflet-control-attribution { font-size: 10px; background: rgb(255 255 255 / .75); border-radius: 8px 0 0 0; }
 .bm .leaflet-control-zoom { border: 0; box-shadow: 0 2px 10px rgb(16 24 40 / .18); border-radius: 12px; overflow: hidden; }
 .bm .leaflet-control-zoom a { width: 36px; height: 36px; line-height: 36px; font-size: 18px; color: #1d2939; border-color: #eaecf0; }

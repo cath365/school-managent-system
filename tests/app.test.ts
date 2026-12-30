@@ -1422,7 +1422,7 @@ test("GPS trackers and road times: what a tracker sends, trips that start and en
     process.env.ROUTING_URL = `http://127.0.0.1:${(srv.address() as any).port}`; srv.removeAllListeners("request");
     srv.on("request", (q, res) => { asked = q.url ?? ""; res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ code: "Ok", routes: [{ geometry: { coordinates: [[28.3228, -15.4075], [28.33, -15.40], [28.3228, -15.3875]] }, legs: [{ duration: 500 }] }] })); });
     const plan = await P.planTrip(db, a.sid, a.today, phone.id, { lat: -15.4075, lng: 28.3228 }); assert.match(asked, /^\/route\/v1\/driving\/28\.322800,-15\.407500;28\.322800,-15\.387500\?overview=full/, asked);
-    assert.deepEqual(plan, { start: [-15.4075, 28.3228], stops: [{ id: place.id, at: [home.lat, home.lng], s: 500 }], line: [[-15.4075, 28.3228], [-15.4, 28.33], [-15.3875, 28.3228]], road: true });
+    assert.deepEqual(plan, { start: [-15.4075, 28.3228], stops: [{ id: place.id, at: [home.lat, home.lng], s: 500, raw: 500 }], line: [[-15.4075, 28.3228], [-15.4, 28.33], [-15.3875, 28.3228]], road: true });
     live = await L.liveFor(parent); assert.equal(live.trips[0].plan!.line.length, 3); assert.deepEqual(live.trips[0].plan!.stops, [], "a family doesn't see the other pick-up points"); assert.deepEqual(live.spots[0].stop, { n: 1, of: 1 });
     const school3 = await L.liveFor(a); assert.deepEqual(school3.trips[0].plan!.stops.map((p) => [p.n, p.name]), [[1, "Chanda"]], "the school sees them in order");
   } finally { delete process.env.ROUTING_URL; srv.close(); }
@@ -1554,6 +1554,25 @@ test("the voice: turns, sentences said once, leaving the way, and why this way",
   assert.deepEqual(G.keepWay(same, [{ ...north, legs: [60] }, same], false), { pick: 0, changed: true }); assert.deepEqual(G.keepWay(same, [{ ...north, legs: [60] }, same], true), { pick: 1, changed: false }, "the driver's own choice stays"); assert.deepEqual(G.keepWay(same, [north], false), { pick: 0, changed: true }, "the old way is gone");
   assert.equal(G.whyThis([{ ...north, legs: [600] }, { ...same, legs: [840], late: 240 }], 0, w), "Take North Road. It is 4 minutes faster than A. Traffic makes A 4 minutes slower than usual."); assert.equal(G.whyThis([{ ...same, late: 180 }], 0, w), "Take A. Traffic adds about 3 minutes on this way."); assert.equal(G.whyThis([north, { ...same, legs: [160] }], 0, w), "Take North Road. It takes about the same time as A.");
   assert.deepEqual([4, 87, 430, 1840].map(G.nice), ["10 m", "90 m", "450 m", "1.8 km"]);
+});
+
+test("the 3D map: places along a way, what is left of it, flyovers once each, and roads as wide as their kind", async () => {
+  const M = await import("../src/lib/map3d"); type LL = [number, number]; const near = (a: number, b: number, by: number, say = "") => assert.ok(Math.abs(a - b) <= by, `${say} ${a} is not ${b}`);
+  const k = 1 / (111_320 * Math.cos((15.4 * Math.PI) / 180)), at = (east: number, north = 0): LL => [-15.4 + north / 110_574, 28.3 + east * k]; const same = (a: LL, b: LL, by = 1.5) => near(M.far(a, b), 0, by, `${a} and ${b}:`);
+  // 1000 m east, then 500 m north
+  const line = [at(0), at(1000), at(1000, 500)], st = M.milestones(line); near(st[2], 1500, 1); same(M.along(line, 1200, st).at, at(1000, 200)); near(M.along(line, 1200, st).dir, 0, 0.5); near(M.along(line, 400, st).dir, 90, 0.5); same(M.along(line, -5, st).at, line[0], 0.01); same(M.along(line, 9999, st).at, line[2], 0.01);
+  const n = M.nearest(line, at(600, 12), 0, st); near(n.m, 600, 1); near(n.off, 12, 0.5); near(M.nearest(line, at(600, 12), 1100, st).m, 1012, 1, "not further back"); assert.deepEqual([[350, 10], [10, 350], [90, 90]].map(([a, b]) => M.turnBy(a, b)), [20, -20, 0]);
+  same(M.moved(at(0), 90, 100), at(100)); same(M.moved(at(0), 0, 10, 5), at(5, 10)); same(M.fork([at(0), at(500), at(500, 400)], line), at(500, 95), 3); same(M.fork([at(0), at(500), at(500, 400)], line, true), at(500, 225), 3); same(M.fork(line, line), at(750), 2);
+  const way = { line, legs: [200], guide: { long: 1500 } }; assert.deepEqual(M.left(way, 1000, 400), { m: 900, s: 120 }); assert.deepEqual(M.left(way, 1500, 0), { m: 0, s: 0 }); assert.deepEqual(M.left({ line, legs: [200] }, 0, 0), { m: 0, s: 0 }); same(M.turnAt({ ...way, guide: { long: 1650 } }, 1100), at(1000), 2);
+  // A bridge of 100 m between two roads, over a street: it stands 5.8 m high, the road climbs to it over 50 m on both sides
+  const road = (line: LL[], bridge = false) => ({ line, bridge, w: 9 }); const before = road([at(-200), at(0)]), after = road([at(100), at(300)]), under = road([at(50, -100), at(50, 100)]);
+  const check = (parts: ReturnType<typeof road>[], from = 50) => { const d = M.decks([before, after, under, ...parts]); assert.equal(d.length, 1); near(d[0].from, from, 1); near(d[0].to - d[0].from, 100, 1); assert.equal(d[0].top, 5.8); return d[0]; };
+  const d = check([road([at(0), at(100)], true)]); near(M.bridgeHeight(d, 0), 0, 0.01); near(M.bridgeHeight(d, 25), 2.9, 0.1); near(M.bridgeHeight(d, 100), 5.8, 0.01); near(M.bridgeHeight(d, d.len), 0, 0.01);
+  check([road([at(0), at(100)], true), road([at(100), at(0)], true), road([at(30), at(100)], true)]); check([road([at(0), at(60)], true), road([at(40), at(100)], true)]); check([road([at(0), at(100)], true), road([at(-20, 80), at(-20)])], 20); // a side street joins 20 m before the bridge: level there
+  assert.deepEqual(M.decks([road([at(0), at(12)], true)]).map((x) => [x.top, x.from]), [[0, 0]], "a stream: level with the road"); near(M.onLine(d.line, d.stones, at(50, 2), 95)!, 100, 1, "on the bridge"); assert.equal(M.onLine(d.line, d.stones, at(50, 2), 0), null, "under it"); assert.equal(M.onLine(d.line, d.stones, at(50, 12), 90), null, "beside it");
+  // Every kind of road has its own width, and the style only uses what it has
+  assert.deepEqual([{ class: "primary" }, { class: "trunk", oneway: 1 }, { class: "tertiary", ramp: 1 }, { class: "secondary" }, { class: "minor" }, { class: "service", service: "parking_aisle" }, { class: "service" }].map(M.roadKind), ["main2", "main1", "ramp", "mid2", "minor", "yard", "service"]); assert.ok(M.roadWidth({ class: "primary" }) > M.roadWidth({ class: "minor" }));
+  const look = M.style3d(-15.4) as any, all = [...look.layers, ...M.labels("fr")]; assert.equal(new Set(all.map((x: any) => x.id)).size, all.length); assert.ok(all.every((x: any) => x.type === "background" || look.sources[x.source])); assert.doesNotMatch(JSON.stringify(all), /null|NaN/); near(M.pxPerMetre(18, 0) * 40_075_016.686, 512 * 2 ** 18, 1);
 });
 
 test("bursaries and sibling discounts: what comes off which lines, and never more than the lines", async () => {

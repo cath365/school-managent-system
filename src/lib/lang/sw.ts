@@ -3254,6 +3254,8 @@ export const sw: Record<string, string> = {
   "At the school, now home": "Tumefika shuleni, sasa nyumbani",
   "Follow the bus": "Fuata basi",
   "Show the whole way": "Onyesha njia yote",
+  "Big map": "Ramani kubwa",
+  "Small map": "Ramani ndogo",
   "University and honours": "Chuo kikuu na heshima",
   "Made in Africa": "Imetengenezwa Afrika",
   "Flowers and nature": "Maua na asili",

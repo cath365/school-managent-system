@@ -2,12 +2,16 @@
 import "leaflet/dist/leaflet.css";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./bus.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { preload } from "react-dom";
 import type * as Leaflet from "leaflet";
 import { BUS_TOP } from "./bus-icon";
+import type { BusMap3D, Three } from "./bus-map-3d";
 
-/* The bus map. The street map is OpenFreeMap's (vector, free, no key), drawn with MapLibre; a phone without WebGL, or OpenFreeMap not
-   answering, gets OpenStreetMap's pictures instead. Satellite is Esri's (NEXT_PUBLIC_ARCGIS_KEY for a live site, free up to 2 million tiles
+/* The bus map. Where the bus is watched or driven it opens in 3D, from behind the bus (bus-map-3d.tsx); this flat one is a tap away, and is shown when the
+   phone can't draw the other. Where a place is chosen it is always this one, with satellite pictures to find the house.
+   The street map is OpenFreeMap's (vector, free, no key), drawn with MapLibre; a phone without WebGL, or OpenFreeMap not answering, gets OpenStreetMap's
+   pictures instead. Satellite is Esri's (NEXT_PUBLIC_ARCGIS_KEY for a live site, free up to 2 million tiles
    a month). On it: the bus, the way it will go (blue; dotted when it is only a guess), slow
    traffic on it (orange to dark red), other ways (grey, tap to choose), the way it went (green), the pick-up points, the school and where the trip
    started. The bus is kept between updates, so it glides to its new place and turns the way it drives. */
@@ -26,7 +30,8 @@ const STREET = '<a href="https://openfreemap.org" target="_blank" rel="noreferre
 const ARCGIS = process.env.NEXT_PUBLIC_ARCGIS_KEY?.trim();
 const esri = (path: string) => (ARCGIS ? `https://ibasemaps-api.arcgis.com/arcgis/rest/services/${path}/MapServer/tile/{z}/{y}/{x}?token=${encodeURIComponent(ARCGIS)}` : `https://server.arcgisonline.com/ArcGIS/rest/services/${path}/MapServer/tile/{z}/{y}/{x}`);
 export type View = "map" | "satellite";
-const VIEW_KEY = "bus-map-view";
+const VIEW_KEY = "bus-map-view", KIND_KEY = "bus-map-3d";
+const FIRST_3D = ["planet", "fonts/Noto%20Sans%20Bold/0-255.pbf"].map((x) => `https://tiles.openfreemap.org/${x}`); // the 3D map shows no road before it has these two (see style3d in lib/map3d.ts)
 const PIN: Record<Mark["kind"], { size: number; html: (x: Mark) => string }> = {
   bus: { size: 76, html: (x) => `<div class="bm-turn" style="transform:rotate(${x.dir ?? 0}deg)">${BUS_TOP}</div>` }, school: { size: 40, html: () => SCHOOL }, spot: { size: 38, html: () => HOME }, start: { size: 30, html: () => FLAG }, stop: { size: 28, html: (x) => (x.dim ? TICK : String(x.n ?? "")) },
 };
@@ -46,7 +51,25 @@ const steady = (layer: Leaflet.Layer, lib: typeof Leaflet) => {
 };
 const webgl = () => { try { const c = document.createElement("canvas"); return !!(c.getContext("webgl2") || c.getContext("webgl")); } catch { return false; } };
 
-export function BusMap({ marks, lines = [], pick, onPick, onLine, credit, follow = false, onDrag, label, height = 380, words }: { marks: Mark[]; lines?: Line[]; pick?: (Point & { label: string; kind?: Mark["kind"] }) | null; onPick?: (p: Point) => void; onLine?: (n: number) => void; credit?: boolean; follow?: boolean; onDrag?: () => void; label: string; height?: number; words?: { map: string; satellite: string } }) {
+type Flat = { marks: Mark[]; lines?: Line[]; pick?: (Point & { label: string; kind?: Mark["kind"] }) | null; onPick?: (p: Point) => void; onLine?: (n: number) => void; credit?: boolean; follow?: boolean; onDrag?: () => void; label: string; height?: number; words?: { map: string; satellite: string } };
+/** The buttons over a map: which kind of map it is. */
+const Kinds = ({ all, now, pick, label }: { all: [string, string][]; now: string; pick: (v: string) => void; label: string }) => <div className="bm-views" role="group" aria-label={label}>{all.map(([v, text]) => <button key={v} type="button" className={v === now ? "on" : ""} aria-pressed={v === now} data-view-button={v} onClick={() => pick(v)}>{text}</button>)}</div>;
+
+/** With `three` the map opens in 3D, unless this phone chose the flat one before. `under`: what belongs to the flat map only, below it. */
+export function BusMap({ three, under, ...x }: Flat & { three?: Three; under?: ReactNode }) {
+  const [kind, setKind] = useState<"3d" | "map" | null>(null); const [made, setMade] = useState<typeof BusMap3D | null>(null); const [no, setNo] = useState<"" | "now" | "never">(""); const solid = !!three && kind !== "map" && !no;
+  useEffect(() => { let flat = false; try { flat = localStorage.getItem(KIND_KEY) === "map"; } catch { /* private window */ } setKind(flat ? "map" : "3d"); }, []);
+  useEffect(() => { if (!solid || !kind || made) return; let gone = false; for (const x of FIRST_3D) preload(x, { as: "fetch", crossOrigin: "anonymous" }); import("maplibre-gl").catch(() => {}); // asked for now, not one after the other: that saves seconds on a slow network
+    import("./bus-map-3d").then((m) => { if (!gone) setMade(() => m.BusMap3D); }, () => { if (!gone) setNo("now"); }); return () => { gone = true; }; }, [solid, kind, made]); // only where it is shown: it is large
+  const choose = (v: string) => { setNo(""); setKind(v === "map" ? "map" : "3d"); try { localStorage.setItem(KIND_KEY, v); } catch { /* private window */ } };
+  if (!three) return <FlatMap {...x} />; if (!solid) return <><FlatMap {...x} to3d={no === "never" ? undefined : () => choose("3d")} />{under}</>;
+  const Map3D = made, tall = `clamp(${x.height ?? 380}px, 66dvh, 640px)`; // taller than the flat one: it looks far ahead
+  return <div className="bm-wrap">{Map3D ? <Map3D {...three} marks={x.marks} lines={x.lines} onLine={x.onLine} credit={x.credit} label={x.label} height={tall} onFail={(never) => setNo(never ? "never" : "now")} /> : <div className="bm-wait" style={{ height: tall }} />}
+    {kind && <Kinds all={[["map", x.words?.map ?? "Map"], ["3d", "3D"]]} now="3d" pick={(v) => v === "map" && choose(v)} label={x.label} />}</div>;
+}
+
+/** `to3d`: the other map is the 3D one, not satellite pictures. */
+function FlatMap({ marks, lines = [], pick, onPick, onLine, credit, follow = false, onDrag, label, height = 380, words, to3d }: Flat & { to3d?: () => void }) {
   const box = useRef<HTMLDivElement>(null); const L = useRef<typeof Leaflet | null>(null); const map = useRef<Leaflet.Map | null>(null); const layer = useRef<Leaflet.LayerGroup | null>(null);
   const tiles = useRef<Record<View, Leaflet.Layer[]> | null>(null); const fitted = useRef(""); const buses = useRef(new Map<string, Bus>()); const [ready, setReady] = useState(false); const [view, setView] = useState<View>("map"); const [base, setBase] = useState<"gl" | "osm">("gl");
   useEffect(() => {
@@ -61,7 +84,7 @@ export function BusMap({ marks, lines = [], pick, onPick, onLine, credit, follow
       const sat = lib.tileLayer(esri("World_Imagery"), { maxZoom: 19, maxNativeZoom: 18, attribution: "Imagery &copy; Esri, Maxar, Earthstar Geographics" }); // past 18, rural pictures are stretched rather than missing
       const names = lib.tileLayer(esri("Reference/World_Boundaries_and_Places"), { maxZoom: 19, maxNativeZoom: 18 });
       tiles.current = { map: [street], satellite: [sat, names] }; setBase(vector ? "gl" : "osm");
-      let first: View = "map"; try { if (localStorage.getItem(VIEW_KEY) === "satellite") first = "satellite"; } catch { /* private window */ }
+      let first: View = "map"; try { if (!to3d && localStorage.getItem(VIEW_KEY) === "satellite") first = "satellite"; } catch { /* private window */ }
       for (const x of tiles.current[first]) x.addTo(m); setView(first);
       if (vector) { // OpenFreeMap not answering: OpenStreetMap's pictures instead
         type GlMap = { on: (e: string, f: () => void) => void };
@@ -124,6 +147,6 @@ export function BusMap({ marks, lines = [], pick, onPick, onLine, credit, follow
   };
   return <div className="bm-wrap">
     <div ref={box} className="bm" style={{ height }} role="region" aria-label={label} data-ready={ready || undefined} data-view={view} data-base={base} />
-    {ready && <div className="bm-views" role="group" aria-label={label}>{(["map", "satellite"] as const).map((v) => <button key={v} type="button" className={v === view ? "on" : ""} aria-pressed={v === view} data-view-button={v} onClick={() => show(v)}>{(words ?? { map: "Map", satellite: "Satellite" })[v]}</button>)}</div>}
+    {ready && <Kinds all={[["map", words?.map ?? "Map"], to3d ? ["3d", "3D"] : ["satellite", words?.satellite ?? "Satellite"]]} now={view} pick={(v) => (v === "3d" ? to3d?.() : show(v as View))} label={label} />}
   </div>;
 }

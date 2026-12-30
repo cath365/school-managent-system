@@ -1,4 +1,4 @@
-# GPS trackers, road times and satellite maps
+# GPS trackers, road times and the maps
 
 A school bus can be followed three ways:
 
@@ -75,9 +75,17 @@ Google's own routes can't be drawn on these maps: its terms allow them only on a
 
 Test: `node tests/routing-stub.mjs 54511 ways`, then start the app with `MAPBOX_TOKEN=test MAPBOX_TEST_URL=http://127.0.0.1:54511` on fresh demo data, and run `node tests/route.mjs <url>`.
 
-## Satellite maps
+## The 3D map
 
-Every bus map has **Map** and **Satellite** buttons, and each phone remembers its choice. Satellite pictures come from Esri. For a live site, make a free ArcGIS Location Platform account (2 million map tiles a month free), make an API key for basemaps, and set `NEXT_PUBLIC_ARCGIS_KEY` in Vercel, then redeploy. Without the key, the older keyless address is used.
+**Where is the bus** and the driver's page open in 3D: the camera drives behind the bus, over wide roads with lane lines, houses, trees and flyovers, with the way in blue. The driver sees the next turn on a card and on the map, and when the bus gets to the stop; a parent sees how many minutes the bus is from the child's pick-up point. **Show the whole way** looks at everything from above, **Follow the bus** goes back, and the button in the corner makes the map as big as the screen. **Map** gives the flat map, and each phone remembers the choice.
+
+The streets, houses and flyovers are OpenStreetMap's, through OpenFreeMap: free, without a key. Two things are drawn for the look only: the trees, and the lane lines, because the map doesn't say how many lanes a road has. A place OpenStreetMap doesn't know well looks empty: anyone can add its streets and houses at openstreetmap.org. A phone that can't draw 3D, or gets no answer from the street map, shows the flat map by itself; a slow phone gets a softer picture with fewer trees, and a very slow one the flat map until the page is opened again. The first look uses about 0.3 MB of mobile data, and each kilometre through a town about 0.2 MB more; the phone keeps those streets, so the same way the next day uses hardly any.
+
+The code: `src/components/bus-map-3d.tsx` (the map and its camera), `src/components/bus-3d-scene.ts` (trees, flyovers, the bus) and `src/lib/map3d.ts` (colours, road widths and rules).
+
+## Satellite pictures
+
+Where a place is chosen (a pick-up point, the school, the start of a trip) the map has **Map** and **Satellite** buttons, because people find their house on a photo; each phone remembers its choice. The pictures come from Esri. For a live site, make a free ArcGIS Location Platform account (2 million map tiles a month free), make an API key for basemaps, and set `NEXT_PUBLIC_ARCGIS_KEY` in Vercel, then redeploy. Without the key, the older keyless address is used.
 
 ## Test
 

@@ -5,7 +5,9 @@ import { BusMap, type Line, type Mark } from "./bus-map";
 import { BusSide } from "./bus-icon";
 import { GuideBar, useGuide } from "./bus-guide";
 import { PreviewCards, usePreview } from "./bus-preview";
-import { whyThis, type Followed } from "@/lib/bus-guide";
+import { nice, whyThis, type Followed, type Turn } from "@/lib/bus-guide";
+import { left, turnAt } from "@/lib/map3d";
+import type { Card, Turn3D } from "./bus-map-3d";
 import { bearing, facing, lineAfter, metres } from "@/lib/bus";
 import type { Jam } from "@/db/schema";
 import type { FormState } from "@/lib/core";
@@ -30,6 +32,15 @@ const trafficOf = (x: { line: [number, number][]; jams?: Jam[] | null }) => {
   for (let i = 0; i < x.line.length - 1; i++) { const m = metres(p(i), p(i + 1)); all += m; if (level[i]) slow += m; if (level[i] > 1) bad += m; }
   return !all ? 0 : bad / all > 0.2 ? 2 : slow / all > 0.2 ? 1 : 0;
 };
+const words3d = (w: W) => ({ follow: w.follow, whole: w.wholeWay, big: w.bigMap, small: w.smallMap });
+/** On the driver's 3D map: the next turn, and what is left of the way to the next stop with the time the bus gets there. Without turns, only the stop. */
+function ahead(way: Choice | null, next: { turn: Turn; to: number } | null, goal: string, minutes: number | null | undefined, w: W): { card: Card | null; turn: Turn3D | null } {
+  const min = (s: number) => Math.max(1, Math.round(s / 60)); if (!goal) return { card: null, turn: null };
+  if (!way?.guide || !next) { const m = way ? min(way.legs[0]) : minutes; return { card: { sign: "flag", big: m ? `${m} ${w.min}` : goal, text: m ? goal : "", foot: way?.dists ? km(way.dists[0]) : undefined }, turn: null }; }
+  const { turn, to } = next, rest = left(way, turn.at, to), at = new Date(Date.now() + rest.s * 1000), clock = [at.getHours(), at.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":"); const here = turn.type === "arrive";
+  return { card: { sign: here ? "flag" : /round|rotary/.test(turn.type) ? "round" : "turn", side: turn.side, big: nice(to), text: here ? goal : turn.text, foot: `${km(rest.m)} · ${min(rest.s)} ${w.min} · ${clock}` },
+    turn: here ? null : { at: turnAt(way, turn.at), text: turn.road || turn.text, far: nice(to), side: turn.side } };
+}
 function Legend({ w, went, road, plan, traffic }: { w: W; went?: boolean; road?: boolean; plan?: boolean; traffic?: boolean }) {
   return <p className="bm-legend">{went && <span><i />{w.went}</span>}{plan && <span><i className={road ? "bm-key-road" : "bm-key-plan"} />{w.willGo}</span>}{traffic && <><span><i className="bm-key-1" />{w.slow}</span><span><i className="bm-key-2" />{w.heavy}</span><span><i className="bm-key-3" />{w.standing}</span></>}</p>;
 }
@@ -53,6 +64,8 @@ export function BusWatch({ first, w }: { first: Live; w: W }) {
       ...(x.plan?.stops ?? []).map((p) => ({ id: `stop-${p.id}`, lat: p.at[0], lng: p.at[1], kind: "stop" as const, n: p.n, dim: p.done, label: `${p.n}. ${p.name}` }))]),
   ];
   const lines: Line[] = live.trips.flatMap((x) => [...(x.plan ? wayLines(x.plan) : []), { pts: x.trail, kind: "trail" as const }]);
+  const soon = live.spots.filter((x) => x.lat !== null && !x.passed && x.metres !== null && x.minutes !== null && live.trips.some((y) => y.routeId === x.routeId && y.lat !== null)).sort((a, b) => a.minutes! - b.minutes!)[0]; // the child the bus reaches first
+  const card: Card | null = soon ? { sign: "home", big: `${soon.minutes} ${w.min}`, text: `${soon.child}: ${w.spot}`, foot: `${km(soon.metres!)}${soon.road ? ` ${w.byRoad}` : ""}` } : null;
   return <div className="stack" id="bus-watch">
     {off && <p className="note bad">{w.offline}</p>}
     {!live.trips.length ? <p className="note" id="bus-none">{w.none}</p> : <div className="bus-trips">{live.trips.map((x) => <div key={x.id} className="card bus-trip" data-trip={x.id}>
@@ -63,7 +76,7 @@ export function BusWatch({ first, w }: { first: Live; w: W }) {
       return <div key={x.id} className={eta ? "bus-eta" : ""} data-spot={x.id}>{eta && <span className="big" aria-hidden="true">{x.minutes}<small>{w.min}</small></span>}
         <p className={x.lat === null ? "small muted" : "bus-big"} style={{ margin: 0 }}><b>{x.child}</b>: {x.lat === null ? w.noSpot : !on ? w.notOn : x.passed ? w.passed : eta ? `${w.about} ${x.minutes} ${w.minutes} (${km(x.metres!)}${x.road ? ` ${w.byRoad}` : ""})` : w.waiting}
           {eta && x.stop && <><br /><span className="small muted">{w.stopOf.replace("{n}", String(x.stop.n)).replace("{of}", String(x.stop.of))}</span></>}</p></div>; })}</div>}
-    {(marks.length > 0 || live.trips.length > 0) && <><BusMap marks={marks} lines={lines} label={w.map} height={440} credit={live.mapbox && live.trips.some((x) => x.plan?.road)} words={{ map: w.mapView, satellite: w.satellite }} />
+    {(marks.length > 0 || live.trips.length > 0) && <><BusMap marks={marks} lines={lines} label={w.map} height={440} credit={live.mapbox && live.trips.some((x) => x.plan?.road)} words={{ map: w.mapView, satellite: w.satellite }} three={{ card, words: words3d(w) }} />
       {live.trips.length > 0 && <Legend w={w} went plan={live.trips.some((x) => x.plan)} road={live.trips.some((x) => x.plan?.road)} traffic={live.trips.some((x) => x.plan?.jams)} />}</>}
   </div>;
 }
@@ -131,6 +144,7 @@ export function BusDriver({ trip, riders, w, end, save, stopDone, again, voice, 
     ...riders.flatMap((r) => (r.lat !== null && r.lng !== null ? [n.has(r.id) ? { id: r.id, lat: r.lat, lng: r.lng, kind: "stop" as const, n: n.get(r.id), dim: done.has(r.id), label: `${n.get(r.id)}. ${r.name}` } : { id: r.id, lat: r.lat, lng: r.lng, kind: "spot" as const, label: r.name }] : []))];
   // With ways to choose from, the chosen one is drawn to the next stop, the others in grey, and the rest of the plan after it.
   const lines: Line[] = !plan ? [] : way && next ? [...ways!.flatMap((x, i) => (i === chosen ? [] : [{ pts: x.line, kind: "other" as const, pick: i, label: against(x.legs[0] - way.legs[0], w) }])), ...wayLines({ ...way, road: true }), ...(last2 ? [] : wayLines(plan, lineAfter(plan.line, next)))] : wayLines(plan);
+  const three = { driver: true, words: words3d(w), ...ahead(way, guide.turn, !next ? "" : next.id === "school" ? w.school : next.id === "home" ? w.home : `${n.get(next.id)}. ${name.get(next.id) ?? ""}`, next && best?.minutes[next.id], w) };
   const note = { wait: ["note", w.finding], ok: ["note good", `${w.sharing} ${sent ? `${w.sent} ${sent}` : ""}${told ? ` · ${w.told} ${told}` : ""}`], denied: ["note bad", w.denied], none: ["note bad", w.noGps], net: ["note bad", w.noNet], ended: ["note", w.ended] }[state];
   return <div className="stack" id="bus-drive">
     <p className={note[0]} id="drive-state" data-state={state}>{note[1]}</p>
@@ -150,8 +164,8 @@ export function BusDriver({ trip, riders, w, end, save, stopDone, again, voice, 
           {next.id !== "home" && <ActionForm action={stopDone} className="row"><input type="hidden" name="trip" value={trip.id} /><input type="hidden" name="stop" value={next.id} /><Submit className="btn">{next.id === "school" ? w.schoolDone : w.stopDone}</Submit></ActionForm>}</div>
         <p className="small muted" style={{ margin: 0 }}>{w.gmapsHint}</p></>}
     </section>}
-    <BusMap marks={marks} lines={lines} follow={follow && !!ways?.length} onDrag={letGo} onLine={setChosen} credit={best?.service === "mapbox"} label={w.map} height={440} words={{ map: w.mapView, satellite: w.satellite }} />
-    {!!ways?.length && <div><button type="button" className="btn slim" id="bus-follow" aria-pressed={follow} onClick={() => setFollow(!follow)}>{follow ? w.wholeWay : w.follow}</button></div>}
+    <BusMap marks={marks} lines={lines} follow={follow && !!ways?.length} onDrag={letGo} onLine={setChosen} credit={best?.service === "mapbox"} label={w.map} height={440} words={{ map: w.mapView, satellite: w.satellite }} three={three}
+      under={!!ways?.length && <div><button type="button" className="btn slim" id="bus-follow" aria-pressed={follow} onClick={() => setFollow(!follow)}>{follow ? w.wholeWay : w.follow}</button></div>} />
     <Legend w={w} plan={!!plan} road={plan?.road} traffic={!!plan?.jams || !!way?.jams} /><p className="small muted">{w.signs}</p>
     {plan && plan.order.length - done.size > 1 && <ActionForm action={again} className="row"><input type="hidden" name="trip" value={trip.id} /><Submit className="btn">{w.again}</Submit></ActionForm>}
     <ActionForm action={end} confirm={w.endSure}><input type="hidden" name="trip" value={trip.id} /><div><Submit className="btn danger">{w.end}</Submit></div></ActionForm>

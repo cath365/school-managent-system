@@ -1,11 +1,11 @@
 /* Boarding and bus fares, and where the bus is. Needs fresh demo data, and the app started with
    ZAMBOX_API_KEY=testkey SMS_TEST_URL=http://127.0.0.1:54500 next to tests/sms-stub.mjs: node tests/bus.mjs http://localhost:3230 http://127.0.0.1:54500 */
-import { chromium } from "playwright-core";
+import { chromium } from "playwright-core"; import { flat } from "./street-stub.mjs";
 const [base, stub] = process.argv.slice(2); const b = await chromium.launch({ channel: "chrome" }); let bad = 0;
 const ok = (n, y, more = "") => { if (!y) bad++; console.log(y ? "ok  " : "FAIL", n, y ? "" : String(more).slice(0, 300)); };
 const FAR = { latitude: -15.3600, longitude: 28.3228, accuracy: 12 }, NEAR = { latitude: -15.3830, longitude: 28.3228, accuracy: 12 }; // 3 km and 500 m north of the demo pick-up point at the market
 const person = async (login, geo) => {
-  const c = await b.newContext({ viewport: { width: 1360, height: 900 }, ...(geo && { geolocation: geo, permissions: ["geolocation"] }) }); await c.route(/tile\.openstreetmap\.org|openfreemap\.org|arcgisonline\.com|arcgis\.com/, (r) => r.abort()); // no map pictures needed
+  const c = await b.newContext({ viewport: { width: 1360, height: 900 }, ...(geo && { geolocation: geo, permissions: ["geolocation"] }) }); await c.route(/tile\.openstreetmap\.org|openfreemap\.org|arcgisonline\.com|arcgis\.com/, (r) => r.abort()); await flat(c); // no map pictures needed
   const p = await c.newPage(); p.setDefaultTimeout(60000); p.on("pageerror", (e) => ok(`no page error (${login})`, false, e.message)); p.on("dialog", (d) => d.accept());
   await p.goto(base + "/login"); await p.fill("[name=login]", login); await p.fill("[name=password]", "demo1234"); await p.click("form button.primary"); await p.waitForURL(/\/(app|platform)/); return p;
 };
@@ -31,7 +31,7 @@ ok("an invoice names the hostel and room, at the room's cost", /Boarding: Lakevi
 const admin = await person("admin@demo.local"); await go(admin, "/app/sms"); await admin.selectOption("#sms-pack", "sms-200"); await admin.fill("#sms-ref", "AIRTEL.77120"); await admin.locator("#buy button.primary").click(); await admin.locator("#buy .note").first().waitFor();
 const owner = await person("owner@demo.local"); await go(owner, "/platform/payments"); await owner.locator("section", { hasText: "SMS bundle: 200" }).getByRole("button", { name: "Confirm payment" }).click(); await owner.getByText("No design payments are waiting.").waitFor();
 await go(admin, "/app/hostel-allocations"); ok("hostel places link to billing", await admin.getByRole("link", { name: "Bill fees" }).count() === 1);
-await go(admin, "/app/sms"); await admin.check("input[name=bus]"); await admin.locator("form:has(input[name=bus]) button").click(); await admin.locator("form:has(input[name=bus]) .note.good").waitFor(); ok("the school can text parents when the bus is near", true);
+await go(admin, "/app/sms"); ok("texts about the bus go by themselves until the school says no; \"has left\" only when asked", (await admin.isChecked("input[name=bus]")) && !(await admin.isChecked("input[name=busStart]"))); await admin.check("input[name=bus]"); await admin.locator("form:has(input[name=bus]) button").click(); await admin.locator("form:has(input[name=bus]) .note.good").waitFor(); ok("the school can text parents when the bus is near", true);
 
 // ---- The parent before the trip
 const parent = await person("parent@demo.local"); await go(parent, "/app/bus"); ok("no bus on the road yet", await parent.locator("#bus-none").count() === 1);

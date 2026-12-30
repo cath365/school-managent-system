@@ -3254,6 +3254,8 @@ export const fr: Record<string, string> = {
   "At the school, now home": "À l'école, maintenant la maison",
   "Follow the bus": "Suivre le bus",
   "Show the whole way": "Voir tout le trajet",
+  "Big map": "Grande carte",
+  "Small map": "Petite carte",
   "University and honours": "Université et distinctions",
   "Made in Africa": "Fait en Afrique",
   "Flowers and nature": "Fleurs et nature",
