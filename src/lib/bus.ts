@@ -85,6 +85,12 @@ export function nearNow<T extends { id: string; lat: number | null; lng: number 
 export const onRoad = (trip: { endedAt: Date | null; at: Date | null; createdAt: Date }, now = Date.now()) => !trip.endedAt && now - (trip.at ?? trip.createdAt).getTime() < OFF_ROAD_MS;
 /** The morning trip before noon, the afternoon one after. */
 export const kindAt = (hour: number): BusKind => (hour < 12 ? "pickup" : "dropoff");
+/** What the voice says besides the turns, and the reason shown under the arrow. The voice speaks English or French: the turns come in those. */
+export const guideWords = (t: (x: string) => string) => ({
+  takeRoad: t("Take {road}."), takeThis: t("Take this way."), theOther: t("the other way"), faster: t("It is {n} minutes faster than {other}."), slower: t("It is {n} minutes slower than {other}."), sameTime: t("It takes about the same time as {other}."),
+  otherSlow: t("Traffic makes {other} {n} minutes slower than usual."), addsTime: t("Traffic adds about {n} minutes on this way."), newWay: t("New way."), betterWay: t("The traffic has changed."), voiceOn: t("The voice is on."), metres: t("meters"), kilometres: t("kilometers"),
+  nextStop: t("Next stop: {name}."), nowSchool: t("Every child is on the bus. Now to the school."), nowHome: t("Every child is done. Now drive home."),
+});
 /** The words the bus screens show, in the reader's language. */
 export const busWords = (t: (x: string) => string) => ({
   pickup: t(BUS_KINDS.pickup), dropoff: t(BUS_KINDS.dropoff), map: t("Map of the bus"), mapView: t("Map"), satellite: t("Satellite"), byRoad: t("by road"), tracker: t("GPS tracker"), min: t("min"), start: t("Start"), went: t("Where the bus went"), willGo: t("The way it will go"), stopOf: t("Stop {n} of {of} on the way"),
@@ -98,7 +104,7 @@ export const busWords = (t: (x: string) => string) => ({
   keepOpen: t("Keep this page open with the screen on while you drive. If you close it or lock the phone, parents stop seeing the bus."), accuracy: t("Accurate to about"),
   end: t("End the trip"), endSure: t("End the trip? Parents stop seeing the bus."), riders: t("Children on this route"), ridersHint: t("At a child's pick-up point, press the button to save it, so the family is told when the bus is near."),
   noSpotYet: t("No pick-up point yet"), spotSet: t("Pick-up point saved"), saveHere: t("Save this spot as the pick-up point"), moveSure: t("This child already has a pick-up point. Move it to where the bus is now?"),
-  next: t("Next stop"), toSchool: t("To the school"), school: t("School"), allDone: t("Every stop is done."), fastest: t("Fastest now"), otherWay: t("Another way"), via: t("via"), usual: t("more than usual because of traffic"),
+  ...guideWords(t), voiceStart: t("Start the voice"), voiceStop: t("Stop the voice"), sayAgain: t("Say it again"), home: t("Home"), toHome: t("Every child is done"), schoolDone: t("At the school, now home"), follow: t("Follow the bus"), wholeWay: t("Show the whole way"), next: t("Next stop"), toSchool: t("To the school"), school: t("School"), allDone: t("Every stop is done."), fastest: t("Fastest now"), otherWay: t("Another way"), via: t("via"), usual: t("more than usual because of traffic"),
   traffic0: t("Light traffic"), traffic1: t("Some traffic"), traffic2: t("Heavy traffic"), slow: t("Slow"), heavy: t("Heavy"), standing: t("Standing still"), 
   noRoads: t("The way is shown as straight lines, without roads or traffic. Open the next stop in Google Maps to be guided."), gmaps: t("Guide me in Google Maps"), gmapsHint: t("While Google Maps is on the screen, parents may stop seeing the bus move, unless the bus has a GPS tracker. Come back to this page at the stop."),
   stopDone: t("Done, next stop"), stopUndo: t("Not done yet"), done: t("Done"), again: t("Find the best order again"), signs: t("Road signs and the police always come before the map. Look at the phone only when the bus is standing."), passed: t("The bus has been at this stop."),

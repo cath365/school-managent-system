@@ -63,6 +63,8 @@ Without a routing service, "about N minutes" is the straight line plus 30%, at t
 
 **Drive the bus** puts the stops in the fastest order when the trip starts. In the morning the way ends at the school, in the afternoon it starts there: set the place once under **Pick-up points → Where the school is**. With `MAPBOX_TOKEN` the driver sees slow traffic on the map and up to three ways to the next stop; the way is drawn again every minute from where the bus is. A stop is ticked off when the bus stands within 60 metres of it, or by the driver. With `ROUTING_URL` it is the same without traffic. With neither, the way is straight lines, and **Guide me in Google Maps** opens the next stop there, with Google's own traffic.
 
+**The voice** speaks from the driver's phone, with the phone's own voice, so it costs nothing: the next stop, which road and why, and every turn. It begins when the trip is started; after opening the page again the driver taps **Start the voice**. It speaks English or French. A driver who leaves the way is given a new one, and another way is only suggested on the road when it wins at least 2 minutes. After the last child the driver is guided to the school in the morning, then home: where the route's morning starts. Families stop seeing the bus then.
+
 Google's own routes can't be drawn on these maps: its terms allow them only on a Google map.
 
 Test: `node tests/routing-stub.mjs 54511 ways`, then start the app with `MAPBOX_TOKEN=test MAPBOX_TEST_URL=http://127.0.0.1:54511` on fresh demo data, and run `node tests/route.mjs <url>`.

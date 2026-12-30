@@ -7,7 +7,8 @@ import { ActionForm, Submit } from "@/components/client";
 import { Head } from "@/components/ui";
 import { requireSchool } from "@/lib/core";
 import { PAGES, guard } from "@/lib/nav";
-import { BUS_KINDS, WATCH_ALL_ROLES, busWords, kindAt } from "@/lib/bus";
+import { BUS_KINDS, WATCH_ALL_ROLES, busWords, guideWords, kindAt } from "@/lib/bus";
+import { translator } from "@/lib/i18n";
 import { myTrip, openTrips, ridersOf } from "@/lib/bus-live";
 export const metadata = { title: "Drive the bus" };
 export default async function Drive() {
@@ -15,7 +16,7 @@ export default async function Drive() {
   if (trip) {
     const [[route], riders] = await Promise.all([ctx.db.select({ name: s.routes.name }).from(s.routes).where(eq(s.routes.id, trip.routeId)), ridersOf(ctx.db, ctx.sid, ctx.today, [trip.routeId])]);
     return <><Head title={`${t("Drive the bus")}: ${route?.name ?? ""}`} /><p className="muted">{t(BUS_KINDS[trip.kind as keyof typeof BUS_KINDS] ?? BUS_KINDS.pickup)}</p>
-      <BusDriver trip={{ id: trip.id, route: route?.name ?? "", kind: trip.kind, plan: trip.plan ? { line: trip.plan.line, road: trip.plan.road, jams: trip.plan.jams ?? null, start: trip.plan.start, end: trip.plan.end ?? null, order: trip.plan.stops.map((p) => p.id), done: trip.plan.done ?? [] } : null }} riders={riders.map((r) => ({ id: r.id, name: `${r.name} ${r.last}`, stop: r.stop, lat: r.lat, lng: r.lng }))} w={w} end={endTrip} save={saveSpot} stopDone={stopDone} again={orderAgain} /></>;
+      <BusDriver trip={{ id: trip.id, route: route?.name ?? "", kind: trip.kind, plan: trip.plan ? { line: trip.plan.line, road: trip.plan.road, jams: trip.plan.jams ?? null, start: trip.plan.start, end: trip.plan.end ?? null, order: trip.plan.stops.map((p) => p.id), done: trip.plan.done ?? [] } : null }} riders={riders.map((r) => ({ id: r.id, name: `${r.name} ${r.last}`, stop: r.stop, lat: r.lat, lng: r.lng }))} w={w} end={endTrip} save={saveSpot} stopDone={stopDone} again={orderAgain} voice={{ lang: ctx.lang === "fr" ? "fr-FR" : "en-GB", w: guideWords(translator(ctx.lang === "fr" ? "fr" : "en")) }} /></>;
   }
   const [routes, others, [home]] = await Promise.all([
     ctx.db.select({ id: s.routes.id, name: s.routes.name, plate: s.vehicles.plate, driverId: s.vehicles.driverId, startLat: s.routes.startLat, startLng: s.routes.startLng }).from(s.routes).leftJoin(s.vehicles, eq(s.vehicles.id, s.routes.vehicleId)).where(eq(s.routes.schoolId, ctx.sid)).orderBy(asc(s.routes.name)),

@@ -1,5 +1,6 @@
 import type { Jam } from "@/db/schema";
 import type { Point } from "./bus";
+import { readGuide, type Guide } from "./bus-guide";
 
 /* The roads: the way through the pick-up points, the fastest order, other ways to the next stop, and how long each takes, from a routing
    service. Without one, lib/bus.ts guesses from the straight line. MAPBOX_TOKEN uses Mapbox, which knows the traffic (Zambia included) and is
@@ -7,7 +8,7 @@ import type { Point } from "./bus";
    (that one is a demo, not for a live school); it knows the roads but not the traffic. Both answer the same way. */
 
 export type Road = { s: number; m: number; d?: number }; // seconds and metres by road; d: the straight line when asked, to follow the bus after
-export type Way = { line: [number, number][]; legs: number[]; dists?: number[]; jams?: Jam[]; late?: number; via?: string }; // late: seconds more than usual
+export type Way = { line: [number, number][]; legs: number[]; dists?: number[]; jams?: Jam[]; late?: number; via?: string; guide?: Guide }; // late: seconds more than usual
 export const ROADS_EVERY_MS = 60_000; // asked again at most once a minute a trip
 export const ROADS_FRESH_MS = 3 * 60_000; // older than this, the straight-line guess is shown instead
 const MAX_POINTS = 50; // pick-up points asked at once, nearest first
@@ -39,12 +40,14 @@ const joinWays = (ways: Way[]): Way => {
   return { line, legs: ways.flatMap((w) => w.legs), ...(ways.every((w) => w.dists) && { dists: ways.flatMap((w) => w.dists!) }), ...(ways.every((w) => w.jams) && { jams }), ...(ways.every((w) => w.late !== undefined) && { late: ways.reduce((n, w) => n + w.late!, 0) }) };
 };
 
-/** The ways from the bus to one place, the fastest first: at most three. Empty without a service. */
-export async function waysTo(from: Point, to: Point): Promise<Way[]> {
+/** The ways from the bus to one place, the fastest first: at most three, each with its turns and the sentences to say (English or French). `dir`: the way
+    the bus faces, so it isn't told to turn round. Empty without a service. */
+export async function waysTo(from: Point & { dir?: number | null }, to: Point, lang = "en"): Promise<Way[]> {
   const r = routing(); if (!r) return [];
-  const j = await ask(`${r.way}/${coords([from, to])}`, { overview: "full", geometries: "geojson", steps: "true", alternatives: "true", ...(r.kind === "mapbox" && { annotations: "congestion" }) }, r.token);
+  const j = await ask(`${r.way}/${coords([from, to])}`, { overview: "full", geometries: "geojson", steps: "true", alternatives: "true", ...(typeof from.dir === "number" && { bearings: `${Math.round(from.dir) % 360},60;` }), ...(r.kind === "mapbox" && { annotations: "congestion", voice_instructions: "true", voice_units: "metric", language: lang === "fr" ? "fr" : "en" }) }, r.token);
+  if (typeof from.dir === "number" && !(j as { routes?: unknown[] } | null)?.routes?.length) return waysTo({ lat: from.lat, lng: from.lng }, to, lang); // no road that way: any way
   const n = Math.min(3, (j as { routes?: unknown[] } | null)?.routes?.length ?? 0);
-  return Array.from({ length: n }, (_, i) => readWay(j, 1, i)).filter((w): w is Way => !!w).sort((a, b) => a.legs[0] - b.legs[0]);
+  return Array.from({ length: n }, (_, i) => { const w = readWay(j, 1, i); const guide = readGuide((j as { routes: { legs?: { steps?: Parameters<typeof readGuide>[0] }[] }[] }).routes[i].legs?.[0]?.steps); return w && guide ? { ...w, guide } : w; }).filter((w): w is Way => !!w).sort((a, b) => a.legs[0] - b.legs[0]);
 }
 
 /** The order the service finds fastest, from the first point: to the last one (`end`), or round and back. Positions in `points`; null when it can't say. */

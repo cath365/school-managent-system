@@ -36,6 +36,10 @@
 .bus-side { flex: none; }
 .bus-next { display: grid; gap: .8rem; padding: 1rem 1.1rem; border-radius: 16px; background: linear-gradient(135deg, #eef4ff, #ffffff); border: 1px solid #cfdffc; }
 .bus-next h2 { margin: 0; font-size: 1.35rem; }
+.bus-guide { display: grid; gap: .6rem; padding: .9rem 1rem; border-radius: 16px; background: #0f5132; color: #fff; }
+.bus-guide-turn { display: flex; gap: .9rem; align-items: center; } .bus-guide-turn svg { flex: none; }
+.bus-guide-turn b { display: block; font-size: 2rem; line-height: 1.1; } .bus-guide-turn span { font-size: 1.15rem; font-weight: 600; }
+.bus-guide p { margin: 0; color: #d5f0e0; } .bus-guide .row { flex-wrap: wrap; }
 .bus-ways { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
 .bus-way { display: grid; gap: .15rem; text-align: left; padding: .75rem .9rem; border-radius: 14px; border: 2px solid var(--line); background: #fff; color: #1d2939; font: inherit; cursor: pointer; }
 .bus-way.on { border-color: #2f6fed; box-shadow: 0 0 0 3px rgb(47 111 237 / .15); }

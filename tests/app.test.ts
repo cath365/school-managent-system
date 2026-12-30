@@ -1513,7 +1513,29 @@ test("the best way: the order of the stops, the school at the end, traffic, stop
     plan = (await P.planTrip(db, a.sid, a.today, trip.id, spot[1], true))!; assert.equal(plan.stops[0].id, Be, "done stops keep their place"); assert.deepEqual(plan.done, [Be]); assert.equal(plan.stops.length, 3); assert.deepEqual(plan.start, [start.lat, start.lng], "still where the trip began");
     // Going home: the bus starts at the school and doesn't come back to it on the plan.
     const [home] = await db.insert(s.busTrips).values({ schoolId: a.sid, routeId: route.id, driverUserId: a.user.id, driverName: "Moses", kind: "dropoff" }).returning(); plan = (await P.planTrip(db, a.sid, a.today, home.id, null))!; assert.deepEqual(plan.start, [school.lat, school.lng]); assert.equal(plan.end, undefined); assert.equal(plan.stops.length, 3);
+    // Every child done: the driver goes home, and families no longer see the bus.
+    await db.update(s.busTrips).set({ endedAt: new Date() }).where(eq(s.busTrips.id, trip.id)); await db.update(s.routes).set({ startLat: -15.35, startLng: 28.2 }).where(eq(s.routes.id, route.id)); await db.update(s.busTrips).set({ lat: school.lat, lng: school.lng, at: new Date(), plan: { ...plan, done: [A, Be] } }).where(eq(s.busTrips.id, home.id));
+    const family = { ...a, role: "parent", isStaff: false, children: [kids[0]] } as any; assert.equal((await L.driverWay(a, home.id, false))!.next?.id, C); assert.equal((await L.liveFor(family)).trips.length, 1);
+    await db.update(s.busTrips).set({ plan: { ...plan, done: [A, Be, C] } }).where(eq(s.busTrips.id, home.id)); assert.deepEqual((await L.driverWay(a, home.id, false))!.next, { id: "home", lat: -15.35, lng: 28.2 }); assert.equal((await L.liveFor(family)).trips.length, 0, "the driver's way home is private"); assert.equal((await L.liveFor(a)).trips.length, 1, "the school still sees the bus");
   } finally { delete process.env.MAPBOX_TOKEN; delete process.env.MAPBOX_TEST_URL; srv.close(); }
+});
+
+test("the voice: turns, sentences said once, leaving the way, and why this way", async () => {
+  const G = await import("../src/lib/bus-guide"); const { guideWords } = await import("../src/lib/bus"); const w = guideWords((x) => x);
+  const g = G.readGuide([{ distance: 1000, name: "A", maneuver: { type: "depart", instruction: "Drive east." }, voiceInstructions: [{ distanceAlongGeometry: 1000, announcement: "Drive east." }, { distanceAlongGeometry: 400, announcement: "In 400 meters, turn left." }, { distanceAlongGeometry: 50, announcement: "Turn left." }] },
+    { distance: 500, name: "B Road", maneuver: { type: "turn", modifier: "left", instruction: "Turn left onto B Road." }, voiceInstructions: [{ distanceAlongGeometry: 40, announcement: "You have arrived." }] }, { distance: 0, maneuver: { type: "arrive", instruction: "You have arrived." } }])!;
+  assert.equal(g.long, 1500); assert.deepEqual(g.turns.map((t) => [t.at, t.side]), [[1000, "left"], [1500, ""]]); assert.deepEqual(g.say.map((x) => x[0]), [0, 600, 950, 1460]); assert.equal(G.readGuide([]), undefined); assert.equal(G.readGuide([{ distance: 5 }]), undefined, "a service without words");
+  // About 1000 m east, then 500 m north.
+  const k = 1 / (111_320 * Math.cos((15 * Math.PI) / 180)), line: [number, number][] = [[-15, 28], [-15, 28 + 1000 * k], [-15 + 500 / 110_574, 28 + 1000 * k]]; const way = { line, legs: [200], guide: g }; const p = (m: number, side = 0) => ({ lat: -15 + side / 110_574, lng: 28 + m * k });
+  let r = G.guideNow(way, p(5), 0, -1); assert.equal(r.text, "Drive east."); assert.equal(r.turn?.text, "Turn left onto B Road."); assert.ok(Math.abs(r.to - 995) < 8, String(r.to)); assert.equal(r.off, false);
+  r = G.guideNow(way, p(300), r.at, r.say); assert.equal(r.text, null, "said once"); r = G.guideNow(way, p(620), r.at, r.say); assert.equal(r.text, "In 400 meters, turn left."); assert.equal(G.guideNow(way, p(640), r.at, r.say).text, null);
+  r = G.guideNow(way, p(960), r.at, r.say); assert.equal(r.text, "Turn left."); r = G.guideNow(way, { lat: -15 + 480 / 110_574, lng: 28 + 1000 * k }, 1300, r.say); assert.equal(r.text, "You have arrived.");
+  r = G.guideNow(way, p(500, -200), 480, 0); assert.equal(r.off, true); assert.equal(r.text, null, "no turns from another road"); assert.equal(G.guideNow(way, p(940), 0, 0).text, null, "340 m late: that sentence is no use any more");
+  const north = { line: line.map(([a, b]) => [a + 0.01, b] as [number, number]), legs: [150], via: "North Road" }; const same = { ...way, via: "A" };
+  assert.ok(G.sameWay(line, line) === 1 && G.sameWay(line, north.line) < 0.3); assert.deepEqual(G.keepWay(same, [north, same], false), { pick: 1, changed: false }, "50 seconds isn't worth changing for");
+  assert.deepEqual(G.keepWay(same, [{ ...north, legs: [60] }, same], false), { pick: 0, changed: true }); assert.deepEqual(G.keepWay(same, [{ ...north, legs: [60] }, same], true), { pick: 1, changed: false }, "the driver's own choice stays"); assert.deepEqual(G.keepWay(same, [north], false), { pick: 0, changed: true }, "the old way is gone");
+  assert.equal(G.whyThis([{ ...north, legs: [600] }, { ...same, legs: [840], late: 240 }], 0, w), "Take North Road. It is 4 minutes faster than A. Traffic makes A 4 minutes slower than usual."); assert.equal(G.whyThis([{ ...same, late: 180 }], 0, w), "Take A. Traffic adds about 3 minutes on this way."); assert.equal(G.whyThis([north, { ...same, legs: [160] }], 0, w), "Take North Road. It takes about the same time as A.");
+  assert.deepEqual([4, 87, 430, 1840].map(G.nice), ["10 m", "90 m", "450 m", "1.8 km"]);
 });
 
 test("bursaries and sibling discounts: what comes off which lines, and never more than the lines", async () => {

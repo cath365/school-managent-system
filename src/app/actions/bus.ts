@@ -36,7 +36,7 @@ export const stopDone = action(async (f) => {
   const ctx = await requireSchool({ roles: DRIVE_ROLES, module: "transport" }); const id = str(f, "trip", 40), stop = str(f, "stop", 40), undo = str(f, "undo", 2) === "1"; if (!isUuid(id)) throw new UserError("This trip has ended.");
   await ctx.db.transaction(async (tx) => {
     const [trip] = await tx.select().from(s.busTrips).where(and(eq(s.busTrips.id, id), eq(s.busTrips.schoolId, ctx.sid), eq(s.busTrips.driverUserId, ctx.user.id), isNull(s.busTrips.endedAt))).for("update");
-    if (!trip?.plan || !trip.plan.stops.some((p) => p.id === stop)) throw new UserError("This trip has ended.");
+    if (!trip?.plan || !(trip.plan.stops.some((p) => p.id === stop) || (stop === "school" && trip.plan.end))) throw new UserError("This trip has ended.");
     const rest = (trip.plan.done ?? []).filter((x) => x !== stop); await tx.update(s.busTrips).set({ plan: { ...trip.plan, done: undo ? rest : [...rest, stop] }, roadsAt: null }).where(eq(s.busTrips.id, trip.id)); // roadsAt: the way is drawn again now
   });
   done(); return { ok: undo ? "The stop is back on the way." : "The stop is done." };

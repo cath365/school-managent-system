@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActionForm, Submit } from "./client";
 import { BusMap, type Line, type Mark } from "./bus-map";
 import { BusSide } from "./bus-icon";
+import { GuideBar, useGuide } from "./bus-guide";
+import { whyThis, type Followed } from "@/lib/bus-guide";
 import { bearing, facing, lineAfter, metres } from "@/lib/bus";
 import type { Jam } from "@/db/schema";
 import type { FormState } from "@/lib/core";
@@ -67,29 +69,32 @@ export function BusWatch({ first, w }: { first: Live; w: W }) {
 
 type Pos = { lat: number; lng: number; accuracy: number; speed: number | null };
 type DrivePlan = { line: [number, number][]; road: boolean; jams: Jam[] | null; start: [number, number] | null; end: [number, number] | null; order: string[]; done: string[] };
-type Choice = { line: [number, number][]; legs: number[]; dists?: number[]; jams?: Jam[]; late?: number; via?: string };
+type Choice = Followed & { dists?: number[]; jams?: Jam[] };
 type Best = { plan: DrivePlan | null; next: { id: string; lat: number; lng: number } | null; ways: Choice[] | null; minutes: Record<string, number | null>; service: string | null };
 const WAYS_EVERY = 3 * 60_000; // the ways to the next stop are compared again this often, and at every new stop
 /** The best way now, asked every 30 seconds: the way through the stops that are left, past the traffic, and the ways to the next stop. */
-function useBest(trip: string, key: string, on: boolean) {
+function useBest(trip: string, key: string, on: boolean, where: () => { lat: number; lng: number; dir: number | null } | null) {
+  const askNow = useRef<() => void>(() => {}); const place = useRef(where); place.current = where;
   const [best, setBest] = useState<Best | null>(null); const [ways, setWays] = useState<{ stop: string; list: Choice[] } | null>(null); const last = useRef({ stop: "", at: 0 });
   useEffect(() => {
     if (!on) return; let stop = false; let busy = false;
+    const here = () => { const p = place.current(); return p ? `&lat=${p.lat}&lng=${p.lng}${p.dir === null ? "" : `&dir=${p.dir}`}` : ""; };
     const ask = async (): Promise<void> => {
       if (busy || document.visibilityState !== "visible") return; busy = true; let more = false;
       try {
-        const choices = Date.now() - last.current.at > WAYS_EVERY; const r = await fetch(`/app/bus/way?trip=${trip}${choices ? "&choices=1" : ""}`, { cache: "no-store" }); if (!r.ok) return; const j = (await r.json()) as Best & { gone?: boolean }; if (stop || j.gone) return;
+        const choices = Date.now() - last.current.at > WAYS_EVERY; const r = await fetch(`/app/bus/way?trip=${trip}${choices ? `&choices=1${here()}` : ""}`, { cache: "no-store" }); if (!r.ok) return; const j = (await r.json()) as Best & { gone?: boolean }; if (stop || j.gone) return;
         setBest(j); const id = j.next?.id ?? "";
         if (j.ways) { last.current = { stop: id, at: Date.now() }; setWays({ stop: id, list: j.ways }); } else if (id !== last.current.stop) { last.current.at = 0; more = true; } // a new next stop: its ways, now
       } catch { /* no internet just now: the last way stays */ } finally { busy = false; if (more && !stop) void ask(); }
     };
+    askNow.current = () => { last.current.at = 0; void ask(); };
     last.current.at = 0; void ask(); const id = setInterval(ask, 30_000); document.addEventListener("visibilitychange", ask);
     return () => { stop = true; clearInterval(id); document.removeEventListener("visibilitychange", ask); };
   }, [trip, key, on]);
-  return { best, ways: ways && ways.stop === best?.next?.id ? ways.list : null };
+  const again = useCallback(() => askNow.current(), []); return { best, again, ways: ways && ways.stop === best?.next?.id ? ways.list : null };
 }
 /** The driver's phone: sends where it is every 10 seconds while the trip is on, keeps the screen awake, and shows the best way to go. */
-export function BusDriver({ trip, riders, w, end, save, stopDone, again }: { trip: { id: string; route: string; kind: string; plan: DrivePlan | null }; riders: { id: string; name: string; stop: string | null; lat: number | null; lng: number | null }[]; w: W; end: Action; save: Action; stopDone: Action; again: Action }) {
+export function BusDriver({ trip, riders, w, end, save, stopDone, again, voice }: { voice: { lang: string; w: W }; trip: { id: string; route: string; kind: string; plan: DrivePlan | null }; riders: { id: string; name: string; stop: string | null; lat: number | null; lng: number | null }[]; w: W; end: Action; save: Action; stopDone: Action; again: Action }) {
   const [pos, setPos] = useState<Pos | null>(null); const [state, setState] = useState<"wait" | "ok" | "denied" | "none" | "net" | "ended">("wait"); const [sent, setSent] = useState(0); const [told, setTold] = useState(0);
   const last = useRef<{ at: number; p: Pos } | null>(null); const now = useRef<Pos | null>(null); const [dir, setDir] = useState<number | null>(null); const turned = useRef<Pos | null>(null);
   useEffect(() => {
@@ -110,30 +115,35 @@ export function BusDriver({ trip, riders, w, end, save, stopDone, again }: { tri
     const tick = setInterval(send, 3000);
     return () => { navigator.geolocation.clearWatch(id); clearInterval(tick); document.removeEventListener("visibilitychange", wake); lock?.release().catch(() => {}); };
   }, [trip.id]);
-  const { best, ways } = useBest(trip.id, `${trip.plan?.order.join()}|${trip.plan?.done.join()}`, !!trip.plan && state !== "ended"); const plan = best?.plan ?? trip.plan; const done = new Set(plan?.done ?? []);
-  const next = best ? best.next : null; const [chosen, setChosen] = useState(0); useEffect(() => { setChosen(0); }, [next?.id, ways]); const way = ways?.[chosen] ?? null; const name = new Map(riders.map((r) => [r.id, r.name]));
+  const dirNow = useRef<number | null>(null); dirNow.current = dir; const [follow, setFollow] = useState(true); const letGo = useCallback(() => setFollow(false), []);
+  const { best, ways, again: reroute } = useBest(trip.id, `${trip.plan?.order.join()}|${trip.plan?.done.join()}`, !!trip.plan && state !== "ended", () => now.current && { lat: now.current.lat, lng: now.current.lng, dir: dirNow.current }); const plan = best?.plan ?? trip.plan; const done = new Set(plan?.done ?? []);
+  const next = best ? best.next : null; const name = new Map(riders.map((r) => [r.id, r.name])); const v = voice.w;
+  const title = !next ? "" : next.id === "school" ? v.nowSchool : next.id === "home" ? v.nowHome : v.nextStop.replace("{name}", name.get(next.id) ?? "");
+  const guide = useGuide({ stop: next?.id ?? "", title, list: ways, pos, spoken: v, lang: voice.lang, reroute }); const chosen = guide.chosen, setChosen = guide.choose; const way = ways?.[chosen] ?? null; const last2 = next?.id === "school" || next?.id === "home";
   const n = new Map((plan?.order ?? []).map((id, i) => [id, i + 1])); const list = [...riders].sort((a, b) => (n.get(a.id) ?? 999) - (n.get(b.id) ?? 999));
   const marks: Mark[] = [...(pos ? [{ id: "me", lat: pos.lat, lng: pos.lng, kind: "bus" as const, dir: dir ?? facing([], plan?.line), label: w.here }] : []), ...(plan?.start ? [{ id: "start", lat: plan.start[0], lng: plan.start[1], kind: "start" as const, label: w.start }] : []), ...(plan?.end ? [{ id: "end", lat: plan.end[0], lng: plan.end[1], kind: "school" as const, label: w.school }] : []),
     ...riders.flatMap((r) => (r.lat !== null && r.lng !== null ? [n.has(r.id) ? { id: r.id, lat: r.lat, lng: r.lng, kind: "stop" as const, n: n.get(r.id), dim: done.has(r.id), label: `${n.get(r.id)}. ${r.name}` } : { id: r.id, lat: r.lat, lng: r.lng, kind: "spot" as const, label: r.name }] : []))];
   // With ways to choose from, the chosen one is drawn to the next stop, the others in grey, and the rest of the plan after it.
-  const lines: Line[] = !plan ? [] : way && next ? [...ways!.flatMap((x, i) => (i === chosen ? [] : [{ pts: x.line, kind: "other" as const, pick: i }])), ...wayLines({ ...way, road: true }), ...wayLines(plan, lineAfter(plan.line, next))] : wayLines(plan);
+  const lines: Line[] = !plan ? [] : way && next ? [...ways!.flatMap((x, i) => (i === chosen ? [] : [{ pts: x.line, kind: "other" as const, pick: i }])), ...wayLines({ ...way, road: true }), ...(last2 ? [] : wayLines(plan, lineAfter(plan.line, next)))] : wayLines(plan);
   const note = { wait: ["note", w.finding], ok: ["note good", `${w.sharing} ${sent ? `${w.sent} ${sent}` : ""}${told ? ` · ${w.told} ${told}` : ""}`], denied: ["note bad", w.denied], none: ["note bad", w.noGps], net: ["note bad", w.noNet], ended: ["note", w.ended] }[state];
   return <div className="stack" id="bus-drive">
     <p className={note[0]} id="drive-state" data-state={state}>{note[1]}</p>
     <p className="small muted">{w.keepOpen}{pos && ` ${w.accuracy} ${pos.accuracy} m.`}</p>
     {plan && best && <section className="bus-next" id="bus-next">
       {!next ? <p style={{ margin: 0 }}><b>{w.allDone}</b></p> : <>
-        <div><span className="small muted">{next.id === "school" ? w.toSchool : w.next}</span><h2 data-next={next.id}>{next.id === "school" ? w.school : `${n.get(next.id)}. ${name.get(next.id) ?? ""}`}</h2></div>
+        <div><span className="small muted">{next.id === "school" ? w.toSchool : next.id === "home" ? w.toHome : w.next}</span><h2 data-next={next.id}>{next.id === "school" ? w.school : next.id === "home" ? w.home : `${n.get(next.id)}. ${name.get(next.id) ?? ""}`}</h2></div>
+        {!!ways?.length && <GuideBar guide={guide} why={whyThis(ways, chosen, w)} w={w} />}
         {!!ways?.length && <div className="bus-ways" id="bus-ways">{ways.map((x, i) => { const tr = trafficOf(x); const late = Math.round((x.late ?? 0) / 60); return <button key={i} type="button" className={i === chosen ? "bus-way on" : "bus-way"} aria-pressed={i === chosen} data-way={i} onClick={() => setChosen(i)}>
           <span className="small">{i === 0 ? w.fastest : w.otherWay}</span><b>{Math.max(1, Math.round(x.legs[0] / 60))} {w.min}{x.dists && <small> · {km(x.dists[0])}</small>}</b>
           {x.via && <small>{w.via} {x.via}</small>}{tr !== null && <small className={`bus-t bus-t${tr}`}>{w[`traffic${tr}`]}</small>}{late >= 1 && <small>+{late} {w.min} {w.usual}</small>}</button>; })}</div>}
         {!best.service && <p className="small muted" style={{ margin: 0 }}>{w.noRoads}</p>}
         <div className="row" style={{ flexWrap: "wrap" }}>
           <a className="btn primary" id="bus-gmaps" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/dir/?api=1&destination=${next.lat},${next.lng}&travelmode=driving&dir_action=navigate`}>{w.gmaps}</a>
-          {next.id !== "school" && <ActionForm action={stopDone} className="row"><input type="hidden" name="trip" value={trip.id} /><input type="hidden" name="stop" value={next.id} /><Submit className="btn">{w.stopDone}</Submit></ActionForm>}</div>
+          {next.id !== "home" && <ActionForm action={stopDone} className="row"><input type="hidden" name="trip" value={trip.id} /><input type="hidden" name="stop" value={next.id} /><Submit className="btn">{next.id === "school" ? w.schoolDone : w.stopDone}</Submit></ActionForm>}</div>
         <p className="small muted" style={{ margin: 0 }}>{w.gmapsHint}</p></>}
     </section>}
-    <BusMap marks={marks} lines={lines} onLine={setChosen} credit={best?.service === "mapbox"} label={w.map} height={440} words={{ map: w.mapView, satellite: w.satellite }} />
+    <BusMap marks={marks} lines={lines} follow={follow && !!ways?.length} onDrag={letGo} onLine={setChosen} credit={best?.service === "mapbox"} label={w.map} height={440} words={{ map: w.mapView, satellite: w.satellite }} />
+    {!!ways?.length && <div><button type="button" className="btn slim" id="bus-follow" aria-pressed={follow} onClick={() => setFollow(!follow)}>{follow ? w.wholeWay : w.follow}</button></div>}
     <Legend w={w} plan={!!plan} road={plan?.road} traffic={!!plan?.jams || !!way?.jams} /><p className="small muted">{w.signs}</p>
     {plan && plan.order.length - done.size > 1 && <ActionForm action={again} className="row"><input type="hidden" name="trip" value={trip.id} /><Submit className="btn">{w.again}</Submit></ActionForm>}
     <ActionForm action={end} confirm={w.endSure}><input type="hidden" name="trip" value={trip.id} /><div><Submit className="btn danger">{w.end}</Submit></div></ActionForm>

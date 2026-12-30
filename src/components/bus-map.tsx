@@ -46,7 +46,7 @@ const steady = (layer: Leaflet.Layer, lib: typeof Leaflet) => {
 };
 const webgl = () => { try { const c = document.createElement("canvas"); return !!(c.getContext("webgl2") || c.getContext("webgl")); } catch { return false; } };
 
-export function BusMap({ marks, lines = [], pick, onPick, onLine, credit, label, height = 380, words }: { marks: Mark[]; lines?: Line[]; pick?: (Point & { label: string; kind?: Mark["kind"] }) | null; onPick?: (p: Point) => void; onLine?: (n: number) => void; credit?: boolean; label: string; height?: number; words?: { map: string; satellite: string } }) {
+export function BusMap({ marks, lines = [], pick, onPick, onLine, credit, follow = false, onDrag, label, height = 380, words }: { marks: Mark[]; lines?: Line[]; pick?: (Point & { label: string; kind?: Mark["kind"] }) | null; onPick?: (p: Point) => void; onLine?: (n: number) => void; credit?: boolean; follow?: boolean; onDrag?: () => void; label: string; height?: number; words?: { map: string; satellite: string } }) {
   const box = useRef<HTMLDivElement>(null); const L = useRef<typeof Leaflet | null>(null); const map = useRef<Leaflet.Map | null>(null); const layer = useRef<Leaflet.LayerGroup | null>(null);
   const tiles = useRef<Record<View, Leaflet.Layer[]> | null>(null); const fitted = useRef(""); const buses = useRef(new Map<string, Bus>()); const [ready, setReady] = useState(false); const [view, setView] = useState<View>("map"); const [base, setBase] = useState<"gl" | "osm">("gl");
   useEffect(() => {
@@ -86,6 +86,7 @@ export function BusMap({ marks, lines = [], pick, onPick, onLine, credit, label,
     const h = (e: Leaflet.LeafletMouseEvent) => onPick({ lat: e.latlng.lat, lng: e.latlng.lng }); m.on("click", h); m.getContainer().style.cursor = "crosshair";
     return () => { m.off("click", h); };
   }, [ready, onPick]);
+  useEffect(() => { const m = map.current; if (!ready || !m || !onDrag) return; m.on("dragstart", onDrag); return () => { m.off("dragstart", onDrag); }; }, [ready, onDrag]);
   useEffect(() => { // Mapbox asks for its name on a map that shows its roads and traffic
     const c = map.current?.attributionControl; if (!ready || !c || !credit) return; const by = '&copy; <a href="https://www.mapbox.com/about/maps" target="_blank" rel="noreferrer">Mapbox</a>'; c.addAttribution(by); return () => { c.removeAttribution(by); };
   }, [ready, credit]);
@@ -110,9 +111,11 @@ export function BusMap({ marks, lines = [], pick, onPick, onLine, credit, label,
         .bindTooltip(esc(x.label), { direction: "top", offset: [0, -p.size / 2], permanent: x.kind === "bus", className: "bm-tip" }).addTo(x.kind === "bus" ? m : g); if (x.kind === "bus") buses.current.set(x.id, { m: made, dir: x.dir ?? 0 }); }
     const key = [...all.map((x) => x.id).sort(), lines.some((l) => l.kind === "plan" || l.kind === "road") ? "way" : ""].join(","); // the way is drawn again every minute: no reason to move the map
     const pts = [...all.map((x) => [x.lat, x.lng] as [number, number]), ...lines.filter((l) => l.kind === "plan" || l.kind === "road").flatMap((l) => l.pts)];
-    if (key && key !== fitted.current && pts.length) { fitted.current = key; const b = lib.latLngBounds(pts); if (pts.length === 1) m.setView(b.getCenter(), Math.max(m.getZoom(), 15)); else m.fitBounds(b.pad(0.2), { maxZoom: 16 }); }
+    const bus = follow ? all.find((x) => x.kind === "bus") : undefined;
+    if (bus) { const near = fitted.current === "follow"; fitted.current = "follow"; if (near) m.panTo([bus.lat, bus.lng]); else m.setView([bus.lat, bus.lng], 16); } // close by, the bus in the middle
+    else if (key && key !== fitted.current && pts.length) { fitted.current = key; const b = lib.latLngBounds(pts); if (pts.length === 1) m.setView(b.getCenter(), Math.max(m.getZoom(), 15)); else m.fitBounds(b.pad(0.2), { maxZoom: 16 }); }
     else for (const x of all) if (x.kind === "bus" && !m.getBounds().contains([x.lat, x.lng])) { m.panTo([x.lat, x.lng]); break; } // keep the bus in sight
-  }, [ready, marks, lines, pick, onLine]);
+  }, [ready, marks, lines, pick, onLine, follow]);
   const show = (v: View) => {
     const m = map.current, all = tiles.current; if (!m || !all || v === view) return;
     for (const x of all[view]) m.removeLayer(x); for (const x of all[v]) { x.addTo(m); (x as Leaflet.TileLayer).bringToBack?.(); } // the marks stay on top

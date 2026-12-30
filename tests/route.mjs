@@ -7,6 +7,7 @@ const ok = (n, y, more = "") => { if (!y) bad++; console.log(y ? "ok  " : "FAIL"
 const START = { latitude: -15.3600, longitude: 28.3128, accuracy: 10 }; const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const person = async (login, geo, size = { width: 1360, height: 900 }) => {
   const c = await b.newContext({ viewport: size, ...(geo && { geolocation: geo, permissions: ["geolocation"] }) }); if (!pics) await c.route(/tile\.openstreetmap\.org|openfreemap\.org|arcgisonline\.com|arcgis\.com/, (r) => r.abort());
+  await c.addInitScript(() => { window.__said = []; Object.defineProperty(window, "speechSynthesis", { value: { speak: (u) => window.__said.push(u.text), cancel() {}, getVoices: () => [] } }); }); // what the voice says
   const p = await c.newPage(); p.setDefaultTimeout(60000); p.on("pageerror", (e) => ok(`no page error (${login})`, false, e.message)); p.on("dialog", (d) => d.accept());
   await p.goto(base + "/login"); await p.fill("[name=login]", login); await p.fill("[name=password]", "demo1234"); await p.click("form button.primary"); await p.waitForURL(/\/(app|platform)/); return p;
 };
@@ -21,6 +22,7 @@ await place.locator(".bm").click({ position: { x: 300, y: 250 } }); await place.
 // ---- The driver starts: the stops, the ways, the traffic
 await go(driver, "/app/bus/drive"); await driver.check("input[name=kind][value=dropoff]"); ok("the afternoon trip starts at the school", /starts at the school/.test(await driver.innerText("#trip-start-state")));
 await driver.check("input[name=kind][value=pickup]"); await driver.locator("#trip-start").getByRole("button", { name: "Use where I am now" }).click(); await driver.locator("#trip-start-state", { hasText: "A new place" }).waitFor();
+const asked = []; let ways = []; driver.on("response", async (r) => { if (!r.url().includes("/app/bus/way") || !r.url().includes("choices=1")) return; asked.push(r.url()); try { ways = (await r.json()).ways ?? []; } catch { /* page moved on */ } });
 await driver.getByRole("button", { name: "Start the trip" }).click(); await driver.locator("#bus-ways [data-way]").nth(1).waitFor();
 const cards = await driver.locator("#bus-ways [data-way]").allInnerTexts(); ok("two ways to the next stop, the fastest first", cards.length === 2 && /Fastest now/.test(cards[0]) && /Another way/.test(cards[1]), cards.join(" | "));
 ok("each with minutes, distance, road and traffic", cards.every((x) => /\d+ min · [\d.]+ k?m/.test(x) && /via \w+/.test(x) && /traffic/i.test(x)), cards.join(" | ")); ok("and how much later than usual", /\+4 min more than usual/.test(cards.join(" ")), cards.join(" | "));
@@ -29,6 +31,17 @@ ok("traffic on the way, and the other way in grey", await m.locator("path.bm-jam
 await shot(driver, "driver"); await driver.locator("[data-way='1']").click(); ok("the driver takes the other way", (await driver.locator("[data-way='1']").getAttribute("aria-pressed")) === "true" && await m.locator("path.bm-other").count() === 1);
 const g = await driver.locator("#bus-gmaps").getAttribute("href"); ok("or is guided by Google Maps to the stop", /destination=-15\.\d+,28\.\d+&travelmode=driving/.test(g), g);
 const over = await driver.evaluate(() => document.documentElement.scrollWidth - innerWidth); ok("the page fits a phone", over <= 0, over);
+
+// ---- The voice: the stop, the reason, each turn, and a new way when the bus leaves the way
+const said = () => driver.evaluate(() => window.__said); const heard = async (re, ms = 12000) => { for (let i = 0; i < ms / 300; i++) { if ((await said()).some((x) => re.test(x))) return true; await sleep(300); } return false; };
+ok("the voice begins by itself: the next stop, the road and why", await heard(/^Next stop: \w+ \w+\. Take Kamloops Road\. It is \d+ minutes faster than Great East Road\.|^Next stop: \w+ \w+\. Take Kamloops Road\. It takes about the same time/), JSON.stringify(await said()));
+ok("choosing the other way, it says that", await heard(/^Take Great East Road\./), JSON.stringify(await said())); ok("the arrow shows the turn and how far", /\d+(\.\d)? k?m\s*Turn right onto Church Road/.test(await driver.innerText("#bus-guide")), await driver.innerText("#bus-guide"));
+const at = async (i, off = 0) => { const [la, lo] = ways[1].line[i]; await driver.context().setGeolocation({ latitude: la + off, longitude: lo + off, accuracy: 8 }); await sleep(900); };
+await at(2); await at(5); await at(8); ok("400 metres before the turn it says so", await heard(/^In 400 meters, Turn right onto Church Road\.$/), JSON.stringify(await said())); await at(9); await at(10); ok("and at the turn", await heard(/^Turn right onto Church Road\.$/), JSON.stringify(await said()));
+const all = await said(); ok("each sentence once", all.filter((x) => /^In 400 meters, Turn right/.test(x)).length === 1, JSON.stringify(all)); await shot(driver, "voice");
+const was = asked.length; for (let i = 0; i < 4; i++) await at(11, 0.004 + i * 0.0003); ok("off the way: a new one from where the bus is", await heard(/^New way\. Take /) && asked.length > was && /lat=-15\.\d+&lng=28\.\d+/.test(asked.at(-1)), JSON.stringify([asked.slice(was), (await said()).slice(-3)]));
+const n0 = (await said()).length; await driver.locator("#bus-voice").click(); await driver.locator("[data-way='1']").click(); await sleep(300); ok("the voice can be stopped", (await said()).length === n0); await driver.locator("#bus-voice").click(); ok("and started again", (await said()).length === n0 + 1);
+await driver.context().setGeolocation(START); await sleep(1500);
 
 // ---- The bus drives: it turns and glides, and is the same bus
 await m.locator(".bm-bus").evaluate((x) => { x.dataset.same = "1"; }); await driver.context().setGeolocation({ ...START, longitude: START.longitude + 0.002 }); await sleep(1500);
@@ -42,5 +55,7 @@ await driver.locator(`[data-rider="${first}"]`).getByRole("button", { name: "Not
 await driver.getByRole("button", { name: "Find the best order again" }).click(); await driver.locator("#bus-drive .note.good", { hasText: "fastest order" }).waitFor(); ok("the order is found again from here", true);
 for (let i = 0; i < 2; i++) { const id = await driver.locator("#bus-next h2").getAttribute("data-next"); await driver.getByRole("button", { name: "Done, next stop" }).click(); await driver.locator(`#bus-next h2:not([data-next="${id}"])`).waitFor(); }
 ok("after the last child, the school", (await driver.locator("#bus-next h2").getAttribute("data-next")) === "school"); await go(parent, "/app/bus"); ok("the parent hears the bus has been there", /The bus has been at this stop/.test(await parent.innerText("#bus-spots")), await parent.innerText("#bus-spots"));
+ok("the voice says: to the school", await heard(/^Every child is on the bus\. Now to the school\./)); await driver.getByRole("button", { name: "At the school, now home" }).click(); await driver.locator("#bus-next h2[data-next=home]").waitFor(); ok("then the driver is taken home", await heard(/^Every child is done\. Now drive home\./) && await driver.locator("#bus-ways [data-way]").count() === 2, JSON.stringify((await said()).slice(-2)));
+await go(parent, "/app/bus"); ok("and parents don't see where the driver lives", await parent.locator("#bus-none").count() === 1 && await parent.locator("#bus-watch .bm-bus").count() === 0);
 await driver.getByRole("button", { name: "End the trip" }).click(); await driver.locator("#trip-route").waitFor();
 await b.close(); console.log(bad ? `${bad} problems` : "Everything worked"); process.exit(bad ? 1 : 0);
