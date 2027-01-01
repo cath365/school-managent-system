@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { after } from "next/server";
 import { notFound } from "next/navigation";
 import { and, desc, eq } from "drizzle-orm";
 import { s } from "@/db";
@@ -8,7 +9,8 @@ import { REFUND_METHODS, refundable, schoolRefunds } from "@/lib/refunds";
 import { fromCents } from "@/lib/cents";
 import { payFeeByPhone, reportFeePayment } from "@/app/actions/momo";
 import { MomoTable } from "@/components/momo";
-import { businessName, feeAccount, momoAccount, newToken } from "@/lib/momo";
+import { businessName, feeAccount, merchantOf, momoAccount, newToken } from "@/lib/momo";
+import { refreshMerchant } from "@/lib/merchants";
 import { ActionForm, PrintButton, Submit } from "@/components/client";
 import { Badge, Head, Input, Letterhead, Select, Table } from "@/components/ui";
 import { requireSchool } from "@/lib/core";
@@ -30,7 +32,9 @@ export default async function Invoice({ params, searchParams }: { params: Promis
   const [items, pays, account, momo, [parent], refunds] = await Promise.all([db.select().from(s.invoiceItems).where(eq(s.invoiceItems.invoiceId, id)), db.select().from(s.payments).where(and(eq(s.payments.invoiceId, id), eq(s.payments.schoolId, sid))).orderBy(s.payments.createdAt),
     momoAccount(db, sid), db.select().from(s.momoPayments).where(and(eq(s.momoPayments.invoiceId, id), eq(s.momoPayments.schoolId, sid))).orderBy(desc(s.momoPayments.createdAt)).limit(20),
     row.st.parentId ? db.select({ phone: s.parents.phone }).from(s.parents).where(eq(s.parents.id, row.st.parentId)) : Promise.resolve([]), schoolRefunds(db, sid, { invoiceId: id })]);
-  const { i, st } = row; const fees = await feeAccount(db, account); const x = invoiceState(i, ctx.today); const plan = (await plansOf(db, sid, [id])).get(id);
+  const { i, st } = row; const fees = await feeAccount(db, account); const x = invoiceState(i, ctx.today);
+  if (!fees && merchantOf(account)) after(() => refreshMerchant(db, sid).then(() => undefined, () => undefined)); // Bila may have approved the school since: then the next visitor can pay
+  const plan = (await plansOf(db, sid, [id])).get(id);
   const parts = plan ? planState(partsOf(plan.parts), i.paid - plan.plan.paidBefore, ctx.today) : []; const missed = !i.cancelled && parts.some((p) => p.state === "missed");
   const STATE: Record<string, [string, string]> = { paid: ["paid", "Paid"], part: ["partial", "Part paid"], due: ["unpaid", "Due"], missed: ["overdue", "Missed"] }; const left = i.cancelled ? 0 : Math.max(0, round2(i.total - i.paid)); const extra = fromCents(pays.reduce((n, p) => n + refundable(p).excessLeft, 0)); const back = round2(refunds.reduce((n, r) => n + (r.r.voided ? 0 : r.r.amount), 0));
   const canRefund = pays.map((p) => ({ p, ...refundable(p) })).filter((x) => x.left > 0); const first = canRefund.find((x) => x.excessLeft > 0) ?? canRefund[0]; const refundWays = Object.fromEntries(Object.entries(REFUND_METHODS).map(([k, v]) => [k, t(v)])); const methods = Object.fromEntries(Object.entries(METHODS).map(([k, v]) => [k, t(v)]));

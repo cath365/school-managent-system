@@ -8,6 +8,8 @@ import { saveOwnerMomo, saveOwnerPractice } from "@/app/actions/momo";
 import { OwnerMomo } from "@/components/momo";
 import { siteUrl } from "@/lib/social";
 import { feeSchools, isTestKey, ownerAccounts, ownerCardKey, rentCardKey } from "@/lib/momo";
+import { agreementFor, percentAtOnce } from "@/lib/commission";
+import { today } from "@/lib/format";
 import { saveMail } from "@/app/actions/mail";
 import { MailFields } from "@/components/mail-fields";
 import { and, count, eq, gt } from "drizzle-orm";
@@ -21,7 +23,7 @@ import { savePlatformAi } from "@/app/actions/platform";
 import { AI_MODELS, DEFAULT_LIMIT, aiConnected, isGroq, isOpenAiDirect, modelOf } from "@/lib/ai";
 import { sql } from "drizzle-orm";
 export default async function Settings() {
-  const { platform: p, user, db } = await requireOwner(); const momo = await ownerAccounts(db); const schools = await feeSchools(db); const mail = await mailSettings(db); const day = gt(s.emails.createdAt, new Date(Date.now() - 86_400_000));
+  const { platform: p, user, db } = await requireOwner(); const momo = await ownerAccounts(db); const schools = await Promise.all((await feeSchools(db)).map(async (x) => ({ ...x, want: percentAtOnce(await agreementFor(db, x.id, today("Africa/Lusaka"))) }))); const mail = await mailSettings(db); const day = gt(s.emails.createdAt, new Date(Date.now() - 86_400_000));
   const mailed = mail ? Object.fromEntries((await db.select({ k: s.emails.status, n: count() }).from(s.emails).where(and(day)).groupBy(s.emails.status)).map((r) => [r.k, r.n])) : {}; const [bad] = mailed.failed ? await db.select({ e: s.emails.error }).from(s.emails).where(and(day, eq(s.emails.status, "failed"))).limit(1) : [];
   return <><Head title="Settings" /><section className="card"><h2>Platform</h2><ActionForm action={savePlatform}><div className="fields"><Input label="Platform name" name="name" defaultValue={p.name} required hint="Shown on the website and sign-in page" /><Select label="Currency you charge schools in" name="currency" options={CURRENCIES} defaultValue={p.currency} /><Input label="Free trial (days)" name="trialDays" type="number" min={1} max={365} defaultValue={p.trialDays} required hint="Applies to schools that sign up from now on" /><Input label="Extra days after a paid subscription ends" name="graceDays" type="number" min={0} max={60} defaultValue={p.graceDays} required hint="The school stays open this long while it pays" /><Input label="Support email" name="supportEmail" type="email" defaultValue={p.supportEmail ?? ""} /><Input label="Support phone or WhatsApp" name="supportPhone" defaultValue={p.supportPhone ?? ""} /><Area label="How schools pay you" name="paymentInstructions" defaultValue={p.paymentInstructions ?? ""} hint="Bank account or anything else schools should know. Add MTN and Airtel numbers under Mobile money below." /></div><label className="check"><input type="checkbox" name="signupsOpen" defaultChecked={p.signupsOpen} /> New schools can sign up by themselves</label><div><Submit>Save settings</Submit></div></ActionForm></section>
     <section className="card stack" id="ai"><h2>AI assistant</h2><p className="muted small">Staff ask questions about their school, and teachers draft lesson plans, exam questions, marking and report comments. The AI only reads the school's own records and suggests; people save. Each school has a monthly allowance in US dollars, the price of what the AI read and wrote. When it is used up, AI stops for that school until the 1st. Schools need the AI module in their plan.</p>

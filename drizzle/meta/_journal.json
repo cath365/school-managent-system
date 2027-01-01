@@ -232,6 +232,13 @@
       "when": 1798895800000,
       "tag": "0033_school_domain",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798895900000,
+      "tag": "0034_bila_platforms",
+      "breakpoints": true
     }
   ]
 }

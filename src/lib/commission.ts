@@ -56,6 +56,9 @@ export function describeRule(r: Rule) {
   const m = (n: number) => fmtMoney(n, r.currency); const parts = [r.model !== "fixed" ? `${r.percent}%` : null, r.model !== "percent" ? `${r.model === "both" ? "plus " : ""}${m(r.fixed)} a payment` : null];
   return [parts.filter(Boolean).join(" "), r.minimum !== null ? `at least ${m(r.minimum)}` : null, r.maximum !== null ? `at most ${m(r.maximum)}` : null].filter(Boolean).join(", ");
 }
+/** The percentage Bila keeps for the platform as each parent pays. Bila can only take one percentage of the whole payment, at most 5%, so it is never more than the
+    agreement asks: 0 when the agreement is a fixed amount, covers only some kinds of charge or has a largest commission. What is left comes on the monthly statement. */
+export const percentAtOnce = (r: Rule | null) => (!r || r.model === "fixed" || r.maximum !== null || !CHARGE_KEYS.every((k) => r.types.includes(k)) ? 0 : Math.min(5, Math.floor(r.percent * 100 + 1e-6) / 100));
 export const describeTypes = (types: string[]) => (CHARGE_KEYS.every((k) => types.includes(k)) ? "Every kind of charge" : types.map((k) => CHARGE_TYPES[k] ?? k).join(", "));
 
 /* ------------------------------------------------------------------ agreements */
@@ -137,13 +140,16 @@ export async function chargeCommission(db: DB, p: Payment, o: { momo?: MomoRow |
   const [inv] = await db.select({ discounts: s.invoices.discounts }).from(s.invoices).where(eq(s.invoices.id, p.invoiceId));
   const r = calcCommission(ag, allocate(netLines(items, inv?.discounts ?? []).lines, Math.max(0, toCents(p.amount) - toCents(p.excess))), currency);
   const fee = momo && online ? toCents(momo.fee) : 0; // Bila says its fee: the payer paid it on top, so the school still got the whole amount
+  const test = online ? await testPayment(db, momo!) : false; const taken = momo && online ? toCents(momo.taken) : 0; // what Bila already kept for the platform
+  const all = !test && taken > 0 && taken === r.commission; // nothing is left to bill
   const [row] = await db.insert(s.platformCommissions).values({
     schoolId: p.schoolId, paymentId: p.id, momoPaymentId: momo?.id ?? null, invoiceId: p.invoiceId, paidOn: p.paidOn, currency,
     online, channel: online ? momo!.provider : momo ? "reported" : p.method,
     gross: p.amount, excess: p.excess, providerFee: fromCents(fee), feePaidBy: fee > 0 ? "payer" : null,
+    collected: fromCents(taken), ...(all && { status: "settled", settledAt: new Date() }),
     base: fromCents(r.base), commission: fromCents(r.commission), schoolNet: fromCents(toCents(p.amount) - r.commission),
     agreementId: ag?.id ?? null, rule: ag && { agreementId: ag.id, forSchool: !!ag.schoolId, model: ag.model, percent: ag.percent, fixed: ag.fixed, minimum: ag.minimum, maximum: ag.maximum, currency: ag.currency, types: ag.types, includeManual: ag.includeManual, startsOn: ag.startsOn },
-    categories: r.categories, test: online ? await testPayment(db, momo!) : false, source: o.source ?? "live",
+    categories: r.categories, test, source: o.source ?? "live",
     note: ag ? r.note : "No commission agreement was in force on this day, so nothing is owed.",
   }).onConflictDoNothing({ target: s.platformCommissions.paymentId }).returning();
   return row ?? null;

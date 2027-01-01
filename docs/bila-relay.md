@@ -7,7 +7,11 @@ School's phone ← Bila ← relay (fixed IP, on Bila's allowlist) ← SchoolDesk
 Bila's payment notices → https://<site>/momo/bila (straight to Vercel, no relay needed)
 ```
 
-The relay stores nothing. It passes on only Bila's own API paths, sends nothing but the API key and the body, and turns away every call that doesn't carry the relay key.
+The relay stores nothing. It passes on only Bila's own API paths, sends nothing but the API key, the school a payment is for and the body, and turns away every call that doesn't carry the relay key.
+
+There are two versions that do the same job: `scripts/bila-relay.mjs` for a small Linux server (below), and `scripts/bila-relay.php` for shared hosting such as Hostinger, where it is the site's `index.php` and the relay key is in `schooldesk-relay/key.php` in the home folder. **The live site uses the PHP one.**
+
+A payment for a school names it in the `Bila-Merchant` header. Both versions pass it on. A relay from before Bila Platforms leaves it out, and Bila would then put the school's fees in the platform's own wallet, so **update the relay before schools' fees are opened**.
 
 ## 1. Get a server with a fixed address
 

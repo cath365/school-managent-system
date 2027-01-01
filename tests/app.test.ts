@@ -333,26 +333,142 @@ test("Bila: calls go through the payment relay, its signed notice settles a paym
   const [rent] = await db.insert(s.momoPayments).values({ schoolId: a.sid, kind: "rent", provider: "bila", phone, amount: 250, currency: "ZMW", planId: plan.id, cycle: "monthly", outsideId: rentRef, token: M.newToken() }).returning();
   paid.set(rentRef, 250); assert.equal((await M.refresh(db, rent, true)).status, "paid"); const [open] = await db.select().from(s.schools).where(eq(s.schools.id, a.sid)); assert.ok(open.paidUntil && open.paidUntil > new Date(), "time was added");
 
-  // School fees: the school gives only its business name. Nothing opens until the owner allows it.
+  // School fees: the school's business name alone opens nothing. The next test follows the fees.
   const name = (o: Record<string, string>) => M.saveSchoolAccount(db, a.sid, form(o)); const feesOn = async () => M.feeAccount(db, await M.momoAccount(db, a.sid));
   assert.equal(await feesOn(), null, "no name, no payment"); await assert.rejects(name({ businessName: "ab" }), /3 to 40/); await assert.rejects(name({ businessName: "<b>Bank</b>" }), /letters and numbers/);
   const mine = await name({ businessName: "  St. Mary's   School ", numbers: "0970000000" }); assert.equal(M.businessName(mine), "St. Mary's School"); assert.equal(mine.numbers, "0970000000"); assert.equal(mine.settings.apiKey, undefined, "the school holds no key");
-  assert.equal(await feesOn(), null, "the owner hasn't opened fees"); await M.saveOwnerAccount(db, form({ ...keys, schoolFees: "on", number: "0977123456" }));
-  const via = (await feesOn())!; assert.equal(via.schoolId, null, "it goes through the owner's account"); assert.equal(via.settings.apiKey, GOOD);
-  process.env.DATABASE_URL = "postgres://online"; try { assert.equal(await M.feeAccount(db, mine).catch(() => "?"), null, "a test key takes no fees online"); await assert.rejects(name({ businessName: "St. Mary's School", practice: "on" }), /only on your own computer/); await assert.rejects(M.savePractice(db, true), /only on your own computer/);
+  const via = await M.saveOwnerAccount(db, form({ ...keys, platforms: "on", number: "0977123456" })); assert.equal(await feesOn(), null, "the school has no balance of its own at Bila yet");
+  process.env.DATABASE_URL = "postgres://online"; try { assert.equal(M.feesOpen(via), false, "a test key takes no fees online"); await assert.rejects(name({ businessName: "St. Mary's School", practice: "on" }), /only on your own computer/); await assert.rejects(M.savePractice(db, true), /only on your own computer/);
     assert.equal(M.rentAccounts([via], "ZMW").length, 0); assert.equal(M.rentAccounts([{ ...via, live: true }], "ZMW").length, 1); assert.equal(M.rentAccounts([{ ...via, live: true }], "USD").length, 0); } finally { process.env.DATABASE_URL = ""; }
-  const [cls] = await db.insert(s.classes).values({ schoolId: a.sid, name: "Class", level: 1 }).returning();
-  const [st] = await db.insert(s.students).values({ schoolId: a.sid, admissionNo: "A1", firstName: "Pay", lastName: "Er", classId: cls.id, status: "active", admittedOn: "2026-01-01" } as any).returning();
-  const [inv] = await db.insert(s.invoices).values({ schoolId: a.sid, studentId: st.id, number: "INV-1", title: "Term", issuedOn: "2026-06-01", dueOn: "2026-06-30", total: 1000 }).returning();
-  const feeRef = await M.startRequest(via, { phone, amount: 600, currency: "ZMW", about: "St. Mary's School INV-1" }); assert.equal(sent.collect.narration, "St. Mary's School INV-1"); assert.equal(sent.collect.walletId, WALLET);
-  const [fee] = await db.insert(s.momoPayments).values({ schoolId: a.sid, kind: "fee", provider: "bila", phone, amount: 600, currency: "ZMW", invoiceId: inv.id, outsideId: feeRef, token: M.newToken() }).returning();
-  await M.saveOwnerAccount(db, form(keys)); assert.equal(await feesOn(), null, "closed again"); paid.set(feeRef, 600);
-  assert.equal((await notice({ reference: feeRef })).status, 200); await notice({ reference: feeRef }); assert.equal((await db.select().from(s.momoPayments).where(eq(s.momoPayments.id, fee.id)))[0].status, "paid", "a payment on its way is still recorded after fees are closed");
-  const got = await db.select().from(s.payments).where(eq(s.payments.invoiceId, inv.id)); assert.equal(got.length, 1, "one receipt"); assert.equal(got[0].amount, 600); assert.equal((await db.select().from(s.invoices).where(eq(s.invoices.id, inv.id)))[0].paid, 600);
-  assert.deepEqual((await M.feeSchools(db)).map((x) => [x.id, x.shown, x.got]), [[a.sid, "St. Mary's School", 600]], "the owner sees what belongs to the school");
-  assert.equal((await db.select().from(s.platformCommissions).where(eq(s.platformCommissions.paymentId, got[0].id)))[0].test, true, "the owner's test key makes it a test");
-  await name({ businessName: "" }); assert.equal((await M.momoAccount(db, a.sid))!.provider, "off");
+  await name({ businessName: "" }); assert.equal((await M.momoAccount(db, a.sid))!.provider, "off"); await M.saveOwnerAccount(db, form(keys));
   assert.ok(upstreamHits > 5, "every call went through the relay");
+});
+
+test("Bila Platforms: each school has its own balance, parents pay into it once Bila says ready, and the platform's commission is kept as they pay", async (t) => {
+  const http = await import("node:http"); const { createHmac } = await import("node:crypto"); const { and, isNull } = await import("drizzle-orm");
+  const KEY = { test: "sk_test_good1234567890", live: "sk_live_good1234567890" }, WALLET = "cmrurfctf0002qci31ixsb3xg", SECRET = "whsec_0123456789abcdef0123";
+  // A stand-in Bila with its own test and live side, answering with the words of Bila's documentation.
+  const side = () => ({ open: false, merchants: new Map<string, any>(), pays: new Map<string, any>() }); const sides = { test: side(), live: side() }; const hits: string[] = []; const posted: any[] = [];
+  let join = "https://www.usebila.com/join#now.Fl9MQI59", lose = 0, ignoreMerchant = false, made = 0;
+  const bila = http.createServer((req, res) => { let raw = ""; req.on("data", (c) => (raw += c)); req.on("end", () => {
+    const u = new URL(req.url ?? "", "http://x"), path = u.pathname.replace("/api/v1/bila", ""); hits.push(`${req.method} ${path}`); const live = req.headers["x-api-key"] === KEY.live; const B = sides[live ? "live" : "test"];
+    const send = (code: number, x: any) => { if (lose > 0 && req.method === "POST") { lose--; return req.socket.destroy(); } res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(x)); };
+    const ok = (data: any, message = "ok", code = 200) => send(code, { status: true, message, data }), no = (statusCode: number, message: string) => send(statusCode, { status: false, statusCode, message });
+    if (!Object.values(KEY).includes(String(req.headers["x-api-key"]))) return no(401, "Invalid API key");
+    const body = raw ? JSON.parse(raw) : null; const view = (m: any) => ({ id: m.id, reference: m.reference, name: m.body.tradingName, status: m.status, commissionPercent: m.body.commissionPercent, needs: m.needs });
+    if (path === "/merchants/test-setup") { if (live) return no(403, "You can only set yourself up in the sandbox. Bila does it for live accounts."); B.open = body.type === "platform"; return ok({}, "ok", 201); }
+    if (path.startsWith("/merchants") && !B.open) return no(403, "Your account is not set up to work with other merchants.");
+    if (path === "/merchants" && req.method === "GET") return ok({ merchants: [...B.merchants.values()].map(view) });
+    if (path === "/merchants") { const old = [...B.merchants.values()].find((m) => m.reference === body.reference);
+      if (old && JSON.stringify(old.body) !== JSON.stringify(body)) return no(409, "You have already used this reference for another merchant.");
+      const m = old ?? { id: `cmya7cx9d000e729zdzr${String(++made).padStart(4, "0")}`, reference: body.reference, status: "invited", needs: ["terms", "id_check", "questions", "papers", "payout_account"], body }; B.merchants.set(m.id, m);
+      return ok({ ...view(m), joinLink: "https://www.usebila.com/join#Fl9MQI59owg", linkExpiresAt: new Date().toISOString(), texted: false }, old ? "Repeated request. Merchant invited" : "Merchant invited", 201); }
+    const one = /^\/merchants\/(\w+)(?:\/(visit|money))?$/.exec(path); if (one) { const m = B.merchants.get(one[1]); if (!m) return no(404, "Merchant not found");
+      if (one[2] === "visit" && !m.needs.length) return no(409, "This merchant has nothing left to do."); if (one[2] === "money" && m.status !== "ready") return no(409, "This merchant is not ready yet. Send them to finish setting up.");
+      if (one[2]) { posted.push({ page: one[2], ...body }); return ok({ joinLink: join, linkExpiresAt: new Date().toISOString() }); } return ok(view(m)); }
+    if (path === "/collections/mobile-money") { const who = req.headers["bila-merchant"] as string | undefined; posted.push({ ...body, who }); const m = who && !ignoreMerchant ? B.merchants.get(who) : null;
+      if (who && !ignoreMerchant) { if (!m) return no(404, "Merchant not found"); if (m.status !== "ready") return no(403, "This merchant is not ready yet."); if (m.full) return no(403, "This merchant has reached the limit for its first 30 days."); }
+      const old = B.pays.get(body.reference); const fee = Math.round(body.amount) / 100, commission = m ? Math.round(body.amount * m.body.commissionPercent) / 100 : 0;
+      const p = old ?? { id: `cmrv2k8qa0004qci3h7d${++made}`, status: "pending", fee, feeBearer: body.bearer, currency: "ZMW", ...body, ...(m && { splits: [{ merchant: m.id, amount: body.amount, fee, feeFromMerchant: 0, commission, net: body.amount - commission, status: "pending" }] }) }; B.pays.set(body.reference, p);
+      return ok(p, old ? "Repeated request. Mobile money collection initiated successfully" : "Mobile money collection initiated successfully", 201); }
+    const st = /^\/collections\/status\/(.+)$/.exec(path); if (st) { const p = B.pays.get(st[1]); return p ? ok(p) : no(404, "Collection not found"); }
+    no(404, "no");
+  }); });
+  await new Promise<void>((ok) => bila.listen(0, "127.0.0.1", ok)); t.after(() => { bila.closeAllConnections(); bila.close(); }); const up = `http://127.0.0.1:${(bila.address() as any).port}`; const RK = "relay-key-0123456789abcdef";
+  const { startRelay } = await import("../scripts/bila-relay.mjs"); const relay = await startRelay({ key: RK, port: 0, upstream: { live: up, sandbox: up }, log: () => {} }); t.after(() => { relay.closeAllConnections(); relay.close(); });
+  const relayUrl = `http://127.0.0.1:${(relay.address() as any).port}`; delete process.env.MOMO_TEST_URL; process.env.BILA_RELAY_URL = relayUrl; process.env.BILA_RELAY_KEY = RK; t.after(() => { delete process.env.BILA_RELAY_URL; delete process.env.BILA_RELAY_KEY; });
+
+  const { db, s, eq, a, b } = await world("platone", "plattwo"); const M = await import("../src/lib/momo"); const P = await import("../src/lib/merchants"); const K = await import("../src/lib/commission"); const { CHARGE_KEYS } = await import("../src/lib/charges"); const { POST } = await import("../src/app/momo/bila/route");
+  const keys = (live = false) => ({ provider: "bila", set_apiKey: live ? KEY.live : KEY.test, set_walletId: WALLET, set_webhookSecret: SECRET, ...(live && { live: "on" }) }); const owner = (o: Record<string, string> = {}, live = false) => M.saveOwnerAccount(db, form({ ...keys(live), ...o })); t.after(() => owner());
+  const agree = (o: Record<string, string>, types = CHARGE_KEYS) => { const f = form({ school: a.sid, model: "percent", percent: "2.5", currency: "ZMW", startsOn: "2026-01-01", ...o }); for (const x of types) f.append("types", x); return K.saveAgreement(db, f, "Owner"); };
+  const row = async (sid = a.sid) => (await M.momoAccount(db, sid))!; const at = async (sid = a.sid) => M.merchantOf(await row(sid)); const open = async (sid = a.sid) => M.feeAccount(db, await row(sid));
+  const told = async (kind: string, sid = a.sid) => (await db.select().from(s.alerts).where(and(eq(s.alerts.schoolId, sid), eq(s.alerts.kind, kind)))).length;
+  const notice = (event: string, body: object, secret = SECRET) => { const raw = JSON.stringify(body), ts = String(Math.floor(Date.now() / 1000));
+    return POST(new Request("https://x.test/momo/bila", { method: "POST", body: raw, headers: { "Content-Type": "application/json", "X-Bila-Event": event, "X-Bila-Delivery": "d1", "X-Bila-Timestamp": ts, "X-Bila-Signature": `sha256=${createHmac("sha256", secret).update(`${ts}.${raw}`).digest("hex")}` } })); };
+  const papers = { type: "business", legalName: "Plat One School Limited", ownerPhone: "0971 234 567", tpin: "1002 345 678", companyNumber: "120180001234", line: "Plot 12, Chilimbulu Road", town: "Lusaka", province: "Lusaka" };
+  const add = (o: Record<string, string> = {}, sid = a.sid) => P.addMerchant(db, sid, form({ ...papers, ...o }));
+
+  // The percentage Bila can keep: one percentage of everything, at most 5%, and never more than the agreement asks.
+  const rule = (o: object) => K.percentAtOnce({ model: "percent", percent: 2.5, fixed: 0, minimum: null, maximum: null, types: CHARGE_KEYS, ...o } as any);
+  assert.deepEqual([rule({}), rule({ percent: 8 }), rule({ percent: 1.239 }), rule({ model: "both", fixed: 2 }), rule({ model: "fixed", percent: 0 }), rule({ maximum: 50 }), rule({ types: ["fees"] }), K.percentAtOnce(null)], [2.5, 5, 1.23, 2.5, 0, 0, 0, 0]);
+
+  // Nothing before the owner opens it, before the business name, or with a detail missing.
+  await owner(); await M.saveSchoolAccount(db, a.sid, form({ businessName: "Plat One School" })); await assert.rejects(add(), /isn't open yet/);
+  await owner({ platforms: "on" }); await assert.rejects(add({}, b.sid), /Save your business name first/); await assert.rejects(add(), /Kwacha \(ZMW\) only/); await db.update(s.schools).set({ currency: "ZMW" });
+  await agree({}); const quiet = hits.length;
+  for (const [bad, why] of [[{ tpin: "12345" }, /10-digit/], [{ companyNumber: "" }, /PACRA number/], [{ ownerPhone: "0211 234 567" }, /MTN, Airtel or Zamtel/], [{ province: "Gauteng" }, /Choose the province/], [{ town: " " }, /Town is required/], [{ legalName: "" }, /Registered name is required/], [{ type: "individual", legalName: "" }, /owner's full name is required/]] as const) await assert.rejects(add(bad as any), why);
+  assert.equal(hits.length, quiet, "Bila hears nothing until the details are right");
+
+  // The school's balance is made once. In the test system Bila is told first that this is a platform.
+  const first = await add(); assert.deepEqual(hits.slice(quiet), ["POST /merchants", "POST /merchants/test-setup", "POST /merchants"]); assert.deepEqual([first.status, first.percent, first.live, first.needs.length], ["invited", 2.5, false, 5]);
+  assert.deepEqual(sides.test.merchants.get(first.id).body, { reference: `school-${a.sid}`, type: "business", name: "Plat One School Limited", tradingName: "Plat One School", phone: "0971234567", category: "education", description: "School fees and other school charges, paid by parents of Plat One School.", tpin: "1002345678", companyNumber: "120180001234", address: { line: "Plot 12, Chilimbulu Road", town: "Lusaka", province: "Lusaka" }, commissionPercent: 2.5 });
+  assert.equal((await add()).id, first.id); assert.equal(sides.test.merchants.size, 1, "pressed twice, made once"); assert.equal(await open(), null, "not ready: parents can't pay yet");
+  assert.doesNotMatch(JSON.stringify((await row()).settings), /joinLink|usebila/, "the link is never kept");
+
+  // The pages at Bila: a fresh link each time, and only Bila's own address is trusted.
+  assert.equal(await P.merchantPage(db, a.sid, "visit", "https://x.test/app/mobile-money"), join); assert.deepEqual(posted.at(-1), { page: "visit", returnUrl: "https://x.test/app/mobile-money" }); await P.merchantPage(db, a.sid, "visit", null); assert.deepEqual(posted.at(-1), { page: "visit" });
+  for (const bad of ["https://usebila.com.evil.example/join", "https://notusebila.com/join", "http://www.usebila.com/join", "javascript:alert(1)", ""]) { const was = join; join = bad; await assert.rejects(P.merchantPage(db, a.sid, "visit", null), /no answer we could use/, bad); join = was; }
+  await assert.rejects(P.merchantPage(db, a.sid, "money", null), /once the school is ready/); await assert.rejects(P.merchantPage(db, b.sid, "visit", null), /Set up where your fees are paid first/);
+
+  // How far it is: Bila's notice only makes SchoolDesk ask, a stranger's is turned away, and each step is announced once.
+  const X = sides.test.merchants.get(first.id); X.status = "needs_something"; X.needs = ["papers"]; assert.equal((await notice("merchant.ready", { id: first.id }, "someone-elses-secret")).status, 401); assert.equal((await at())!.status, "invited");
+  assert.equal((await notice("merchant.ready", { id: first.id })).status, 200); assert.deepEqual([(await at())!.status, (await at())!.needs, await open()], ["needs_something", ["papers"], null], "the notice said ready, but Bila did not"); assert.equal(await told("feesNeeds"), 1);
+  X.status = "ready"; X.needs = []; const before = hits.length; await P.refreshMerchant(db, a.sid); assert.equal(hits.length, before, "asked a moment ago: not again"); assert.equal(await open(), null);
+  await Promise.all([notice("merchant.ready", { id: first.id }), P.refreshMerchant(db, a.sid, true)]); await notice("merchant.ready", { id: first.id }); assert.equal(await told("feesReady"), 1, "told once"); assert.equal(await told("feesReady", b.sid), 0);
+  const via = (await open())!; assert.deepEqual([via.schoolId, via.settings.apiKey], [null, KEY.test], "through the owner's key"); assert.equal((await notice("merchant.ready", { id: "cmunknown000000000" })).status, 200);
+  await assert.rejects(P.merchantPage(db, a.sid, "visit", null), /needs nothing more/); assert.equal(await P.merchantPage(db, a.sid, "money", null), join);
+
+  // The relay passes the school's name on, and never sends a payment whose name it can't read.
+  const n = hits.length; assert.equal((await fetch(`${relayUrl}/sandbox/api/v1/bila/collections/mobile-money`, { method: "POST", body: "{}", headers: { "x-relay-key": RK, "x-api-key": KEY.test, "Bila-Merchant": "a b" } })).status, 400); assert.equal(hits.length, n, "Bila never saw it");
+
+  // Now real payments: the live side knows nothing of the test one, so the school is added there too.
+  await owner({ platforms: "on" }, true); assert.equal(await open(), null, "ready on the test side only"); assert.equal(P.currentMerchant(await row(), await M.ownerBila(db)), null);
+  await assert.rejects(add(), /Bila Platforms isn't switched on/); sides.live.open = true; const L = await add(); assert.equal(L.live, true); assert.notEqual(L.id, first.id); sides.live.merchants.get(L.id).status = "ready"; await P.refreshMerchant(db, a.sid, true); const pay = (await open())!; assert.equal(pay.live, true);
+  const [cls] = await db.insert(s.classes).values({ schoolId: a.sid, name: "Class", level: 1 }).returning(); const [kid] = await db.insert(s.students).values({ schoolId: a.sid, admissionNo: "P1", firstName: "Pay", lastName: "Er", classId: cls.id, status: "active", admittedOn: "2026-01-01" } as any).returning(); let nr = 0;
+  const ask = async (amount: number) => { // what the pay button does
+    const [inv] = await db.insert(s.invoices).values({ schoolId: a.sid, studentId: kid.id, number: `INV-P${++nr}`, title: "Term", issuedOn: "2026-06-01", dueOn: "2026-06-30", total: amount }).returning(); await db.insert(s.invoiceItems).values({ invoiceId: inv.id, label: "Fees", amount, category: "fees" });
+    const reference = M.newReference(pay), merchant = (await at())!.id; const [m] = await db.insert(s.momoPayments).values({ schoolId: a.sid, kind: "fee", provider: "bila", phone: "260971234567", amount, currency: "ZMW", invoiceId: inv.id, token: M.newToken(), outsideId: reference, merchant }).returning();
+    await M.startRequest(pay, { phone: m.phone, amount, currency: "ZMW", about: `Plat One School ${inv.number}`, merchant, reference }); return { m, inv, bila: sides.live.pays.get(reference) };
+  };
+  const now = async (x: { m: { id: string } }) => (await db.select().from(s.momoPayments).where(eq(s.momoPayments.id, x.m.id)))[0]; const com = async (paymentId: string | null) => (await db.select().from(s.platformCommissions).where(eq(s.platformCommissions.paymentId, paymentId!)))[0];
+
+  // A fee: into the school's balance, with the commission kept and nothing left to bill. The answer to the request was lost once: it is sent again, and the parent is asked once.
+  lose = 1; const one = await ask(600); const sent = posted.filter((x) => x.reference === one.m.outsideId); assert.equal(sent.length, 2); assert.deepEqual(sent[0], sent[1]); assert.deepEqual([sent[0].who, sent[0].amount, sent[0].bearer, sent[0].narration], [L.id, 600, "customer", "Plat One School INV-P1"]); assert.equal(sides.live.pays.size, 1, "one payment at Bila");
+  await notice("payment.completed", { reference: one.m.outsideId }); assert.equal((await now(one)).status, "waiting", "Bila still says pending"); one.bila.status = "successful"; await notice("payment.completed", { reference: one.m.outsideId }); await notice("payment.completed", { reference: one.m.outsideId });
+  const got = await now(one); assert.deepEqual([got.status, got.merchant, got.fee, got.taken, got.message], ["paid", L.id, 6, 15, null], "1% paid by the parent on top, 2.5% kept for the platform"); assert.equal((await db.select().from(s.payments).where(eq(s.payments.invoiceId, one.inv.id))).length, 1, "one receipt");
+  const c = await com(got.paymentId); assert.deepEqual([c.commission, c.collected, c.status, c.test], [15, 15, "settled", false]);
+
+  // Bila keeps less than the agreement asks, because the percentage there wasn't changed with it: only the rest is owed.
+  const atL = sides.live.merchants.get(L.id).body; atL.commissionPercent = 2; const two = await ask(400); atL.commissionPercent = 2.5; two.bila.status = "successful"; await M.refresh(db, two.m, true); const c2 = await com((await now(two)).paymentId); assert.deepEqual([c2.commission, c2.collected, c2.status], [10, 8, "owed"]);
+
+  // The network says no, then that it was paid after all. Only Bila's own word counts, and it is recorded once.
+  const three = await ask(100); three.bila.status = "failed"; await notice("payment.failed", { reference: three.m.outsideId }); assert.equal((await now(three)).status, "failed"); await notice("payment.completed", { reference: three.m.outsideId }); assert.equal((await now(three)).status, "failed", "Bila still says failed");
+  three.bila.status = "successful"; await Promise.all([1, 2, 3].map(() => notice("payment.completed", { reference: three.m.outsideId }))); assert.equal((await now(three)).status, "paid"); assert.equal((await db.select().from(s.payments).where(eq(s.payments.invoiceId, three.inv.id))).length, 1);
+
+  // If Bila ever puts a fee in the owner's own wallet, the parent's receipt stands, and both the school and the owner are told where the money is.
+  const [boss] = await db.insert(s.users).values({ schoolId: null, login: "boss@platform.test", name: "Boss", role: "owner", passwordHash: "x" }).returning(); t.after(() => db.delete(s.users).where(eq(s.users.id, boss.id)));
+  ignoreMerchant = true; const lost = await ask(250); ignoreMerchant = false; lost.bila.status = "successful"; await M.refresh(db, lost.m, true); const L4 = await now(lost); assert.deepEqual([L4.status, L4.merchant, L4.taken], ["paid", null, 0]); assert.ok(L4.message!.startsWith(M.ASTRAY)); assert.ok(L4.paymentId);
+  const bell = await db.select().from(s.alerts).where(eq(s.alerts.userId, boss.id)); assert.equal(bell.filter((x) => x.title.includes(M.ASTRAY)).length, 1); assert.deepEqual([(await com(L4.paymentId)).collected, (await com(L4.paymentId)).status], [0, "owed"]);
+  const list = (await M.feeSchools(db)).find((x) => x.id === a.sid)!; assert.deepEqual([list.shown, list.got, list.held, list.taken, list.merchant!.status], ["Plat One School", 1350, 250, 25.5, "ready"], "15, 8 and 2.50 kept; 250 still to be paid on");
+
+  // Bila's refusals, in words a parent or school can act on.
+  sides.live.merchants.get(L.id).full = true; await assert.rejects(ask(50), /limit for new schools/); sides.live.merchants.get(L.id).full = false;
+  const stop = sides.live.merchants.get(L.id); stop.status = "paused"; await assert.rejects(ask(50), /isn't taking payments for this school/); await P.refreshMerchant(db, a.sid, true); assert.equal(await open(), null); assert.equal(await told("feesStopped"), 1);
+  stop.status = "ready"; await P.refreshMerchant(db, a.sid, true); assert.ok(await open());
+
+  // Taking the name away closes fees and keeps the balance: with the name back, the same one is used.
+  await M.saveSchoolAccount(db, a.sid, form({ businessName: "" })); assert.equal(await open(), null); assert.equal((await at())!.id, L.id); await M.saveSchoolAccount(db, a.sid, form({ businessName: "Plat One Academy" })); assert.ok(await open()); assert.equal((await at())!.id, L.id);
+
+  // Another school: Bila made its balance but the answer was lost, and the school corrected its street before trying again. The same balance is found, not a second one.
+  await M.saveSchoolAccount(db, b.sid, form({ businessName: "Plat Two" })); const person = { type: "individual", legalName: "Chileshe Mwansa", tpin: "", companyNumber: "" }; lose = 1; await assert.rejects(add({ ...person, line: "Plot 1" }, b.sid)); assert.equal(await at(b.sid), null);
+  const B1 = await add({ ...person, line: "Plot 11" }, b.sid); const atBila = [...sides.live.merchants.values()].filter((m) => m.reference.includes(b.sid)); assert.equal(atBila.length, 1); assert.equal(B1.id, atBila[0].id); assert.equal("tpin" in atBila[0].body, false, "no tax number is asked of a person"); assert.equal((await at())!.id, L.id, "the first school is untouched");
+  // It says no on Bila's page, so a new try is a new one there. When Bila no longer knows it, it can also start again.
+  atBila[0].status = "declined"; await P.refreshMerchant(db, b.sid, true); const B2 = await add({ ...person, line: "Plot 11" }, b.sid); assert.notEqual(B2.id, B1.id); assert.equal(B2.ref, `school-${b.sid}-2`);
+  sides.live.merchants.delete(B2.id); await P.refreshMerchant(db, b.sid, true); assert.equal((await at(b.sid))!.status, "gone"); assert.equal(P.currentMerchant(await row(b.sid), await M.ownerBila(db)), null); assert.notEqual((await add(person, b.sid)).id, B2.id);
+  // Bila can't be reached: what was known stays.
+  const keep = process.env.BILA_RELAY_KEY; process.env.BILA_RELAY_KEY = "not-the-relay-key-000000"; await P.refreshMerchant(db, a.sid, true); assert.ok(await open()); process.env.BILA_RELAY_KEY = keep;
+  // The owner closes fees: parents can't start a payment, and the school's page at Bila still opens.
+  await owner({}, true); assert.equal(await open(), null); assert.equal(await P.merchantPage(db, a.sid, "money", null), join); void isNull;
 });
 
 /* ----------------------------------------------------------------- notifications */
@@ -1214,6 +1330,36 @@ test("monthly statements bill each payment once, carry later changes and credit 
   t = await R.summary(db, { ...fl, from: day(m0, 1), to: St.monthEnd(m1) }); assert.deepEqual([t.settled, t.owed, t.net], [17.5, 0, 17.5], "10.50 kept on the 1000, 7 on the 300");
   assert.equal((await St.statementList(db, { schoolId: b.sid })).length, 0); assert.equal((await St.openBalances(db, a.sid)).length, 0, "nothing open");
   void inv; void inArray;
+});
+
+test("commission Bila kept as the parent paid is never billed again, and comes back as credit when the fee is refunded or its receipt cancelled", async () => {
+  const { db, s, eq, a, M, T, invoice, com } = await refundWorld("hetkept", "tetkept"); const St = await import("../src/lib/statements"); const Rf = await import("../src/lib/refunds"); const F = await import("../src/lib/fees"); const R = await import("../src/lib/revenue");
+  const { addDays, today } = await import("../src/lib/format"); const owner = { id: a.user.id, name: "Owner" }; const now = today(St.ZONE); const due = addDays(now, 14);
+  const m1 = St.lastMonth(now), m0 = St.lastMonth(`${m1}-01`); const AT = "cmya7cx9d000e729zdzr6u0xl";
+  const kept = async (total: number, taken: number, d: string) => {
+    const i = await invoice(total); const [m] = await db.insert(s.momoPayments).values({ schoolId: a.sid, kind: "fee", provider: "bila", phone: "260971234567", amount: total, currency: "USD", invoiceId: i.id, token: M.newToken(), outsideId: `K${Math.random()}`, merchant: AT }).returning();
+    const id = (await M.settle(db, m.id, { paid: true, merchant: AT, taken }))!.paymentId!;
+    await db.update(s.payments).set({ paidOn: d }).where(eq(s.payments.id, id)); await db.update(s.platformCommissions).set({ paidOn: d }).where(eq(s.platformCommissions.paymentId, id)); return id;
+  };
+  // The agreement is 2% and 1, and Bila can take only a percentage: all of it, a part of it, or nothing was kept.
+  const all = await kept(1000, 21, `${m0}-05`), part = await kept(500, 10, `${m0}-06`), none = await kept(1000, 0, `${m0}-07`);
+  const of = async (id: string) => { const c = await com(id); return [c.commission, c.collected, c.status, c.billed]; };
+  assert.deepEqual([await of(all), await of(part), await of(none)], [[21, 21, "settled", 0], [11, 10, "owed", 0], [21, 0, "owed", 0]]); assert.ok((await com(all)).settledAt);
+  const fl = { ...R.readFilters({ from: `${m0}-01`, to: St.monthEnd(m0), currency: "USD" }), school: a.sid }; let t = await R.summary(db, fl); assert.deepEqual([t.settled, t.owed], [31, 22], "what Bila kept is in; only the rest is owed");
+
+  const A = (await St.issueStatement(db, { schoolId: a.sid, month: m0, currency: "USD", dueOn: due, by: owner }))!; assert.deepEqual([A.charges, A.total, A.payments, A.status], [22, 22, 2, "issued"], "1 left on the 500, and 21");
+  assert.equal((await com(all)).statementId, null, "nothing to bill on the first"); assert.match((await St.statementView(db, A.id))!.lines[0].detail, /already kept by Bila/);
+
+  // Bila doesn't give commission back when a fee is refunded, so the school gets it as credit from the platform.
+  await Rf.recordRefund(a, { paymentId: all, amount: 1000, method: "mobile", reference: null, refundedOn: T, reason: "Left the school", token: M.newToken() }); await F.voidReceipt(a, part, "Paid by mistake");
+  const more = await kept(300, 6, `${m1}-03`), gone = await kept(300, 7, `${m1}-04`), bare = await kept(300, 0, `${m1}-05`); await F.voidReceipt(a, gone, "Paid by mistake"); await F.voidReceipt(a, bare, "Paid by mistake");
+  const issue = () => St.issueStatement(db, { schoolId: a.sid, month: m1, currency: "USD", dueOn: due, by: owner }); const B = (await issue())!;
+  assert.deepEqual([B.charges, B.adjustments, B.total, B.payments, B.status], [-27, -11, -38, 3, "settled"], "1 new, 21 and 7 given back; the 500: 1 billed and 10 kept, both given back");
+  assert.deepEqual([(await com(all)).billed, (await com(part)).billed, (await com(more)).billed, (await com(gone)).billed, (await com(bare)).statementId], [-21, -10, 1, -7, null], "a cancelled receipt Bila kept nothing on is not billed");
+  await St.cancelStatement(db, { statementId: B.id, why: "Wrong month", by: owner }); assert.deepEqual([(await com(all)).billed, (await com(part)).billed], [0, 1]);
+  const again = (await issue())!; assert.equal(again.total, -38, "made again, the same");
+  const stand = (await db.select().from(s.platformCommissions).where(eq(s.platformCommissions.schoolId, a.sid))).reduce((n, c) => n + c.billed + c.collected, 0); assert.equal(stand, 28, "billed and kept together are the commission that stands: 21 and 7");
+  t = await R.summary(db, { ...fl, to: St.monthEnd(m1) }); assert.deepEqual([t.settled, t.owed], [7, 21], "only the first statement is still to be paid");
 });
 
 test("poster designs: at least 150, each complete, and the wording filled in", async () => {

@@ -30,7 +30,7 @@ export const SYSTEM = "Payment check";
 export const MAX_ASK = 300;
 const HOUR = 60 * 60_000;
 
-type Said = { status: "paid" | "failed" | "waiting" | "unknown"; amount?: number; currency?: string; fee?: number; receipt?: string | null; message?: string | null };
+type Said = { status: "paid" | "failed" | "waiting" | "unknown"; amount?: number; currency?: string; fee?: number; receipt?: string | null; message?: string | null; merchant?: string | null; taken?: number };
 /** What the payment service says about an online payment, without recording anything. */
 export async function askProvider(db: DB, m: MomoRow): Promise<Said> {
   try {
@@ -164,7 +164,7 @@ export async function recordMissed(db: DB, issueId: string, by: { id: string; na
   if (r.amount !== undefined && !near(r.amount, m.amount)) throw new UserError(`The service says ${fmtMoney(r.amount, r.currency ?? m.currency)} was paid, not ${fmtMoney(m.amount, m.currency)}. Look at your statement and record it by hand.`);
   const [back] = await db.update(s.momoPayments).set({ status: "waiting", message: null, doneAt: null }).where(and(eq(s.momoPayments.id, m.id), eq(s.momoPayments.status, "failed"))).returning();
   if (!back) throw new UserError("Someone else is recording this payment right now.");
-  const done = await settle(db, m.id, { paid: true, receipt: r.receipt ?? null, fee: r.fee, by });
+  const done = await settle(db, m.id, { paid: true, receipt: r.receipt ?? null, fee: r.fee, merchant: r.merchant, taken: r.taken, by });
   await resolve(db, issueId, by.name, "Recorded after the payment service confirmed it again.", schoolId); return done;
 }
 /** Sets an invoice's paid amount to what its receipts less refunds add up to. */

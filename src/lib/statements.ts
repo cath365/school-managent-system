@@ -13,6 +13,7 @@ import { notifyOwners, notifyRoles } from "@/lib/alerts";
    - Money paid beyond what a statement asked for, or a statement that comes to less than nothing, is credit taken to the next statement.
    - A statement is settled by payments: recorded by the owner, reported by the school and checked by the owner, or confirmed by the payment service.
      Nothing is settled on a page's word alone. Once paid in full, its records count as settled on the revenue page.
+   - Commission Bila already kept for the platform as the parent paid (collected) is never billed again: only what is left of it is. When a refund gives some of it back, the school gets it as credit.
    - Test payments are never billed. A statement can be cancelled while nothing was paid on it and no later statement follows it; everything goes back as it was. */
 
 export const ZONE = "Africa/Lusaka";
@@ -26,6 +27,11 @@ const C = s.platformCommissions, S = s.commissionStatements, L = s.statementLine
 /** What a record earns now, in cents: nothing once reversed, otherwise the commission less what was given back for refunds. */
 export const keptCents = (c: { status: string; commission: number; commissionRefunded: number }) => (c.status === "reversed" ? 0 : Math.max(0, toCents(c.commission) - toCents(c.commissionRefunded)));
 const KEPT = sql`(case when ${C.status} = 'reversed' then 0 else greatest(${C.commission} - ${C.commissionRefunded}, 0) end)`;
+/** What is left to bill of a record: what it earns, less what Bila already kept for the platform. Below 0, it is the school's. */
+const dueCents = (c: Parameters<typeof keptCents>[0] & { collected: number }) => keptCents(c) - toCents(c.collected);
+const DUE = sql`(${KEPT} - ${C.collected})`;
+/** Records no statement has billed yet. One whose whole commission Bila kept has nothing to bill. A cancelled receipt counts only when Bila kept commission on it. */
+const UNBILLED = and(isNull(C.statementId), or(and(ne(C.status, "reversed"), eq(C.collected, 0)), and(sql`${C.collected} > 0`, sql`round(${DUE} * 100) <> 0`)));
 export const isMonth = (v: unknown): v is string => typeof v === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
 export const monthEnd = (m: string) => { const [y, mo] = m.split("-").map(Number); return new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10); };
 export const lastMonth = (day: string) => { const [y, m] = day.split("-").map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`; };
@@ -53,14 +59,14 @@ export async function issueStatement(db: DB, o: { schoolId: string; month: strin
     const row = { c: C, receipt: s.payments.number };
     // New records up to the month's end (older ones missed before are caught up), records billed before that have changed since, and credit not yet used.
     const fresh = await t.select(row).from(C).innerJoin(s.payments, eq(s.payments.id, C.paymentId))
-      .where(and(eq(C.schoolId, o.schoolId), eq(C.currency, o.currency), eq(C.test, false), isNull(C.statementId), ne(C.status, "reversed"), lte(C.paidOn, to))).orderBy(asc(C.paidOn), asc(s.payments.number)).for("update", { of: C });
+      .where(and(eq(C.schoolId, o.schoolId), eq(C.currency, o.currency), eq(C.test, false), UNBILLED, lte(C.paidOn, to))).orderBy(asc(C.paidOn), asc(s.payments.number)).for("update", { of: C });
     const changed = await t.select(row).from(C).innerJoin(s.payments, eq(s.payments.id, C.paymentId))
-      .where(and(eq(C.schoolId, o.schoolId), eq(C.currency, o.currency), isNotNull(C.statementId), sql`round(${KEPT} * 100) <> round(${C.billed} * 100)`)).orderBy(asc(C.paidOn), asc(s.payments.number)).for("update", { of: C });
+      .where(and(eq(C.schoolId, o.schoolId), eq(C.currency, o.currency), isNotNull(C.statementId), sql`round(${DUE} * 100) <> round(${C.billed} * 100)`)).orderBy(asc(C.paidOn), asc(s.payments.number)).for("update", { of: C });
     const credits = await t.select().from(S).where(and(eq(S.schoolId, o.schoolId), eq(S.currency, o.currency), ne(S.status, "cancelled"), isNull(S.carriedTo), sql`round((${S.total} - ${S.paid}) * 100) < 0`)).orderBy(asc(S.month)).for("update");
     if (!fresh.length && !changed.length && !credits.length) return null;
     const lines = [
-      ...fresh.map(({ c, receipt }) => { const k = keptCents(c); return { kind: "charge", commissionId: c.id, amount: k, before: 0, paidOn: c.paidOn, detail: `${receipt}: ${fmtMoney(c.gross, c.currency)} through ${CHANNEL[c.channel] ?? c.channel}${toCents(c.commissionRefunded) > 0 ? `, ${fmtMoney(c.refunded, c.currency)} of it refunded` : ""}` }; }),
-      ...changed.map(({ c, receipt }) => { const k = keptCents(c), b = toCents(c.billed); return { kind: "adjustment", commissionId: c.id, amount: k - b, before: b, paidOn: c.paidOn, detail: `${receipt}: ${c.status === "reversed" ? "the receipt was cancelled" : k < b ? `refunded, ${money(b - k)} of commission given back` : "a refund was cancelled"}` }; }),
+      ...fresh.map(({ c, receipt }) => { const k = dueCents(c); return { kind: "charge", commissionId: c.id, amount: k, before: 0, paidOn: c.paidOn, detail: `${receipt}: ${fmtMoney(c.gross, c.currency)} through ${CHANNEL[c.channel] ?? c.channel}${c.status === "reversed" ? ", the receipt was cancelled" : toCents(c.commissionRefunded) > 0 ? `, ${fmtMoney(c.refunded, c.currency)} of it refunded` : ""}${toCents(c.collected) > 0 ? `, ${fmtMoney(c.collected, c.currency)} already kept by Bila` : ""}` }; }),
+      ...changed.map(({ c, receipt }) => { const k = dueCents(c), b = toCents(c.billed); return { kind: "adjustment", commissionId: c.id, amount: k - b, before: b, paidOn: c.paidOn, detail: `${receipt}: ${c.status === "reversed" ? "the receipt was cancelled" : k < b ? `refunded, ${money(b - k)} of commission given back` : "a refund was cancelled"}` }; }),
       ...credits.map((x) => ({ kind: "credit", commissionId: null, amount: leftCents(x), before: 0, paidOn: null, detail: `Credit from ${x.number}` })),
     ];
     const sum = (k: string) => lines.filter((l) => l.kind === k).reduce((n, l) => n + l.amount, 0);
@@ -72,8 +78,8 @@ export async function issueStatement(db: DB, o: { schoolId: string; month: strin
       status: settled ? "settled" : "issued", settledAt: settled ? new Date() : null, note: total < 0 ? "Nothing to pay. The credit is taken to the next statement." : total === 0 ? "Nothing to pay." : null,
     }).returning();
     await t.insert(L).values(lines.map((l) => ({ ...l, statementId: st.id, amount: fromCents(l.amount), before: fromCents(l.before) })));
-    if (fresh.length) await t.update(C).set({ statementId: st.id, billed: sql`${KEPT}` }).where(inArray(C.id, fresh.map((x) => x.c.id)));
-    if (changed.length) await t.update(C).set({ billed: sql`${KEPT}` }).where(inArray(C.id, changed.map((x) => x.c.id)));
+    if (fresh.length) await t.update(C).set({ statementId: st.id, billed: sql`${DUE}` }).where(inArray(C.id, fresh.map((x) => x.c.id)));
+    if (changed.length) await t.update(C).set({ billed: sql`${DUE}` }).where(inArray(C.id, changed.map((x) => x.c.id)));
     if (credits.length) await t.update(S).set({ carriedTo: st.id }).where(inArray(S.id, credits.map((x) => x.id)));
     if (settled) await t.update(C).set({ status: "settled", settledAt: new Date() }).where(and(eq(C.statementId, st.id), eq(C.status, "owed")));
     await log(t, o.schoolId, o.by, "Issued a commission statement", `${st.number} for ${o.month}: ${money(total)} (${fresh.length} payment${fresh.length === 1 ? "" : "s"}${adjustments ? `, adjustments ${money(adjustments)}` : ""}${credit ? `, credit ${money(credit)}` : ""}), due ${o.dueOn}`);
@@ -87,7 +93,7 @@ export async function issueStatement(db: DB, o: { schoolId: string; month: strin
 export async function issueMonth(db: DB, o: { month: string; schoolId: string | null; dueOn: string; by: Who }) {
   if (!isMonth(o.month)) throw new UserError("Choose a month.");
   const to = monthEnd(o.month); const mine = o.schoolId ? eq(C.schoolId, o.schoolId) : undefined;
-  const pairs = await db.selectDistinct({ schoolId: C.schoolId, currency: C.currency }).from(C).where(and(mine, eq(C.test, false), or(and(isNull(C.statementId), ne(C.status, "reversed"), lte(C.paidOn, to)), and(isNotNull(C.statementId), sql`round(${KEPT} * 100) <> round(${C.billed} * 100)`))));
+  const pairs = await db.selectDistinct({ schoolId: C.schoolId, currency: C.currency }).from(C).where(and(mine, eq(C.test, false), or(and(UNBILLED, lte(C.paidOn, to)), and(isNotNull(C.statementId), sql`round(${DUE} * 100) <> round(${C.billed} * 100)`))));
   const owed = await db.selectDistinct({ schoolId: S.schoolId, currency: S.currency }).from(S).where(and(o.schoolId ? eq(S.schoolId, o.schoolId) : undefined, ne(S.status, "cancelled"), isNull(S.carriedTo), sql`round((${S.total} - ${S.paid}) * 100) < 0`));
   const todo = [...new Map([...pairs, ...owed].map((x) => [`${x.schoolId}|${x.currency}`, x])).values()];
   const made: Statement[] = [], skipped: { schoolId: string; currency: string; why: string }[] = [];

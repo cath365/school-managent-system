@@ -10,7 +10,8 @@ import { notifyRoles } from "@/lib/alerts";
 import { fmtMoney, isUuid, round2 } from "@/lib/format";
 import { freeToPay, reserveFee, waitingFees } from "@/lib/momo";
 import { fromCents, toCents } from "@/lib/cents";
-import { accountCurrency, businessName, closeCard, feeAccount, hasKeys, momoAccount, newToken, ownerAccounts, ownerCardKey, payerPhone, pretendAllowed, purchasePage, refresh, rentAccounts, rentCardKey, saveOwnerAccount, savePractice, saveSchoolAccount, settle, startCard, startRequest, testAccount, toOwner, wholeOnly, type Account, type MomoRow } from "@/lib/momo";
+import { accountCurrency, askBila, businessName, closeCard, feeAccount, feesOpen, hasKeys, merchantOf, momoAccount, newReference, newToken, ownerAccounts, ownerBila, ownerCardKey, payerPhone, pretendAllowed, purchasePage, refresh, rentAccounts, rentCardKey, saveOwnerAccount, savePractice, saveSchoolAccount, settle, startCard, startRequest, testAccount, toOwner, wholeOnly, type Account, type MomoRow } from "@/lib/momo";
+import { addMerchant, merchantPage, refreshMerchant } from "@/lib/merchants";
 import { quote } from "@/lib/purchases";
 
 const FINANCE = ["admin", "accountant"];
@@ -32,14 +33,15 @@ function checkCurrency(a: Account, currency: string) {
 }
 
 /** Sends the request to the phone and keeps a record of it. If the service refuses, the record shows why. */
-async function send(ctx: Pick<Ctx, "db" | "sid" | "user">, a: Account, v: { kind: "fee" | "rent" | "purchase" | "statement"; phone: string; amount: number; currency: string; invoiceId?: string; planId?: string; cycle?: string; item?: string; statementId?: string; about: string }) {
+async function send(ctx: Pick<Ctx, "db" | "sid" | "user">, a: Account, v: { kind: "fee" | "rent" | "purchase" | "statement"; phone: string; amount: number; currency: string; invoiceId?: string; planId?: string; cycle?: string; item?: string; statementId?: string; merchant?: string; about: string }) {
+  // Parents' money may only go to the school's own balance: without it, Bila would put the fees in the platform owner's wallet.
+  if (v.kind === "fee" && a.provider === "bila" && !v.merchant) throw new UserError("Mobile money payments are not set up for this school yet.");
   if (!(await underLimit(`momo:${ctx.user.id}`, 6, 10))) throw new UserError("Too many payment requests in a short time. Please wait a few minutes.");
-  const phone = payerPhone(a, v.phone); const token = newToken();
-  const row = { schoolId: ctx.sid, kind: v.kind, provider: a.provider, phone, amount: v.amount, currency: v.currency, invoiceId: v.invoiceId, planId: v.planId, cycle: v.cycle, item: v.item, statementId: v.statementId, token, userId: ctx.user.id, userName: ctx.user.name };
+  const phone = payerPhone(a, v.phone); const token = newToken(); const outsideId = newReference(a); const merchant = a.provider === "bila" && v.kind === "fee" ? v.merchant : undefined;
+  const row = { outsideId, merchant, schoolId: ctx.sid, kind: v.kind, provider: a.provider, phone, amount: v.amount, currency: v.currency, invoiceId: v.invoiceId, planId: v.planId, cycle: v.cycle, item: v.item, statementId: v.statementId, token, userId: ctx.user.id, userName: ctx.user.name };
   const m = v.invoiceId ? await reserveFee(ctx.db, { ...row, invoiceId: v.invoiceId }) : (await ctx.db.insert(s.momoPayments).values(row).returning())[0];
   try {
-    const outsideId = await startRequest(a, { phone, amount: v.amount, currency: v.currency, about: v.about });
-    await ctx.db.update(s.momoPayments).set({ outsideId }).where(eq(s.momoPayments.id, m.id));
+    await startRequest(a, { phone, amount: v.amount, currency: v.currency, about: v.about, merchant, reference: outsideId });
   } catch (e) {
     await settle(ctx.db, m.id, { paid: false, message: e instanceof UserError ? e.message : "The request could not be sent." }); throw e;
   }
@@ -52,14 +54,31 @@ export const saveSchoolMomo = action(async (f) => {
   const ctx = await requireSchool({ roles: ["admin"], module: "finance" }); const a = await saveSchoolAccount(ctx.db, ctx.sid, f); const name = businessName(a);
   await audit(ctx, "Changed the business name parents see when they pay", name ?? "none"); done();
   if (a.provider === "practice") return { ok: "Saved. Practice mode is on: no real money moves." };
-  return { ok: !name ? "Saved. Paying by phone is off." : await feeAccount(ctx.db, a) ? `Saved. Parents see "${name}" when they pay.` : `Saved. Parents will see "${name}" as soon as paying fees by phone opens.` };
+  return { ok: !name ? "Saved. Paying by phone is off." : await feeAccount(ctx.db, a) ? `Saved. Parents see "${name}" when they pay.` : feesOpen(await ownerBila(ctx.db)) ? "Saved. Now set up where your fees are paid, below." : `Saved. Parents will see "${name}" as soon as paying fees by phone opens.` };
 });
+/** Makes the school's own balance at Bila, then sends its administrator to Bila's page to finish. */
+export const joinBila = action(async (f) => {
+  const ctx = await schoolOwner(); const m = await addMerchant(ctx.db, ctx.sid, f); await audit(ctx, "Set up where school fees are paid", `Bila, ${m.ref}`); done();
+  redirect(await merchantPage(ctx.db, ctx.sid, "visit", await backTo()));
+});
+/** Opens Bila's page for the school: to finish signing up, or to see its money, be paid out and refund parents. */
+export const openBila = action(async (f) => {
+  const ctx = await schoolOwner(); const page = str(f, "page", 10) === "money" ? "money" : "visit"; const link = await merchantPage(ctx.db, ctx.sid, page, await backTo());
+  if (page === "money") await audit(ctx, "Opened the school's money page at Bila"); redirect(link);
+});
+/** Bila's pages show the school's money and papers, so they open only for the school's own administrator, never during a support visit. */
+async function schoolOwner() {
+  const ctx = await requireSchool({ roles: ["admin"], module: "finance" }); if (ctx.supportBy) throw new UserError("Only the school's own administrator can open this, not a support visit."); return ctx;
+}
+/** Where Bila sends the administrator back to. Bila takes only an https address, so on your own computer there is none. */
+const backTo = async () => { const site = await siteUrl(); return site.startsWith("https://") && !/^https:\/\/(localhost|[\d.]+|\[)/.test(site) ? `${site}/app/mobile-money` : null; };
 export const saveOwnerMomo = action(async (f) => {
   const { db, user, platform } = await requireOwner(); const a = await saveOwnerAccount(db, f);
   await audit({ db, user }, "Changed the mobile money settings", a.provider); done();
   const shown = a.numbers ? "Saved. Schools now see this number on their Subscription page." : "Saved.";
   if (!hasKeys(a)) return { ok: shown };
   try { await testAccount(a); } catch (e) { return { error: `Saved, but the connection test failed. ${e instanceof Error ? e.message : ""}`.trim() }; }
+  if (a.settings.platforms === "on") { const r = await askBila(a, "GET", "/merchants?perPage=1").catch(() => null); if (!r?.ok && !(r && !a.live && /not set up to work/i.test(r.said))) return { error: `Saved, and the keys work. But schools can't set up their fees yet. ${r ? r.no().message : "Bila did not answer."}` }; }
   const takes = accountCurrency(a); if (takes && takes !== platform.currency) return { error: `Saved, and the keys work. But this account takes ${takes} and you charge in ${platform.currency}, so schools can't use it until both are the same.` };
   return { ok: a.live ? "Saved. The keys work, and schools can now pay from their phone." : "Saved. The keys work. Tick Real payments when you are ready for schools to use it." };
 });
@@ -102,7 +121,8 @@ export const payFeeByPhone = action(async (f) => {
   const mine = await momoAccount(ctx.db, ctx.sid); const a = await feeAccount(ctx.db, mine); if (!a) throw new UserError("Mobile money payments are not set up for this school yet.");
   const amount = amountOf(str(f, "amount", 16)); if (amount > left) throw new UserError(`Only ${fmtMoney(left, ctx.school.currency)} is left to pay on this invoice.`);
   checkCurrency(a, ctx.school.currency); await waitingFees(ctx.db, inv.id); await busy(ctx, inv.id);
-  await send(ctx, a, { kind: "fee", phone: str(f, "phone", 30), amount, currency: ctx.school.currency, invoiceId: inv.id, about: `${businessName(mine) ?? ctx.school.name.slice(0, 40)} ${inv.number}` });
+  try { await send(ctx, a, { kind: "fee", phone: str(f, "phone", 30), amount, currency: ctx.school.currency, invoiceId: inv.id, merchant: merchantOf(mine)?.id, about: `${businessName(mine) ?? ctx.school.name.slice(0, 40)} ${inv.number}` }); }
+  catch (e) { if (a.provider === "bila") await refreshMerchant(ctx.db, ctx.sid, true).catch(() => null); throw e; } // Bila may have stopped the school: then parents aren't offered it again
   return { ok: a.provider === "practice" ? "Practice request made. Answer it below as if you were the phone." : "Request sent. The payer should now see it on their phone and enter their PIN." };
 });
 /** A parent who sent money by themselves gives the transaction code. The accountant checks it before it counts. */

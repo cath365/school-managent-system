@@ -58,6 +58,14 @@ export async function OwnerGuide({ db, currency, prices }: { db: DB; currency: s
         <li>In your Bila dashboard, make a <b>secret API key</b> and copy your <b>wallet ID</b>.</li>
         <li>In <Link href="/platform/settings#mobile-money">Settings → Mobile money</Link>, open <b>Automatic payments</b>, paste them, tick <b>Real payments</b> and save.</li>
       </ol><p className="small muted">Then a request comes to the school's phone, and the subscription, SMS, designs and date stamp open by themselves as soon as it is paid. Bila's fee is added for the school, so you receive the whole amount.</p></> },
+    { title: "School fees by phone with Bila Platforms", done: auto.some((a) => a.settings.platforms === "on"), optional: true,
+      status: auto.some((a) => a.settings.platforms === "on") ? "Open: schools can set up their own balance at Bila." : "Off: parents pay the school by hand.",
+      how: <><ol className="bullets">
+        <li>Only a <b>registered business</b> can go live. In the Bila dashboard of your business account, open <b>Bila Platforms</b>, click <b>Start application</b> and wait for Bila's approval.</li>
+        <li>Then edit your secret key and tick <b>Add merchants</b>, <b>View your merchants</b> and <b>Open money pages</b>. Older keys don't get these by themselves.</li>
+        <li>In <Link href="/platform/settings#mobile-money">Settings → Mobile money</Link>, tick <b>Let schools take fees by phone</b> and save.</li>
+        <li>Each school then opens <b>Online payments</b>, gives its details and finishes on Bila's page with the owner's ID and the school's papers.</li>
+      </ol><p className="small muted">Parents' money goes straight to each school's own balance, and Bila pays the school. Your commission, at most 5%, comes to your wallet as the parent pays; anything more your agreement asks comes on the monthly statement.</p></> },
     { title: "Card payments with Stripe", done: !!card && !isTestKey(card), optional: true,
       status: !card ? "Off." : isTestKey(card) ? "A test key is saved, so cards stay off on the live site." : "On.",
       how: <p>Put your live Stripe secret key (<code>sk_live_…</code>) in <code>STRIPE_SECRET_KEY</code> in {ext(VERCEL_ENV, "Vercel")} and redeploy. Stripe takes its fee from what you receive.</p> },

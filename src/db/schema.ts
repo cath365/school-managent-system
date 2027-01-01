@@ -545,6 +545,7 @@ export const platformCommissions = pgTable("platform_commissions", {
   categories: jsonb("categories").$type<{ type: string; amount: number; base: number; commission: number; refunded?: number }[]>().notNull(), // refunded: the commission given back on that kind, for refunds
   test: boolean("test").notNull().default(false), // a test key or sandbox: no real money, so nothing is owed
   status: text("status").notNull().default("owed"), // owed | settled | reversed
+  collected: money("collected").notNull().default(0), // the part Bila already kept for the platform as the parent paid: a statement bills only the rest
   // Money paid back to the payer (refunds), and the part of the commission given back for it. Earned = commission - commissionRefunded.
   refunded: money("refunded").notNull().default(0), commissionRefunded: money("commission_refunded").notNull().default(0),
   reversedAt: timestamp("reversed_at", { withTimezone: true }), reverseReason: text("reverse_reason"),
@@ -763,13 +764,13 @@ export const designPurchases = pgTable("design_purchases", {
 
 /* ---------------------------------------------------------------- mobile money */
 
-/** Mobile money goes through the platform owner's Bila account: the row with no school. A school's row holds only the business name parents see, and numbers for money sent by hand. */
+/** Mobile money goes through the platform owner's Bila key: the row with no school. A school's row holds the business name parents see, which balance at Bila is the school's own, and numbers for money sent by hand. */
 export const momoAccounts = pgTable("momo_accounts", {
   id: id(),
   schoolId: uuid("school_id").references(() => schools.id, { onDelete: "cascade" }), // null = the platform owner
   provider: text("provider").notNull().default("off"), // off | practice | bila (older rows may name a service that was taken out)
   live: boolean("live").notNull().default(false), // false = the provider's test system
-  settings: jsonb("settings").$type<Record<string, string>>().notNull().default({}),
+  settings: jsonb("settings").$type<Record<string, string>>().notNull().default({}), // the owner's keys; on a school's row its business name and its balance at Bila (merchant…): lib/momo.ts merchantOf
   numbers: text("numbers"), // numbers payers can send money to by themselves
   cardKey: text("card_key"), // no longer filled in: only older card payments are checked with it
   flwKey: text("flw_key"), // no longer used: Flutterwave was taken out
@@ -792,6 +793,8 @@ export const momoPayments = pgTable("momo_payments", {
   cycle: text("cycle"),
   item: text("item"), // what a purchase is for, as in design_purchases.item
   statementId: uuid("statement_id").references(() => commissionStatements.id, { onDelete: "no action" }), // what a statement payment pays
+  merchant: text("merchant"), // for school fees: the school's own balance at Bila that the money goes to. Empty = the platform owner's wallet
+  taken: money("taken").notNull().default(0), // the platform's commission, which Bila kept apart as the parent paid
   outsideId: text("outside_id"), // the provider's id for the request
   receipt: text("receipt"), // the provider's transaction number
   message: text("message"),

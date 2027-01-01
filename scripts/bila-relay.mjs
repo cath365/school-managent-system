@@ -7,7 +7,9 @@
      PORT        default 8787. HOST: default 127.0.0.1, so only the HTTPS server in front of it can reach it.
 
    It passes on only Bila's own paths, /live/api/v1/bila/... to api.usebila.com and /sandbox/api/v1/bila/... to sandbox.usebila.com, with
-   only the API key and the body. It keeps nothing: no keys, no bodies, no log of what was paid. GET /health answers "ok" for checks. */
+   only the API key, the school a payment is for (Bila-Merchant) and the body. Without that name Bila would put a school's fees in the platform's own
+   wallet, so a call whose name is unreadable is turned away, never sent on without it. It keeps nothing: no keys, no bodies, no log of what was paid.
+   GET /health answers "ok" for checks. */
 import http from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { pathToFileURL } from "node:url";
@@ -27,10 +29,11 @@ export function startRelay({ key, port = 8787, host = "127.0.0.1", upstream = { 
     const m = /^\/(live|sandbox)(\/api\/v1\/bila\/[A-Za-z0-9._~\-/]*(\?[A-Za-z0-9=&._~-]*)?)$/.exec(req.url ?? "");
     if (!m || m[2].includes("..") || m[2].includes("//") || !["GET", "POST"].includes(req.method ?? "")) { done(404); return send(404, { status: false, relay: true, message: "Not a Bila address." }); }
     if (!same(req.headers["x-relay-key"] ?? "", key)) { done(401); return send(401, { status: false, relay: true, message: "The relay key is missing or wrong." }); }
+    const merchant = req.headers["bila-merchant"]; if (merchant !== undefined && !/^[A-Za-z0-9]{10,60}$/.test(String(merchant))) { done(400); return send(400, { status: false, relay: true, message: "The school's name for this payment is not readable." }); }
     let size = 0; const parts = [];
     req.on("data", (c) => { size += c.length; if (size > MAX_BODY) { req.destroy(); } else parts.push(c); });
     req.on("end", async () => {
-      const headers = { Accept: "application/json" }; if (req.headers["x-api-key"]) headers["x-api-key"] = String(req.headers["x-api-key"]); if (req.method === "POST") headers["Content-Type"] = "application/json";
+      const headers = { Accept: "application/json" }; if (req.headers["x-api-key"]) headers["x-api-key"] = String(req.headers["x-api-key"]); if (merchant) headers["Bila-Merchant"] = String(merchant); if (req.method === "POST") headers["Content-Type"] = "application/json";
       try {
         const r = await fetch(`${upstream[m[1]]}${m[2]}`, { method: req.method, headers, body: req.method === "POST" ? Buffer.concat(parts) : undefined, signal: AbortSignal.timeout(20_000), redirect: "error" });
         const text = await r.text(); res.writeHead(r.status, { "Content-Type": r.headers.get("content-type") ?? "application/json", "Cache-Control": "no-store" }); res.end(text); done(r.status);

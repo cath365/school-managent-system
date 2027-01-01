@@ -15,6 +15,7 @@ import { addDays, isDay, isUuid, today } from "@/lib/format";
    - A receipt has one record at most, so nothing is counted twice.
    - A reversed record (its receipt was cancelled) counts in the gross commission, and again in "reversed", so the net is what is left.
    - A refund gives back part of a record's commission (commission_refunded): earned = recorded - reversed - given back for refunds.
+   - Commission Bila kept for the platform as the parent paid (collected) is settled from the start; only the rest of a record can be owed.
    - Payment volume is the money schools received on payments that earn a commission. It is school money, not platform revenue.
    - Days are the school's own day of payment, as the ledger has it. "Today" for the owner is the day in Zambia. */
 
@@ -58,7 +59,7 @@ const KEPT = sql`(${C.commission} - ${C.commissionRefunded})`; // the commission
 const MEASURES = {
   volume: centsOf(C.gross, LIVE), excess: centsOf(C.excess, LIVE), base: centsOf(C.base, LIVE),
   gross: centsOf(C.commission, REAL), reversed: centsOf(C.commission, sql`not ${C.test} and ${C.status} = 'reversed'`), net: centsOf(KEPT, LIVE),
-  owed: centsOf(KEPT, sql`not ${C.test} and ${C.status} = 'owed'`), settled: centsOf(KEPT, sql`not ${C.test} and ${C.status} = 'settled'`),
+  owed: centsOf(sql`(${KEPT} - ${C.collected})`, sql`not ${C.test} and ${C.status} = 'owed'`), settled: centsOf(sql`(case when ${C.status} = 'settled' then ${KEPT} else ${C.collected} end)`, sql`not ${C.test} and ${C.status} in ('owed', 'settled')`),
   refundedVolume: centsOf(C.refunded, LIVE), refundedCommission: centsOf(C.commissionRefunded, LIVE), refunds: sql<number>`(count(*) filter (where ${LIVE} and ${C.refunded} > 0))::int`,
   fees: centsOf(C.providerFee, sql`${LIVE} and ${C.feePaidBy} is not null`),
   payments: sql<number>`(count(*) filter (where ${LIVE}))::int`, reversals: sql<number>`(count(*) filter (where not ${C.test} and ${C.status} = 'reversed'))::int`,
