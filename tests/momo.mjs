@@ -13,7 +13,7 @@ const until = async (p, test, ms = 20000) => { const end = Date.now() + ms; whil
 
 /* 1. The administrator turns on practice mode */
 const admin = await person(); await login(admin, "admin@demo.local"); await go(admin, "/app/mobile-money");
-ok("the page opens", (await admin.innerText("main")).includes("Mobile money"));
+ok("the page opens", (await admin.innerText("main h1")).includes("Online payments"));
 ok("only the business name is asked", !/API key|Lenco|M-Pesa|Flutterwave|Stripe/.test(await admin.innerText("main")));
 await admin.fill("[name=businessName]", "Demo Fees Office"); await admin.locator("#business-name summary").click(); await admin.fill("[name=numbers]", "Paybill 123456, account: the invoice number"); await admin.check("[name=practice]");
 await click(admin, admin.locator("button", { hasText: "Save business name" })); ok("practice mode saved", /Practice mode is on/.test(await note(admin)), await note(admin));
@@ -58,10 +58,10 @@ ok("no other service is offered", !/Lenco|M-Pesa|Airtel Money|MTN Mobile/.test(a
 await go(admin, "/app/subscription"); const how = await admin.innerText("main"); ok("the school sees the number and name", ["0966 123 456", "Test Owner"].every((x) => how.includes(x)), how);
 await owner.check("#practice"); await click(owner, owner.locator("button", { hasText: "Save practice mode" })); ok("owner's practice mode saved", /Practice mode is on/.test(await note(owner)), await note(owner));
 await go(admin, "/app/subscription"); const until0 = await admin.locator("dl.facts dd").nth(2).innerText();
-const rent = admin.locator("form:has([name=phone])"); ok("the school can pay now by phone", await rent.isVisible());
-await rent.locator("select[name=plan]").selectOption({ index: 1 }); await rent.locator("[name=phone]").fill("0712345678"); await click(admin, rent.locator("button"));
-ok("the rent request is made", /Practice request made/.test(await note(admin)), await note(admin));
-await go(admin, "/app/subscription"); await click(admin, admin.locator("button", { hasText: /^Pay$/ }));
+const plan = admin.getByRole("button", { name: /^Choose and pay: / }).first(), win = admin.locator("dialog.pay-window"); ok("the school can pay now by phone", await plan.isVisible());
+await plan.click(); ok("it can choose how long to pay for", await win.locator("[name=pay-cycle]").count() > 1); await win.locator("#pay-phone").fill("0712345678"); await click(admin, win.getByRole("button", { name: /^Pay / }));
+ok("the rent request is made", await until(admin, async () => /Check your phone/.test(await win.innerText())), await win.innerText());
+await click(admin, win.getByRole("button", { name: "Pay", exact: true })); ok("the window says it is paid", await until(admin, async () => /Paid\. Your time has been added\./.test(await win.innerText())), await win.innerText()); await go(admin, "/app/subscription");
 ok("paying it adds time by itself", await until(admin, async () => { const x = await admin.locator("dl.facts dd").nth(2).innerText(); return x !== until0; }), until0);
 await go(owner, "/platform/payments"); ok("the owner sees it as confirmed", /Confirmed/.test(await owner.innerText("main")));
 

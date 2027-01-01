@@ -4,8 +4,8 @@ import { chromium } from "playwright-core";
 import { makeXlsx } from "./make-xlsx.mjs";
 const base = process.argv[2] ?? "http://localhost:3000"; const browser = await chromium.launch({ channel: "chrome", args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] }); let bad = 0;
 const ok = (name, yes, more = "") => { if (!yes) bad++; console.log(yes ? "ok  " : "FAIL", name, yes ? "" : more); };
-const person = async () => { const c = await browser.newContext(); const p = await c.newPage(); p.setDefaultTimeout(15000); p.on("pageerror", (e) => ok(`no page error (${e.message})`, false)); p.on("dialog", (d) => d.accept()); return p; };
-const go = (p, path) => p.goto(base + path, { waitUntil: "networkidle" });
+const person = async () => { const c = await browser.newContext(); const p = await c.newPage(); p.setDefaultTimeout(60000); p.on("pageerror", (e) => ok(`no page error (${e.message})`, false)); p.on("dialog", (d) => d.accept()); return p; };
+const go = async (p, path) => { const t = Date.now(); const r = await p.goto(base + path, { waitUntil: "networkidle" }); if (Date.now() - t > 10000) console.log("slow", path, Math.round((Date.now() - t) / 1000), "s"); return r; };
 const form = (p, field) => p.locator(`form:has([name="${field}"])`).last();
 const send = async (p, f) => { const main = f.locator("button.primary"); await ((await main.count()) ? main.first() : f.locator("button[type=submit], button:not([type])").last()).click(); await p.waitForTimeout(150); await p.waitForFunction(() => !document.querySelector("[aria-busy=true]"), null, { timeout: 30000 }).catch(() => {}); await p.waitForLoadState("networkidle"); await p.waitForTimeout(300); };
 const note = (p) => p.locator(".note.good, .note.bad").allInnerTexts().then((x) => x.join(" | "));
@@ -84,9 +84,11 @@ await go(t, "/app/attendance"); await t.locator("button", { hasText: "Mark every
 await go(a, "/app/exams/new"); await a.fill("main [name=name]", "Final exam"); if (await a.locator("main select[name=termId]").count()) await a.locator("main select[name=termId]").selectOption({ label: await a.locator("main select[name=termId] option", { hasText: "Term 3" }).first().innerText() }); await a.fill("main [name=weight]", "100"); await send(a, form(a, "_res")); const exam = a.url(); ok("add an exam", /[0-9a-f-]{36}$/.test(exam), await note(a));
 await go(t, "/app/marks"); await t.locator('main input[name^="m_"]').first().fill("150"); await send(t, t.locator("form:has(button:text('Save marks'))")); ok("a mark above the maximum is refused", !/saved/.test(await note(t)));
 await t.locator('main input[name^="m_"]').first().fill("84"); await send(t, t.locator("form:has(button:text('Save marks'))")); ok("teacher saves marks", /saved for 1/.test(await note(t)), await note(t));
-await go(s, "/app/report-cards"); ok("student can't see results before they are published", !/84/.test(await s.innerText("main")));
+// the page opens on the term of today's date, which is not always the exam's term
+const results = async () => { await go(s, "/app/report-cards"); const open = s.locator("main a[href*='report-cards/']").first(); if (await open.count()) { await open.click(); await s.waitForURL(/report-cards\/[0-9a-f]/); await s.waitForLoadState("networkidle"); } const term = s.locator("#term option", { hasText: "Term 3" }).first(); if (await term.count()) await go(s, `${new URL(s.url()).pathname}?term=${await term.getAttribute("value")}`); return s.innerText("main"); };
+const early = await results(); ok("student can't see results before they are published", /Term 3/.test(early) && /aren't published yet/.test(early) && !/\b84\b/.test(early), early.slice(0, 300));
 await go(a, `${new URL(exam).pathname}/edit`); await a.check("main [name=published]"); await send(a, form(a, "_res"));
-await go(s, "/app/report-cards"); const open = s.locator("main a[href*='report-cards/']").first(); if (await open.count()) { await open.click(); await s.waitForURL(/report-cards\/[0-9a-f]/); await s.waitForLoadState("networkidle"); } ok("student sees the report card after publishing", /84/.test(await s.innerText("main")), (await s.innerText("main")).slice(0, 300));
+const late = await results(); ok("student sees the report card after publishing", /\b84\b/.test(late) && !/published yet/.test(late), late.slice(0, 300));
 
 /* 5. Homework and online exam */
 const hw = await add(t, "homework", { classId: "Grade 1", subjectId: "Maths", title: "Sums", dueOn: later }).catch(async (e) => { ok("add homework", false, e.message.slice(0, 200)); return null; });

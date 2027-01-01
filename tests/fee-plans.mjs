@@ -34,7 +34,7 @@ await go(admin, "/app/invoices/new"); const many = admin.locator("section", { ha
 ok("the discounts box is ticked by default", await many.locator("input[name=discounts]").isChecked());
 await many.locator("select[name=class]").selectOption({ label: "Grade 1" }); await many.locator("input[name=title]").fill("Activity fees"); await many.locator("button.primary").click(); msg = await note(admin, "section:has-text('Bill a whole class')");
 ok("billing a class says who got a discount: 4 younger siblings and 1 bursary", /12 invoices created\. 5 have a bursary or sibling discount\./.test(msg), msg);
-const open = async (q) => { await go(admin, `/app/invoices?q=${q}`); await admin.locator("main a[href^='/app/invoices/']", { hasText: /^INV-/ }).first().click(); await admin.waitForURL(/\/app\/invoices\/[0-9a-f-]{36}$/); return admin.url(); };
+const open = async (q) => { await go(admin, `/app/invoices?q=${q}`); await admin.locator("main tr", { hasText: "Activity fees" }).locator("a[href^='/app/invoices/']", { hasText: /^INV-/ }).first().click(); await admin.waitForURL(/\/app\/invoices\/[0-9a-f-]{36}$/); return admin.url(); }; // the one billed just now: early in a term the demo data's own invoices are dated later
 const burl = await open("0025"); main = plain(await admin.innerText("main article"));
 ok("the bursary is on the invoice, from the school fees", /Bursary: CDF bursary \(50%\)/.test(main) && amount(main, "Bursary: CDF bursary \\(50%\\)") === -242.5 && amount(main, "Total") === 242.5, main.slice(0, 900));
 // The demo parent's two children are 0001 and 0049; the younger one gets the sibling discount

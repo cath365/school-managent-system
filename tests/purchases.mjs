@@ -16,15 +16,16 @@ ok("Bila is saved for the owner", await bila.locator(".note.good").count() > 0, 
 // SMS: paid by phone, there at once
 const admin = await person("admin@demo.local"); await go(admin, "/app/sms"); const left = async () => { await go(admin, "/app/sms"); return Number((await admin.locator(".tile b").first().innerText()).trim()); };
 const box = admin.locator("#buy .pay-now"); ok("the SMS page offers Pay now", await box.count() === 1, await admin.locator("#buy").innerText()); const start = await left();
-await box.locator("#pay-item").selectOption("sms-1000"); await box.locator("#pay-phone").fill("0962222222"); await box.getByRole("button", { name: "Send the request to the phone" }).click();
-await admin.getByText(/The payment did not go through/).waitFor(); ok("a refused payment says so and adds nothing", await left() === start);
-await box.locator("#pay-item").selectOption("sms-200"); await box.locator("#pay-phone").fill("0961111111"); await box.getByRole("button", { name: "Send the request to the phone" }).click();
-await admin.getByText("Paid. It is yours now.").waitFor(); ok("paid, the 200 SMS are there with nobody confirming", await left() === start + 200);
+const win = admin.locator("dialog.pay-window"); const pay = async (opener, phone) => { await opener.click(); await win.locator("#pay-phone").fill(phone); await win.getByRole("button", { name: /^Pay / }).click(); }; // the payment window: price, number, PIN on the phone
+await pay(box.getByRole("button", { name: /: 1000 SMS$/ }), "0962222222");
+await win.getByText(/The payment did not go through/).waitFor(); ok("a refused payment says so and adds nothing", await left() === start);
+await pay(box.getByRole("button", { name: /: 200 SMS$/ }), "0961111111");
+await win.getByText("Paid. It is yours now.").waitFor(); ok("paid, the 200 SMS are there with nobody confirming", await left() === start + 200);
 
 // A premium certificate design
-await go(admin, "/app/certificates/new?design=prestige"); const cert = admin.locator("#buy .pay-now"); ok("a premium design offers Pay now", await cert.count() === 1);
-ok("the whole pack can be chosen too", (await cert.locator("#pay-item option").allInnerTexts()).some((x) => /All premium designs/.test(x)));
-await cert.locator("#pay-phone").fill("0971111111"); await cert.getByRole("button", { name: "Send the request to the phone" }).click();
+await go(admin, "/app/certificates/new?design=prestige"); const cert = admin.locator("#buy").getByRole("button", { name: /^Pay / }); ok("a premium design offers Pay now", await cert.count() === 1);
+await admin.locator("label.design", { hasText: "Prestige" }).first().click(); await win.getByRole("button", { name: /All premium designs/ }).click(); ok("the whole pack can be chosen too", /All premium designs/.test(await win.locator("#pay-title").innerText()) && await win.locator("#pay-phone").count() === 1); await admin.keyboard.press("Escape"); await win.waitFor({ state: "detached" });
+await pay(cert, "0971111111");
 await admin.locator("#buy").waitFor({ state: "detached" }); ok("paid, the design is the school's", /Yours/.test(await admin.locator("label.design.on").innerText()));
 
 // The owner sees both as paid, with nothing left to confirm
