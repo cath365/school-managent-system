@@ -1943,3 +1943,35 @@ test("search engines: every public page is listed once, and nothing private", as
     assert.equal(await S.webAddress(), "https://school.test", "without the last /"); assert.deepEqual(["SchoolDesk", "SchoolDesk Zambia", "Zambia Schools"].map(S.publicName), ["SchoolDesk Zambia", "SchoolDesk Zambia", "Zambia Schools"], "the country once");
   } finally { if (was === undefined) delete process.env.APP_URL; else process.env.APP_URL = was; if (ids.length) { await db.delete(s.notices).where(inArray(s.notices.schoolId, ids)); await db.delete(s.schools).where(inArray(s.schools.id, ids)); } }
 });
+test("a school's own website address: what is accepted, who a visitor's address belongs to, and where its pages are", async () => {
+  const { mainHost, ownHost, ownRoute, readDomain } = await import("../src/lib/domain"); const app = "https://www.schooldesk.example/";
+  for (const x of ["sunriseschool.com", " https://www.SunriseSchool.com/about?x=1 ", "http://sunriseschool.com:8080", "www.sunriseschool.com."]) assert.equal(readDomain(x, app), "sunriseschool.com", x);
+  assert.equal(readDomain("sunrise.co.zm", app), "sunrise.co.zm"); assert.equal(readDomain("écoleavenir.com", app), "xn--coleavenir-96a.com");
+  for (const x of ["", "sunrise", "head@sunrise.com", "sun rise.com", "127.0.0.1", "localhost", "schooldesk.example", "www.schooldesk.example", "x.vercel.app", "javascript:alert(1)", "-a.com", "a_b.com"]) assert.equal(readDomain(x, app), null, x);
+  assert.equal(mainHost(app), "schooldesk.example"); assert.equal(mainHost(undefined), null); assert.equal(mainHost("nonsense"), null);
+  assert.equal(ownHost("WWW.sunriseschool.com:443", app), "sunriseschool.com");
+  for (const h of ["schooldesk.example", "www.schooldesk.example", "school-nine.vercel.app", "localhost:3000", "127.0.0.1:3000", "[::1]:3000", "", null]) assert.equal(ownHost(h, app), null, String(h));
+  assert.equal(ownHost("sunriseschool.com", undefined), null, "nothing changes until APP_URL is set");
+  for (const x of ["/", "/news", "/news/1", "/application", "/fr", "/sw.js"]) assert.equal(ownRoute(x), "site", x);
+  for (const x of ["/files/1", "/_next/static/a.js", "/visit", "/site-check", "/robots.txt", "/sitemap.xml"]) assert.equal(ownRoute(x), "same", x);
+  for (const x of ["/login", "/app", "/app/students", "/platform", "/auth/google", "/s/another-school", "/privacy", "/zambia"]) assert.equal(ownRoute(x), "main", x);
+  const { GET } = await import("../src/app/site-main/route"); const before = process.env.APP_URL; process.env.APP_URL = app; const go = (to: string) => GET(new Request("https://sunriseschool.com/login", { headers: { "x-main-page": to } }));
+  try {
+    assert.equal(go("/login?back=/app/fees").headers.get("location"), "https://www.schooldesk.example/login?back=/app/fees"); assert.equal(go("/app").status, 307);
+    for (const x of ["//evil.example/login", "https://evil.example/login", "/\\evil.example", "/news", ""]) { const r = go(x); assert.equal(r.status, 404, x); assert.equal(r.headers.get("location"), null); }
+  } finally { if (before === undefined) delete process.env.APP_URL; else process.env.APP_URL = before; }
+});
+test("visits on a school's own address count for that school, and two schools can't have the same address", async () => {
+  const { getDb, s } = await import("../src/db"); const { eq } = await import("drizzle-orm"); const { createSchool } = await import("../src/lib/setup"); const { recordVisit } = await import("../src/lib/visits"); const db = await getDb();
+  const make = (name: string, email: string) => createSchool(db, { name, email, currency: "ZMW", timezone: "Africa/Lusaka", adminName: "Head", passwordHash: "x", trialDays: 30, today: "2026-06-01" } as any);
+  const { school: a } = await make("Own Address School", "own-a@test.local"); const { school: b } = await make("Second School", "own-b@test.local");
+  await db.update(s.schools).set({ domain: "ownaddress.test" }).where(eq(s.schools.id, a.id));
+  await assert.rejects(async () => { await db.update(s.schools).set({ domain: "ownaddress.test" }).where(eq(s.schools.id, b.id)); });
+  const before = process.env.APP_URL; process.env.APP_URL = "https://schooldesk.example";
+  try {
+    const seen = (path: string, host: string, ip: string) => recordVisit(db, { path, host, ip, ref: "", first: true, ua: "Mozilla/5.0 (Windows NT 10.0) Chrome/131", country: "ZM" });
+    assert.equal(await seen("/", "www.ownaddress.test", "1.1.1.1"), true); assert.equal(await seen("/news", "ownaddress.test", "1.1.1.1"), true);
+    assert.equal(await seen("/", "nobody.test", "1.1.1.1"), false, "an address of no school"); assert.equal(await seen("/news", "schooldesk.example", "1.1.1.1"), false, "the platform has no news page");
+    const rows = await db.select().from(s.visits).where(eq(s.visits.schoolId, a.id)); assert.deepEqual(rows.map((r) => r.path).sort(), [`/s/${a.slug}`, `/s/${a.slug}/news`]);
+  } finally { if (before === undefined) delete process.env.APP_URL; else process.env.APP_URL = before; }
+});

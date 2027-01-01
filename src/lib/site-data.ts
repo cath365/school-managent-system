@@ -1,8 +1,11 @@
 import "server-only";
 import { cache } from "react";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
 import { and, count, desc, eq, inArray, lte } from "drizzle-orm";
 import { getDb, s, type DB } from "@/db";
 import { getLang, getPlatform } from "./core";
+import { ownHost } from "./domain";
 import { today } from "./format";
 import { translator } from "./i18n";
 import { publicAccess } from "./public";
@@ -14,11 +17,21 @@ export async function ownPhotos(db: DB, sid: string, site: Site) {
   const ids = sitePhotos(site); const rows = ids.length ? await db.select({ id: s.files.id }).from(s.files).where(and(inArray(s.files.id, ids), eq(s.files.schoolId, sid), eq(s.files.access, "public"), inArray(s.files.mime, PICTURE))) : [];
   return keepPhotos(site, new Set(rows.map((r) => r.id)));
 }
-/** A school's website as a visitor may see it. Null when there is no such school or its time has ended. */
-export const schoolSite = cache(async (slug: string) => {
-  const db = await getDb(); const [x] = await db.select().from(s.schools).where(eq(s.schools.slug, slug)); if (!x) return null;
+/** Where the website's pages are for this visitor: under /s/<school>, or at the top of the school's own address. main is the platform's front page. */
+export type SiteAt = { home: string; news: string; main: string };
+/** The school's own address once its website was seen answering there. */
+export const liveDomain = (x: { domain: string | null; domainOkAt: Date | null }) => (x.domain && x.domainOkAt ? `https://${x.domain}` : null);
+/** A school's website as a visitor may see it. Null when there is no such school or its time has ended.
+    key is the school's name in the address, or its own address (it has a dot) when src/proxy.ts sent the visitor here. */
+export const schoolSite = cache(async (key: string) => {
+  const own = key.includes("."); const db = await getDb(); const [x] = await db.select().from(s.schools).where(eq(own ? s.schools.domain : s.schools.slug, key));
+  if (own && ownHost((await headers()).get("host"), process.env.APP_URL) !== key) { if (x) redirect(`/s/${x.slug}`); return null; } // typed on the platform's address
+  if (own && !x) redirect(process.env.APP_URL!); // an address that leads here but belongs to no school
+  if (!x) return null;
   const platform = await getPlatform(); const access = await publicAccess(db, x, platform.graceDays); if (!access.open) return null;
-  const lang = await getLang(x.lang); return { db, x, front: access.frontOffice, platform, lang, t: translator(lang), day: today(x.timezone), site: await ownPhotos(db, x.id, siteOf(x.site)) };
+  const lang = await getLang(x.lang); const at: SiteAt = own ? { home: "/", news: "/news", main: process.env.APP_URL! } : { home: `/s/${x.slug}`, news: `/s/${x.slug}/news`, main: "/" };
+  const address = own ? `https://${x.domain}` : liveDomain(x); // search engines are told this one is the real address, as the same pages also open under /s/
+  return { db, x, at, address, front: access.frontOffice, platform, lang, t: translator(lang), day: today(x.timezone), site: await ownPhotos(db, x.id, siteOf(x.site)) };
 });
 const published = (sid: string, day: string) => and(eq(s.notices.schoolId, sid), eq(s.notices.audience, "public"), lte(s.notices.publishOn, day));
 const fields = { id: s.notices.id, title: s.notices.title, body: s.notices.body, publishOn: s.notices.publishOn, fileId: s.notices.fileId, mime: s.files.mime, fileName: s.files.name };

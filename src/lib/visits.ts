@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { and, eq, gt, gte, isNotNull, lt, sql } from "drizzle-orm";
 import { s, type DB } from "@/db";
 import { pushKeys } from "@/lib/alerts";
+import { ownHost } from "@/lib/domain";
 import { addDays, today } from "@/lib/format";
 
 /* Visitors of the public pages, counted the privacy-friendly way: no address is kept, and the code for a visitor
@@ -23,7 +24,10 @@ export function sourceOf(ref: string, host: string) {
 
 /** Records one page seen. Returns false when it isn't counted (a robot, a page that isn't public, or the same page again). */
 export async function recordVisit(db: DB, v: { path: string; ref: string; first: boolean; ip: string; ua: string; country: string | null; host: string }) {
-  const path = v.path.toLowerCase().replace(/\/+$/, "") || "/";
+  let path = v.path.toLowerCase().replace(/\/+$/, "") || "/";
+  // On a school's own address its pages are at the top; they are counted together with the same pages under /s/<school>
+  const own = ownHost(v.host, process.env.APP_URL);
+  if (own) { const [x] = await db.select({ slug: s.schools.slug }).from(s.schools).where(eq(s.schools.domain, own)); if (!x) return false; path = `/s/${x.slug}${path === "/" ? "" : path}`; }
   if (!PUBLIC.test(path) || !v.ua || BOT.test(v.ua)) return false;
   secret ??= (await pushKeys(db)).privateKey; const day = today(TZ);
   const visitor = createHash("sha256").update(`${secret}|${day}|${v.ip}|${v.ua}`).digest("base64url").slice(0, 22);

@@ -1,7 +1,7 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { s, getDb, type DB } from "@/db";
 import { UserError, action, audit, createSession, endSession, getSession, requireOwner, str } from "@/lib/core";
 import { ALL_MODULES, CYCLES, type Cycle } from "@/lib/access";
@@ -12,6 +12,8 @@ import { removeObjects, storedPathsOf } from "@/lib/storage";
 import { notify, notifyRoles } from "@/lib/alerts";
 import { TAX_DEFAULTS, checkRules, type Band, type TaxRules } from "@/lib/paye";
 import { AI_MODELS } from "@/lib/ai";
+import { mainHost, readDomain } from "@/lib/domain";
+import { domainProblem } from "@/lib/domain-check";
 
 /* Actions of the platform owner. Each one starts with requireOwner(). */
 const done = () => revalidatePath("/platform", "layout");
@@ -51,6 +53,13 @@ export const changeSchool = action(async (f) => {
     if (what === "pause") { const why = str(f, "reason", 300); if (!why) throw new UserError("Write the reason. The school's administrator will see it."); await t.update(s.schools).set({ suspendedAt: new Date(), suspendReason: why }).where(where); await log("Paused the school", why); return "School paused. Nobody there can use the system until you reopen it."; }
     if (what === "reopen") { await t.update(s.schools).set({ suspendedAt: null, suspendReason: null }).where(where); await log("Reopened the school"); return "School reopened."; }
     if (what === "ai") { const raw = str(f, "aiLimit", 12); const limit = raw ? num(raw, "Monthly AI allowance") : null; if (limit !== null && limit > 10000) throw new UserError("Enter at most 10000 dollars."); await t.update(s.schools).set({ aiLimit: limit }).where(where); await log("Changed the monthly AI allowance", limit === null ? "Same as every school" : `US$${limit}`); return "AI allowance saved."; }
+    if (what === "domain") {
+      const typed = str(f, "domain", 300); if (!typed) { await t.update(s.schools).set({ domain: null, domainOkAt: null }).where(where); if (school.domain) await log("Removed the website's own address", school.domain); return "Saved. The website opens at its usual address only."; }
+      if (!mainHost(process.env.APP_URL)) throw new UserError("First set APP_URL in Vercel to this system's own address.");
+      const domain = readDomain(typed, process.env.APP_URL); if (!domain) throw new UserError("Enter the school's own address, such as sunriseschool.com.");
+      const [taken] = await t.select({ name: s.schools.name }).from(s.schools).where(and(eq(s.schools.domain, domain), ne(s.schools.id, school.id))); if (taken) throw new UserError(`${taken.name} already uses this address.`);
+      if (domain !== school.domain) { await t.update(s.schools).set({ domain, domainOkAt: null }).where(where); await log("Set the website's own address", domain); } return "Address saved. Follow the steps, then press Check.";
+    }
     if (what === "notes") { await t.update(s.schools).set({ ownerNotes: str(f, "notes", 5000) || null }).where(where); return "Notes saved."; }
     if (what === "delete") { if (str(f, "confirm", 200) !== school.name) throw new UserError("Type the school's name exactly to delete it."); stored = await storedPathsOf(t, school.id); await t.delete(s.schools).where(where); await audit({ db: t, user }, "Deleted a school", school.name); return "deleted"; }
     throw new UserError("Unknown action.");
@@ -58,6 +67,14 @@ export const changeSchool = action(async (f) => {
   // The school's uploaded files go from storage once its records are gone
   await removeObjects(stored).catch((e) => console.error("Stored files were left behind:", e));
   done(); if (msg === "deleted") redirect("/platform/schools"); return { ok: msg };
+});
+/** Opens the school's own address as a visitor would, and keeps whether its website answered there. */
+export const checkDomain = action(async (f) => {
+  const { db, user } = await requireOwner(); const school = await getSchool(db, str(f, "school", 40)); if (!school.domain) throw new UserError("Save the address first.");
+  const wrong = await domainProblem(school.domain, school.slug); const where = and(eq(s.schools.id, school.id), eq(s.schools.domain, school.domain));
+  if (wrong) { await db.update(s.schools).set({ domainOkAt: null }).where(where); done(); return { error: wrong }; }
+  await db.update(s.schools).set({ domainOkAt: new Date() }).where(where); if (!school.domainOkAt) await audit({ db, sid: school.id, user }, "The website's own address works", school.domain);
+  done(); return { ok: "It works. The school's website opens at this address." };
 });
 /** Opens a school as its administrator to help them. It lasts two hours, shows a banner and is written in the school's activity log. */
 export const enterSchool = action(async (f) => {

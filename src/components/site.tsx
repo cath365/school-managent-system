@@ -7,6 +7,7 @@ import { Cap } from "./ui";
 import { LANGS, type T } from "@/lib/i18n";
 import { paperColor } from "@/lib/papers";
 import { whatsappLink, type Site } from "@/lib/site";
+import type { SiteAt } from "@/lib/site-data";
 import "./site.css";
 
 export type SiteSchool = { name: string; slug: string; motto: string | null; logoId: string | null; address: string | null; city: string | null; country: string | null; phone: string | null; email: string; website: string | null };
@@ -27,8 +28,8 @@ export function Campus({ className = "" }: { className?: string }) {
 }
 
 type Nav = { href: string; label: string }[];
-export function SiteFrame({ x, site, lang, t, nav, apply, programmes, children, by }: { x: SiteSchool; site: Site; lang: string; t: T; nav: Nav; apply: string | null; programmes: string[]; children: ReactNode; by: string }) {
-  const home = `/s/${x.slug}`; const wa = site.whatsapp && whatsappLink(site.whatsapp, x.country); const social = (["facebook", "instagram", "youtube", "tiktok"] as const).filter((k) => site[k]); const place = [x.address, x.city, x.country].filter(Boolean).join(", ");
+export function SiteFrame({ x, at, site, lang, t, nav, apply, programmes, children, by }: { x: SiteSchool; at: SiteAt; site: Site; lang: string; t: T; nav: Nav; apply: string | null; programmes: string[]; children: ReactNode; by: string }) {
+  const { home } = at; const wa = site.whatsapp && whatsappLink(site.whatsapp, x.country); const social = (["facebook", "instagram", "youtube", "tiktok"] as const).filter((k) => site[k]); const place = [x.address, x.city, x.country].filter(Boolean).join(", ");
   const links = nav.map((n) => <a key={n.href} href={n.href}>{n.label}</a>); const enter = apply ? <a className="w-btn" href={apply}>{t("Apply now")}</a> : <a className="w-btn" href={`${home}#contact`}>{t("Contact us")}</a>;
   return <div className="w" style={siteColors(site.color)} id="top">
     <header className="w-top"><div className="w-in"><Link href={home} className="w-home"><Brand x={x} /></Link><nav aria-label={t("Menu")} className="w-nav">{links}</nav>{enter}<details className="w-menu"><summary aria-label={t("Menu")}><Menu size={24} /></summary><div>{links}<a href="/login">{t("Sign in")}</a></div></details></div></header>
@@ -36,7 +37,7 @@ export function SiteFrame({ x, site, lang, t, nav, apply, programmes, children, 
     <footer className="w-foot"><div className="w-in w-foot-in"><div><Brand x={x} />{site.intro && <p>{site.intro}</p>}{(social.length > 0 || wa) && <p className="w-social">{social.map((k) => <a key={k} href={site[k]} target="_blank" rel="noreferrer" aria-label={{ facebook: "Facebook", instagram: "Instagram", youtube: "YouTube", tiktok: "TikTok" }[k]}><Social kind={k} /></a>)}{wa && <a href={wa} target="_blank" rel="noreferrer" aria-label="WhatsApp"><Social kind="whatsapp" /></a>}</p>}</div>
       <div><h3>{t("Pages")}</h3>{links}<a href="/login">{t("Sign in")}</a></div>{programmes.length > 0 && <div><h3>{t("Programmes")}</h3>{programmes.slice(0, 6).map((p) => <a key={p} href={`${home}#programmes`}>{p}</a>)}</div>}
       <div className="w-reach"><h3>{t("Contact us")}</h3>{place && <p><MapPin size={17} aria-hidden /> <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${x.name}, ${place}`)}`} target="_blank" rel="noreferrer">{place}</a></p>}{x.phone && <p><Phone size={17} aria-hidden /> <a href={`tel:${x.phone.replace(/\s/g, "")}`}>{x.phone}</a></p>}<p><Mail size={17} aria-hidden /> <a href={`mailto:${x.email}`}>{x.email}</a></p>{site.hours && <p><Clock size={17} aria-hidden /> {site.hours}</p>}{x.website && /^https?:\/\//.test(x.website) && <p><a href={x.website} rel="noreferrer">{x.website.replace(/^https?:\/\//, "").replace(/\/$/, "")}</a></p>}</div></div>
-      <div className="w-end"><div className="w-in"><span>© {new Date().getFullYear()} {x.name}</span><span className="w-lang"><LangSelect value={lang} options={LANGS} label={t("Language")} /><a href="/">{t("Website by")} {by}</a></span></div></div></footer>
+      <div className="w-end"><div className="w-in"><span>© {new Date().getFullYear()} {x.name}</span><span className="w-lang"><LangSelect value={lang} options={LANGS} label={t("Language")} /><a href={at.main}>{t("Website by")} {by}</a></span></div></div></footer>
     {wa && <a className="w-wa" href={wa} target="_blank" rel="noreferrer" aria-label={t("Chat on WhatsApp")}><Social kind="whatsapp" /></a>}
   </div>;
 }

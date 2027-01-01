@@ -1,0 +1,55 @@
+/* A school's website on its own address. Needs fresh demo data and the app started with APP_URL=<url> DOMAIN_TEST_URL=http://127.0.0.1:54710
+   node tests/domain.mjs http://localhost:3231 [folder for pictures]   (greenhill.test and other.test are made up and stay inside this computer) */
+import http from "node:http";
+import { chromium } from "playwright-core";
+const [base, pics] = process.argv.slice(2); const port = new URL(base).port; let bad = 0;
+const ok = (n, y, more = "") => { if (!y) bad++; console.log(y ? "ok  " : "FAIL", n, y ? "" : String(more).slice(0, 400)); };
+// Stands in for the internet when the owner presses Check: passes the question to the app under the school's address, or answers as some other website
+let broken = false; const net = http.createServer((q, r) => { const [, host, ...rest] = q.url.split("/"); if (broken) { r.end("<h1>Parked</h1>"); return; } http.get({ host: "127.0.0.1", port, path: `/${rest.join("/")}`, headers: { host } }, (x) => { r.writeHead(x.statusCode, x.headers); x.pipe(r); }); }).listen(54710);
+const ask = (host, path, method = "GET") => new Promise((done, no) => http.request({ host: "127.0.0.1", port, path, method, headers: { host } }, (x) => { let b = ""; x.on("data", (d) => (b += d)); x.on("end", () => done({ status: x.statusCode, to: x.headers.location ?? "", body: b })); }).on("error", no).end());
+
+const b = await chromium.launch({ channel: "chrome", args: ["--host-resolver-rules=MAP *.test 127.0.0.1"] }); const own = `http://greenhill.test:${port}`;
+const page = async (o = {}) => { const p = await (await b.newContext({ viewport: { width: 1280, height: 900 }, ...o })).newPage(); p.setDefaultTimeout(30000); p.on("pageerror", (e) => ok("no page error", false, e.message)); return p; };
+const sign = async (login) => { const p = await page(); await p.goto(base + "/login"); await p.fill("[name=login]", login); await p.fill("[name=password]", "demo1234"); await p.click("form button.primary"); await p.waitForURL((u) => !u.pathname.startsWith("/login")); return p; };
+
+// Before it is connected, the address shows nothing of any school
+let r = await ask("greenhill.test", "/"); ok("an address of no school goes to the platform", r.status === 307 && r.to.startsWith(base), `${r.status} ${r.to}`);
+const owner = await sign("owner@demo.local"); await owner.goto(base + "/platform/schools"); await owner.getByRole("link", { name: "Greenhill Academy" }).first().click(); await owner.waitForURL(/schools\/[0-9a-f-]{36}/); const school = owner.url();
+const box = owner.locator("#domain"); const save = async (v) => { await box.locator("[name=domain]").fill(v); await box.getByRole("button", { name: "Save address" }).click(); await box.locator(".note").first().waitFor(); const t = await box.locator(".note").first().innerText(); return t; };
+ok("a wrong address is refused", /such as sunriseschool\.com/.test(await save("not an address"))); await owner.reload(); ok("the platform's own address is refused", /such as/.test(await save("x.vercel.app"))); await owner.reload();
+ok("the address is saved", /Address saved/.test(await save("https://www.Greenhill.test/"))); await owner.reload(); ok("it is kept plainly, with the steps to follow", await box.locator("[name=domain]").inputValue() === "greenhill.test" && /www\.greenhill\.test/.test(await box.innerText()) && /wasn't seen working/.test(await box.innerText()));
+const check = async () => { await box.getByRole("button", { name: /^Check/ }).click(); await box.locator(".note").first().waitFor(); const t = await box.locator(".note").first().innerText(); await owner.reload(); return t; };
+broken = true; ok("Check says when another website opens there", /another website/.test(await check()));
+const admin = await sign("admin@demo.local"); await admin.goto(base + "/app/website"); ok("the school is not told an address that doesn't work", !(await admin.innerText("main")).includes("greenhill.test"));
+broken = false; ok("Check says when it works", /It works/.test(await check())); ok("and the page shows it", /The website opens at greenhill\.test/.test(await box.innerText())); if (pics) await box.screenshot({ path: `${pics}/owner.png` });
+await admin.reload(); ok("the school sees its own address", (await admin.innerText("main")).includes("https://greenhill.test"));
+
+// News to read, then a visitor on the school's own address
+await admin.goto(base + "/app/notices/new"); await admin.fill("[name=title]", "Sports day on Friday"); await admin.fill("[name=body]", "Parents are welcome from 09:00."); await admin.selectOption("[name=audience]", "public"); await admin.locator("main form button.primary").click(); await admin.waitForURL((u) => !u.pathname.endsWith("/new"));
+const v = await page({ viewport: { width: 390, height: 844 }, userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36" });
+await v.goto(own + "/", { waitUntil: "networkidle" }); ok("the school's website opens at its own address", /Greenhill Academy/.test(await v.innerText("h1, .w-brand")) && v.url() === own + "/"); if (pics) await v.screenshot({ path: `${pics}/own-site.png` });
+ok("styles and pictures load there", await v.evaluate(() => getComputedStyle(document.querySelector(".w-top")).position !== "static" || document.styleSheets.length > 0) && !(await v.evaluate(() => [...document.images].some((i) => i.complete && !i.naturalWidth))));
+const links = await v.evaluate(() => [...document.querySelectorAll("a[href]")].map((a) => a.getAttribute("href"))); ok("no link shows the platform's way of naming the school", !links.some((h) => h.startsWith("/s/")), links.join(" ")); ok("the platform's own link leads to the platform", links.includes(base) || links.includes(base + "/"), links.join(" "));
+ok("search engines are told the school's address", await v.getAttribute("link[rel=canonical]", "href") === "https://greenhill.test/" || await v.getAttribute("link[rel=canonical]", "href") === "https://greenhill.test");
+await v.locator(".w-news a.w-more").first().click(); await v.waitForURL(/greenhill\.test:\d+\/news\/[0-9a-f-]{36}$/); ok("a news story opens", /Sports day on Friday/.test(await v.innerText("h1"))); await v.getByRole("link", { name: /← News/ }).click(); await v.waitForURL(own + "/news"); ok("and the list of news", /Sports day/.test(await v.innerText("main")));
+await v.locator(".w-menu summary").click(); await v.locator(".w-menu a", { hasText: "Contact us" }).click(); await v.waitForURL(/\/#contact$/); ok("the menu leads back to the front page", v.url() === own + "/#contact", v.url());
+await v.locator("#contact [name=name]").fill("Own Address Parent"); await v.locator("#contact [name=phone]").fill("0971234567"); await v.locator("#contact [name=message]").fill("Is there a place in Grade 1?"); await v.locator("#contact form button").last().click(); await v.locator("#contact .note").waitFor(); ok("a question can be sent from there", /Thank you/.test(await v.innerText("#contact .note")), await v.innerText("#contact .note"));
+await admin.goto(base + "/app/enquiries"); ok("and the school gets it", /Own Address Parent/.test(await admin.innerText("main")));
+await v.locator(".w-lang select").selectOption("fr"); await v.waitForFunction(() => /Accueil|Nouvelles|Actualités|Contactez/.test(document.body.innerText)); ok("the language can be changed there", true);
+await v.goto(own + "/login"); ok("signing in happens on the platform's address", v.url().startsWith(base + "/login"), v.url());
+
+// What the school's address must not show
+const same = (a, b) => { const [x, y] = [new URL(a), new URL(b)]; return x.origin + x.pathname === y.origin + y.pathname && JSON.stringify([...x.searchParams]) === JSON.stringify([...y.searchParams]); }; // a space may be written %20 or +
+for (const p of ["/app/students", "/app/students?page=2&q=a%20b", "/platform", "/signup", "/s/hilltop-school"]) { r = await ask("greenhill.test", p); ok(`${p} goes to the platform`, r.status === 307 && same(r.to, base + p), `${r.status} ${r.to}`); }
+r = await ask("greenhill.test", "/login", "POST"); ok("nothing can be posted to sign in there", r.status === 404, r.status); r = await ask("greenhill.test", "/nothing-here"); ok("an unknown page is not found", r.status === 404, r.status); r = await ask("www.greenhill.test", "/"); ok("it opens with www. too", r.status === 200 && r.body.includes("Greenhill Academy"), r.status);
+r = await ask(`localhost:${port}`, "/s/greenhill.test"); ok("the address typed after /s/ leads to the school's usual page", r.status === 307 && /\/s\/greenhill-academy$/.test(r.to) || r.body.includes("/s/greenhill-academy"), `${r.status} ${r.to}`);
+r = await ask(`localhost:${port}`, "/s/greenhill-academy"); ok("the usual address still works", r.status === 200 && r.body.includes("Greenhill Academy")); ok("and names the school's own address as the real one", /rel="canonical" href="https:\/\/greenhill\.test\/?"/.test(r.body)); r = await ask(`localhost:${port}`, "/"); ok("the platform's front page is unchanged", r.status === 200 && !r.body.includes("Greenhill Academy"), r.status);
+const list = async (host) => [...(await ask(host, "/sitemap.xml")).body.matchAll(/<loc>([^<]+)</g)].map((m) => m[1]); const mine = await list("greenhill.test"), all = await list(`localhost:${port}`);
+ok("its list for search engines has its own pages only", mine.includes("https://greenhill.test") && mine.some((u) => /^https:\/\/greenhill\.test\/news\//.test(u)) && mine.every((u) => u.startsWith("https://greenhill.test")), mine.join(" ")); ok("and the platform's list leaves them to it", all.length > 4 && all.every((u) => u.startsWith(base)) && !all.some((u) => u.includes("greenhill")), all.join(" "));
+r = await ask("greenhill.test", "/robots.txt"); ok("robots.txt there names its own list", r.status === 200 && r.body.includes("Sitemap: https://greenhill.test/sitemap.xml"), r.body); r = await ask("greenhill.test", "/fr"); ok("the platform's French home page isn't shown there", r.status === 404, r.status); r = await ask(`localhost:${port}`, "/fr"); ok("but still is on the platform", r.status === 200 && /<html lang="fr"/.test(r.body), r.status);
+await admin.goto(base + "/app/website-visitors?p=today"); ok("visits there are counted for the school", /Home page/.test(await admin.innerText("main")) && /A news story/.test(await admin.innerText("main")), await admin.innerText("main"));
+
+// Another school can't take it, and it can be taken away
+await owner.goto(base + "/platform/schools"); await owner.getByRole("link", { name: /Riverside/ }).first().click(); await owner.waitForURL((u) => /schools\/[0-9a-f-]{36}/.test(u.pathname) && u.href !== school); ok("another school can't take the address", /already uses this address/.test(await save("www.greenhill.test")));
+await owner.goto(school); ok("the address can be removed", /usual address only/.test(await save(""))); r = await ask("greenhill.test", "/"); ok("and then it shows no school", r.status === 307 && r.to.startsWith(base), r.status);
+await b.close(); net.close(); console.log(bad ? `${bad} failed` : "all passed"); process.exit(bad ? 1 : 0);

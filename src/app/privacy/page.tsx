@@ -6,7 +6,7 @@ import { pageFor } from "@/lib/seo";
 export const generateMetadata = async () => pageFor("/privacy", "Privacy policy", `What personal information ${(await getPlatform()).name} holds for schools, why, where it is kept and who can see it.`);
 export default async function Privacy() {
   const p = await getPlatform(); const n = p.name;
-  return <LegalPage name={n} title="Privacy policy" contact={p.supportEmail}>
+  return <LegalPage name={n} title="Privacy policy" contact={p.supportEmail} updated="31 December 2026">
     <p>{n} is a school management system that schools rent. This page explains what personal information it holds, why, where it is kept and who can see it. We wrote it for school leaders, staff, parents and students.</p>
 
     <h2>Who is responsible</h2>
@@ -35,6 +35,9 @@ export default async function Privacy() {
       <li>Schools never see each other's information.</li>
       <li>Our support staff, only when the school asks for help. A support visit lasts at most two hours, shows a banner on screen and is written in the school's activity log.</li>
       <li>The companies that run the system for us: Supabase (database and file storage, kept in Ireland, in the European Union) and Vercel (the servers that run the website). When someone pays online, the payment provider they choose, such as a mobile money service or a card payment company.</li>
+      <li>If the school uses the AI assistant and the AI tools for teachers: the company whose AI writes the answer, which is Anthropic, OpenAI or Groq, reached directly or through Vercel. It receives what the person typed and the school records needed for the answer. These can include names of students, parents and staff, classes, attendance, marks and fees. The system leaves out phone numbers, medical notes and what each person is paid, unless someone typed them into a question or a message. The AI shows a person only what they may already see in the system.</li>
+      <li>If the school sends text messages: Zambox, which delivers them. It receives the phone number and the message.</li>
+      <li>If the school uses the bus map: the services that draw the map, work out the road and look up places, such as Mapbox, Esri, OpenFreeMap, OpenStreetMap and Photon. They receive places, such as where the bus and the pick-up points are or the name of a place someone looks for, but not the names of people.</li>
       <li>News about a child is emailed to the parent or guardian on the child's record, through an email service such as Gmail or Resend. Every email has a link to stop them. We keep a list of sent emails for 90 days. Health details are never put in an email.</li>
       <li>If you turn on notifications for a phone or computer, they are delivered by the maker of your browser, such as Google, Apple or Mozilla. They are encrypted, so those companies can't read them. Signing out stops them.</li>
       <li>Authorities, only when the law requires it.</li>
@@ -45,7 +48,7 @@ export default async function Privacy() {
     <p>To remove it, open <b>My account</b> and choose <b>Disconnect</b>. To have your login and the details that came with it deleted, ask your school or write to us.</p>
 
     <h2>How it is protected</h2>
-    <p>Information travels over encrypted connections. Passwords are stored in a form that cannot be turned back into the password. Uploaded files are private: each time a file is opened, the system checks that the person may see it. The database can't be reached from the internet except through the system itself.</p>
+    <p>Information travels over encrypted connections. Passwords are stored in a form that cannot be turned back into the password. Uploaded files are private: each time a file is opened, the system checks that the person may see it. The database opens only with its own password, which only we hold. It is used by the system itself and by the program that makes our backup copies. Those copies are kept on our own computer, apart from the companies above.</p>
 
     <h2>How long it is kept</h2>
     <p>A school's information is kept while the school uses {n}. If the trial or subscription ends, the records are kept so the school can return to them. When a school asks us to delete its account, we delete everything that belongs to it, including uploaded files. Copies may remain in backups for a short time before they are overwritten.</p>

@@ -225,6 +225,13 @@
       "when": 1798895700000,
       "tag": "0032_bus_learn",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798895800000,
+      "tag": "0033_school_domain",
+      "breakpoints": true
     }
   ]
 }

@@ -3,12 +3,13 @@ import { Head } from "@/components/ui";
 import { requireSchool } from "@/lib/core";
 import { guard } from "@/lib/nav";
 import { OCCASIONS, POSTER_GROUPS, POSTER_LAYOUTS, POSTER_PALETTES, POSTER_SIZES, POSTER_TYPES } from "@/lib/posters";
+import { liveDomain } from "@/lib/site-data";
 import { siteUrl } from "@/lib/social";
 export const metadata = { title: "Social media posters" };
 
 export default async function Posters() {
   const ctx = await requireSchool(guard("posters")); const { t, school: x } = ctx;
-  const site = x.website?.trim() || `${await siteUrl()}/s/${x.slug}`; const web = site.replace(/^https?:\/\//, "").replace(/\/+$/, "");
+  const site = x.website?.trim() || liveDomain(x) || `${await siteUrl()}/s/${x.slug}`; const web = site.replace(/^https?:\/\//, "").replace(/\/+$/, "");
   const contact = [x.phone, x.email, web].filter(Boolean).join("  ·  ");
   const tr = (o: Record<string, { label: string }>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, t(v.label)]));
   return <><Head title={t("Social media posters")} />

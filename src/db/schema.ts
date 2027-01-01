@@ -55,6 +55,8 @@ export const schools = pgTable("schools", {
   motto: text("motto"),
   about: text("about"),
   website: text("website"),
+  domain: text("domain").unique(), // the school's own address for its website, without "www.": lib/domain.ts
+  domainOkAt: timestamp("domain_ok_at", { withTimezone: true }), // when the website was last seen answering there
   logoId: uuid("logo_id"),
   currency: text("currency").notNull().default("USD"),
   timezone: text("timezone").notNull().default("UTC"),

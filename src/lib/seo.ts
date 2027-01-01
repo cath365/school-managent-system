@@ -1,5 +1,7 @@
 import { headers } from "next/headers";
+import { unstable_rethrow } from "next/navigation";
 import type { Metadata } from "next";
+import { ownHost } from "./domain";
 import type { Lang } from "./i18n";
 
 /* What search engines (Google, Bing and the others) are told: the site's one true address, which pages there are (app/sitemap.ts), which ones are nobody's
@@ -9,6 +11,10 @@ import type { Lang } from "./i18n";
 export async function webAddress() {
   const env = process.env.APP_URL?.trim(); if (env) return env.replace(/\/+$/, "");
   const h = await headers(); return `${(h.get("x-forwarded-proto") ?? "http").split(",")[0]}://${h.get("x-forwarded-host") ?? h.get("host") ?? "localhost"}`;
+}
+/** The school's own address this was asked at, or null on the platform's: lib/domain.ts */
+export async function schoolHost() {
+  try { return ownHost((await headers()).get("host"), process.env.APP_URL); } catch (e) { unstable_rethrow(e); return null; } // asked by nobody: the tests
 }
 /** The home page in each language has an address of its own, or a search engine would only ever see the English one. proxy.ts */
 export const HOME: Record<Lang, string> = { en: "/", fr: "/fr", sw: "/sw" };
