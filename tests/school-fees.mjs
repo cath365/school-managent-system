@@ -11,9 +11,10 @@ const go = (p, x) => p.goto(base + x, { waitUntil: "networkidle" }); const text 
 const note = async (p, x) => { const n = p.locator(`${x} .note.good, ${x} .note.bad`).last(); await n.waitFor(); return n.innerText(); };
 const shot = async (p, name) => { const wide = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth); ok(`${name} fits the screen`, wide <= 1, wide); if (pics) await p.screenshot({ path: `${pics}/${name}.png`, fullPage: true }); };
 const schools = async () => (await fetch(`${stub}/__schools`)).json();
-/** Bila decides something and sends its notice. */
+/** Bila decides something and sends its notice. The app answers first and asks Bila about the school just after, so wait until the school's page shows it. */
 const bilaSays = async (status, needs = "") => { await fetch(`${stub}/__school/${status}?needs=${needs}`, { method: "POST" }); const all = await schools();
-  for (const m of all) ok(`Bila's notice "${status}" is taken`, (await fetch(`${base}/momo/bila`, { method: "POST", headers: { "Content-Type": "application/json", "X-Bila-Event": `merchant.${status}` }, body: JSON.stringify({ id: m.id, reference: m.reference, status }) })).status === 200); };
+  for (const m of all) ok(`Bila's notice "${status}" is taken`, (await fetch(`${base}/momo/bila`, { method: "POST", headers: { "Content-Type": "application/json", "X-Bila-Event": `merchant.${status}` }, body: JSON.stringify({ id: m.id, reference: m.reference, status }) })).status === 200);
+  let shown = null; for (let i = 0; i < 20 && shown !== status; i++) { if (i) await admin.waitForTimeout(500); await go(admin, "/app/mobile-money"); shown = await admin.locator("#bila-stage").getAttribute("data-stage"); } ok(`and the school's page shows "${status}"`, shown === status, shown); };
 
 const [owner, admin, acc, parent] = [await person("owner@demo.local"), await person("admin@demo.local", 390), await person("accountant@demo.local"), await person("parent@demo.local", 390)];
 const keys = async (live, platforms) => { await go(owner, "/platform/settings"); const d = owner.locator("#pay-bila details"); if (!(await d.evaluate((x) => x.open))) await owner.locator("#pay-bila summary").click();
@@ -44,11 +45,12 @@ await bilaSays("pending"); await go(admin, "/app/mobile-money"); ok("the school 
 await admin.getByRole("button", { name: "See the school's money at Bila" }).click(); await admin.waitForURL(/usebila\.com\/money/); ok("and can open its money at Bila", true);
 
 // A parent pays.
+const newest = async () => parent.locator("section:has(h2:text-is('Online payments')) tbody tr").first().innerText(); const receipts = () => parent.locator("section:has(h2:text-is('Payments')) tbody a[href^='/app/receipts/']").count();
 const pay = async (phone, amount) => { const h = await offered(); ok("the invoice offers mobile money", !!h); if (!h) return ""; await form.locator("[name=phone]").fill(phone); await form.locator("[name=amount]").fill(String(amount)); await form.getByRole("button", { name: "Send the request to the phone" }).click(); await parent.locator(".note.good, .note.bad").first().waitFor(); const said = await parent.locator(".note.good, .note.bad").first().innerText();
-  for (let i = 0; i < 20; i++) { await go(parent, h); if (!/Waiting for the payer/.test(await text(parent))) break; await parent.waitForTimeout(1500); } return said; };
+  await go(parent, h); for (let i = 0; i < 40 && /Waiting/.test(await newest()); i++) await parent.waitForTimeout(1000); return said; }; // the page asks by itself every few seconds: not opened again meanwhile, or it would start over
 const seen = async () => (await (await fetch(`${stub}/__seen`)).json());
-n = await pay("0961111111", 50); ok("the request is sent", /Request sent/.test(n), n); let last = (await seen()).at(-1); ok("it names the school, so the money is the school's", last.who === m.id && last.amount === 50 && /^Greenhill School /.test(last.narration), JSON.stringify(last)); ok("the parent gets a receipt by itself", /RCT-/.test(await text(parent)), (await text(parent)).slice(0, 900)); await shot(parent, "fees-4-parent");
-n = await pay("0962222222", 20); ok("a payment that fails says why", /not enough money|Did not go through/i.test(await text(parent)), n);
+await offered(); const had = await receipts(); n = await pay("0961111111", 50); ok("the request is sent", /Request sent/.test(n), n); let last = (await seen()).at(-1); ok("it names the school, so the money is the school's", last.who === m.id && last.amount === 50 && /^Greenhill School /.test(last.narration), JSON.stringify(last)); ok("the parent gets a receipt by itself", (await receipts()) === had + 1 && /ZMW 50/.test(await newest()) && /Paid/.test(await newest()), await newest()); await shot(parent, "fees-4-parent");
+n = await pay("0962222222", 20); ok("a payment that fails says why, and makes no receipt", /Did not go through/.test(await newest()) && /not enough money/.test(await newest()) && (await receipts()) === had + 1, `${n} ${await newest()}`);
 
 // With real keys, the school sets up again: nothing of the test side is used.
 n = await keys(true, true); ok("the owner's live keys are saved", /^Saved/.test(n) && !/can't/.test(n), n); ok("parents can't pay before the school is ready for real", (await offered()) === null);

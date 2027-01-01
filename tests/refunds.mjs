@@ -1,6 +1,6 @@
 /* Refunds and payment checks in the browser: the administrator refunds part of a payment and cancels it, the receipt and lists show it,
    the school and the owner run payment checks, and nobody else can open them.
-   Run it after tests/lenco.mjs, so there are online payments: node tests/refunds.mjs http://localhost:3230 [folder for pictures] */
+   Run it after tests/school-fees.mjs, so there are online payments: node tests/refunds.mjs http://localhost:3230 [folder for pictures] */
 import { chromium } from "playwright-core";
 const [base, pics] = process.argv.slice(2); const b = await chromium.launch({ channel: "chrome" }); let bad = 0;
 const ok = (n, y, more = "") => { if (!y) bad++; console.log(y ? "ok  " : "FAIL", n, y ? "" : String(more).slice(0, 400)); };

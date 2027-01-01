@@ -36,7 +36,7 @@ export default async function Revenue({ searchParams }: { searchParams: Promise<
         <a href={out("overview")} download>Platform revenue, {GROUPS[f.group].toLowerCase()} (CSV)</a><a href={out("schools")} download>Revenue by school (CSV)</a>
         <a href={out("transactions")} download>{onlySchool ? `${onlySchool.name}: payments` : "Payments"} (CSV)</a><a href={out("monthly")} download>Monthly commission report (CSV)</a></div></details>
     </Head>
-    <p className="muted">Parents pay fees straight into each school&apos;s own account. <b>Payment volume</b> is that school money: it is shown so you can see what your commission was earned on, and it is never your revenue. <b>Commission</b> is what schools owe you, as each payment&apos;s record says, under the agreement in force that day. Days are the school&apos;s day of payment; today in Zambia is {fmtDay(now)}.</p>
+    <p className="muted">Parents pay fees straight into each school&apos;s own account. <b>Payment volume</b> is that school money: it is shown so you can see what your commission was earned on, and it is never your revenue. <b>Commission</b> is what you earn on it, as each payment&apos;s record says, under the agreement in force that day. Days are the school&apos;s day of payment; today in Zambia is {fmtDay(now)}.</p>
 
     {money.length > 1 && <nav className="tabs" aria-label="Currency">{money.map((c) => <Link key={c} href={`/platform/revenue${filterQuery({ ...f, currency: c, page: 1, spage: 1 })}`} aria-current={c === f.currency ? "page" : undefined}>{c}</Link>)}</nav>}
     <section className="card stack-s" aria-label="Filters">

@@ -1,5 +1,5 @@
 /* Monthly statements in the browser: the owner makes them, the school sees and pays them (reported, then by phone in practice mode), the owner confirms,
-   and nobody else can open them. Run tests/lenco.mjs first, move its payments back a month (they must be in an ended month), then:
+   and nobody else can open them. Run tests/school-fees.mjs first, move its real payment back a month, as if Bila kept no commission on it (they must be in an ended month), then:
    node tests/statements.mjs http://localhost:3230 [folder for pictures] */
 import { chromium } from "playwright-core";
 const [base, pics] = process.argv.slice(2); const b = await chromium.launch({ channel: "chrome" }); let bad = 0;
@@ -34,9 +34,9 @@ await assertCancelRefused();
 
 // The rest by phone, in the owner's practice mode.
 await go(own, "/platform/settings"); if (!(await own.locator("#practice").isChecked())) { await own.check("#practice"); await own.locator("button", { hasText: "Save practice mode" }).click(); await own.waitForTimeout(1500); }
-await go(ad, `/app/statements/${id}`); ok("the school can pay the rest by phone", await ad.locator("#pay form [name=phone]").count() === 1);
-await ad.fill("#pay [name=phone]", "0971234567"); await ad.click("#pay form button"); const req = await ad.locator("#pay").getByText(/Practice request made|A payment request is waiting/).first().waitFor({ timeout: 20000 }).then(() => true, () => false); ok("the request is made", req, await ad.locator("#pay").innerText());
-await go(ad, `/app/statements/${id}`); await ad.locator("button", { hasText: /^Pay$/ }).click();
+await go(ad, `/app/statements/${id}`); const payBtn = ad.locator("#pay .pay-items button"), win = ad.locator("#pay dialog.pay-window"); ok("the school can pay the rest by phone", await payBtn.count() === 1 && num(await payBtn.innerText()) === Math.round(total * 100 - part * 100) / 100, await ad.locator("#pay").innerText());
+await payBtn.click(); await win.locator("#pay-phone").fill("0971234567"); await win.getByRole("button", { name: /^Pay ZMW/ }).click(); const req = await win.getByText("Check your phone").waitFor().then(() => true, () => false); ok("the request is made", req, await ad.locator("#pay").innerText()); // the payment window: price, number, PIN on the phone
+await win.getByRole("button", { name: "Pay", exact: true }).click();
 ok("once the phone pays, the statement is paid", await until(ad, `/app/statements/${id}`, async () => /Paid online/.test(await text(ad)) && (await ad.locator(".paper .badge").first().innerText()) === "Paid"), await text(ad));
 await go(ad, "/app/statements"); ok("nothing left to pay", !(await text(ad)).includes("Left to pay\n") || /Paid/.test(await text(ad)));
 await go(own, "/platform/revenue"); const settled = num(await own.locator(`.tile:has(span:text-is("Settled")) b`).innerText()); ok("the revenue page shows it settled", settled > 0, settled);

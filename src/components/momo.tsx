@@ -25,13 +25,13 @@ export function BusinessName({ account, suggest, action, t }: { account: Account
 }
 
 /** Where the school's fees are paid: its own balance at Bila. First the school's details, then a button to Bila's own pages, then the school's money. */
-export function FeeBalance({ merchant, school, percent, platform, fresh, join, open, t }: { merchant: Merchant | null; school: { name: string; phone: string | null; address: string | null; city: string | null }; percent: number; platform: string; fresh: boolean; join: Action; open: Action; t: T }) {
+export function FeeBalance({ merchant, school, percent, platform, fresh, join, open, t }: { merchant: Merchant | null; school: { address: string | null; city: string | null }; percent: number; platform: string; fresh: boolean; join: Action; open: Action; t: T }) {
   const go = (page: "visit" | "money", label: string, primary = true) => <ActionForm action={open}><input type="hidden" name="page" value={page} /><div><Submit className={primary ? "btn primary" : "btn"}>{label}</Submit></div></ActionForm>;
   const share = (n: number) => (n > 0 ? t("From each payment, {name} keeps {n}%. The rest is the school's.").replace("{name}", platform).replace("{n}", String(n)) : t("The whole payment goes to the school's balance."));
   if (!merchant) return <ActionForm action={join}><p className="muted small">{t("What parents pay goes straight to the school's own balance at Bila, and Bila pays it into the school's mobile money or bank account. Give these details, then the owner finishes on Bila's page with an ID and the school's papers. Bila checks them before parents can pay.")}</p><p className="small" id="share">{share(percent)} {t("Bila's small fee is added for the parent.")}</p>
     <div className="fields"><Select label={t("The school is")} name="type" options={{ business: t("Registered with PACRA"), individual: t("Not registered") }} defaultValue="business" />
       <Input label={t("Registered name, or the owner's full name")} name="legalName" required maxLength={120} hint={t("As on the PACRA certificate. If the school isn't registered: the name on the owner's NRC.")} />
-      <Input label={t("The owner's mobile number")} name="ownerPhone" type="tel" required defaultValue={school.phone ?? ""} autoComplete="tel" />
+      <Input label={t("The owner's mobile number")} name="ownerPhone" type="tel" required autoComplete="off" />
       <Input label={t("TPIN")} name="tpin" inputMode="numeric" maxLength={12} hint={t("10 digits. Only for a registered school.")} /><Input label={t("PACRA number")} name="companyNumber" maxLength={30} hint={t("Only for a registered school.")} />
       <Input label={t("Street or plot")} name="line" required maxLength={160} defaultValue={school.address ?? ""} /><Input label={t("Town")} name="town" required maxLength={60} defaultValue={school.city ?? ""} />
       <Select label={t("Province")} name="province" required blank={t("Choose")} options={Object.fromEntries(PROVINCES.map((p) => [p, p]))} /></div>

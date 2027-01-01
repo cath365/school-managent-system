@@ -1,4 +1,4 @@
-/* The owner's commission agreements and records, and kinds of charge on invoices. Run it after tests/lenco.mjs, so there are online payments:
+/* The owner's commission agreements and records, and kinds of charge on invoices. Run it after tests/school-fees.mjs, so there are online payments:
    node tests/commission.mjs http://localhost:3230 */
 import { chromium } from "playwright-core";
 const [base] = process.argv.slice(2); const b = await chromium.launch({ channel: "chrome" }); let bad = 0;
@@ -6,12 +6,12 @@ const ok = (n, y, more = "") => { if (!y) bad++; console.log(y ? "ok  " : "FAIL"
 const login = async (who) => { const p = await (await b.newContext({ viewport: { width: 1280, height: 900 } })).newPage(); p.setDefaultTimeout(60000); p.on("pageerror", (e) => ok("no page error", false, e.message)); p.on("dialog", (d) => d.accept()); await p.goto(base + "/login"); await p.fill("[name=login]", who); await p.fill("[name=password]", "demo1234"); await p.click("form button.primary"); await p.waitForURL(/\/(app|platform)/); return p; };
 const text = (p) => p.locator("main").innerText();
 
-// The owner sees the agreement for every school, carried over from the 1%, and the payments Lenco made in its sandbox, owing nothing.
+// The owner sees the agreement for every school, carried over from the 1%, and the test payments made with Bila, owing nothing.
 const own = await login("owner@demo.local"); const go = (x) => own.goto(base + x, { waitUntil: "networkidle" });
 await go("/platform/commission"); let t = await text(own);
 ok("the menu leads to Commission", await own.locator("nav a[href='/platform/commission']").count() === 1);
 ok("the agreement for every school is 1%", /Every other school/.test(t) && /1%/.test(t), t.slice(0, 400));
-ok("online payments have records, with Lenco and its fee", /Lenco/.test(t) && /paid by the payer/.test(t), t.slice(0, 600));
+ok("online payments have records, with Bila and its fee", /Bila/.test(t) && /paid by the payer/.test(t), t.slice(0, 600));
 ok("sandbox payments owe nothing", /Test, not owed/.test(t));
 
 // A school of its own: 2% plus K1 a payment, at least K3, on school fees and exams only.
