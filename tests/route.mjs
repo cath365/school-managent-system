@@ -37,7 +37,7 @@ const over = await driver.evaluate(() => document.documentElement.scrollWidth - 
 
 // ---- The voice: the stop, the reason, each turn, and a new way when the bus leaves the way
 const said = () => driver.evaluate(() => window.__said); const heard = async (re, ms = 12000) => { for (let i = 0; i < ms / 300; i++) { if ((await said()).some((x) => re.test(x))) return true; await sleep(300); } return false; };
-ok("the voice begins by itself: the next stop, the road and why", await heard(/^Next stop: \w+ \w+\. Take Kamloops Road\. It is \d+ minutes? faster than Great East Road\.|^Next stop: \w+ \w+\. Take Kamloops Road\. It takes about the same time/), JSON.stringify(await said()));
+ok("the voice begins by itself: the next stop with the name of its place, the road and why", await heard(/^Next stop: \w+ \w+, Market\. Take Kamloops Road\. (It is \d+ minutes? faster than Great East Road\.|It takes about the same time)/), JSON.stringify(await said()));
 ok("choosing the other way, it says that", await heard(/^Take Great East Road\./), JSON.stringify(await said())); ok("the arrow shows the turn and how far", /\d+(\.\d)? k?m\s*Turn right onto Church Road/.test(await driver.innerText("#bus-guide")), await driver.innerText("#bus-guide"));
 const at = async (i, off = 0) => { const [la, lo] = ways[1].line[i]; await driver.context().setGeolocation({ latitude: la + off, longitude: lo + off, accuracy: 8 }); await sleep(900); };
 await at(2); await at(5); await at(8); ok("400 metres before the turn it says so", await heard(/^In 400 meters, Turn right onto Church Road\.$/), JSON.stringify(await said())); await at(9); await at(10); ok("and at the turn", await heard(/^Turn right onto Church Road\.$/), JSON.stringify(await said()));
@@ -47,8 +47,8 @@ const n0 = (await said()).length; await driver.locator("#bus-voice").click(); aw
 await driver.context().setGeolocation(START); await sleep(1500);
 
 // ---- The bus drives: it turns and glides, and is the same bus
-await m.locator(".bm-bus").evaluate((x) => { x.dataset.same = "1"; }); await driver.context().setGeolocation({ ...START, longitude: START.longitude + 0.002 }); await sleep(1500);
-const turn = await m.locator(".bm-turn").evaluate((x) => x.style.transform); const deg = ((Number(turn.match(/-?\d+/)?.[0]) % 360) + 360) % 360; ok("driving east, the bus faces east", deg === 90, turn); ok("the same bus moved", await m.locator(".bm-bus[data-same]").count() === 1);
+await m.locator(".bm-bus").evaluate((x) => { x.dataset.same = "1"; }); await driver.context().setGeolocation({ ...START, longitude: START.longitude + 0.002 }); await sleep(3500); // it turns while it drives, for 2.5 seconds at most
+const turn = await m.locator(".bm-turn").evaluate((x) => x.style.transform); const deg = ((Number(turn.match(/-?[\d.]+/)?.[0]) % 360) + 360) % 360; ok("driving east, the bus faces east", Math.abs(deg - 90) <= 3, turn); ok("the same bus moved", await m.locator(".bm-bus[data-same]").count() === 1);
 await go(parent, "/app/bus"); ok("the parent sees the way, the traffic and the bus", await parent.locator("#bus-watch path.bm-jam3").count() > 0 && await parent.locator("#bus-watch .bm-bus svg").count() === 1 && /Standing still/.test(await parent.innerText("#bus-watch"))); await shot(parent, "parent");
 
 // ---- The same in 3D: the next turn on a card and on the map, and the other way with its time

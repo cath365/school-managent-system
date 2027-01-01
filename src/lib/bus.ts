@@ -10,6 +10,7 @@ export const busKind = (x: unknown): BusKind => (x === "dropoff" ? "dropoff" : "
 /** Who may share where the bus is, and who watches every bus of the school. Families watch only their children's buses. */
 export const DRIVE_ROLES = ["driver", "admin", "receptionist"];
 export const WATCH_ALL_ROLES = ["admin", "receptionist", "proprietor"];
+export const FIND_ROLES = [...new Set([...DRIVE_ROLES, ...WATCH_ALL_ROLES, "parent"])]; // who may look for a place by its name: everyone who may put one on a map
 
 export const NEAR_METRES = 1000; // "the bus is near" this far from the pick-up point, as the crow flies
 export const ROAD = 1.3; // roads are longer than a straight line
@@ -54,9 +55,12 @@ export function bearing(a: Point, b: Point) {
   const y = Math.sin(rad(b.lng - a.lng)) * Math.cos(rad(b.lat)), x = Math.cos(rad(a.lat)) * Math.sin(rad(b.lat)) - Math.sin(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.cos(rad(b.lng - a.lng));
   return (Math.round((Math.atan2(y, x) * 180) / Math.PI) + 360) % 360;
 }
+/** Does it stand? undefined: nobody says how fast it is. */
+export const stands = (speed: number | null | undefined) => (typeof speed === "number" ? speed < 0.8 : undefined);
 /** Which way the bus faces: from where it was before to where it is, else along the way it will go. */
 export function facing(trail: [number, number][], line: [number, number][] = []) {
-  const [a, b] = trail.length > 1 ? trail.slice(-2) : line; return a && b ? bearing({ lat: a[0], lng: a[1] }, { lat: b[0], lng: b[1] }) : 0;
+  let i = trail.length - 2; const end = trail.at(-1); while (i > 0 && metres({ lat: trail[i][0], lng: trail[i][1] }, { lat: end![0], lng: end![1] }) < 20) i--; // two places too close together say little
+  const [a, b] = trail.length > 1 ? [trail[i], end!] : line; return a && b ? bearing({ lat: a[0], lng: a[1] }, { lat: b[0], lng: b[1] }) : 0;
 }
 /** The part of a line from the point nearest to `p` on: the way after the next stop. */
 export function lineAfter(line: [number, number][], p: Point): number {
@@ -71,9 +75,9 @@ export const minutesAway = (m: number, speed?: number | null) => Math.max(1, Mat
 /** A real place: numbers in range, and not the 0,0 that broken phones send. */
 export const isPoint = (lat: unknown, lng: unknown): boolean =>
   typeof lat === "number" && typeof lng === "number" && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(Math.abs(lat) < 1e-6 && Math.abs(lng) < 1e-6);
-/** The way the bus went: a new point only when it moved, the last TRAIL_MAX kept. */
-export function addToTrail(trail: [number, number][], p: Point): [number, number][] {
-  const last = trail.at(-1); if (last && metres({ lat: last[0], lng: last[1] }, p) < 15) return trail;
+/** The way the bus went: a new point only when it moved, further than its place can be wrong, the last TRAIL_MAX kept. */
+export function addToTrail(trail: [number, number][], p: Point & { accuracy?: number | null; speed?: number | null }): [number, number][] {
+  const last = trail.at(-1); if (last && metres({ lat: last[0], lng: last[1] }, p) < Math.max(stands(p.speed) ? 30 : 15, Math.min(60, p.accuracy ?? 0))) return trail;
   return [...trail, [Math.round(p.lat * 1e6) / 1e6, Math.round(p.lng * 1e6) / 1e6] as [number, number]].slice(-TRAIL_MAX);
 }
 /** The pick-up points the bus has just come near, whose family wasn't told on this trip. */
@@ -89,7 +93,7 @@ export const kindAt = (hour: number): BusKind => (hour < 12 ? "pickup" : "dropof
 export const guideWords = (t: (x: string) => string) => ({
   takeRoad: t("Take {road}."), takeThis: t("Take this way."), theOther: t("the other way"), faster: t("It is {n} minutes faster than {other}."), slower: t("It is {n} minutes slower than {other}."), sameTime: t("It takes about the same time as {other}."),
   otherSlow: t("Traffic makes {other} {n} minutes slower than usual."), addsTime: t("Traffic adds about {n} minutes on this way."), newWay: t("New way."), betterWay: t("The traffic has changed."), voiceOn: t("The voice is on."), metres: t("meters"), kilometres: t("kilometers"),
-  fasterNow: t("There is a faster way now."), nextStop: t("Next stop: {name}."), nowSchool: t("Every child is on the bus. Now to the school."), nowHome: t("Every child is done. Now drive home."),
+  fasterNow: t("There is a faster way now."), nextStop: t("Next stop: {name}."), nextStopAt: t("Next stop: {name}, {place}."), nowSchool: t("Every child is on the bus. Now to the school."), nowHome: t("Every child is done. Now drive home."), goingTo: t("To {name}."), arrived: t("You have arrived at {name}."),
   yourBus: t("Your bus took this road on {k} of its last trips, usually in {n} minutes."), slowAhead: t("Often slow ahead at this time: about {n} minutes."),
 });
 /** The words the bus screens show, in the reader's language. */
@@ -109,6 +113,11 @@ export const busWords = (t: (x: string) => string) => ({
   traffic0: t("Light traffic"), traffic1: t("Some traffic"), traffic2: t("Heavy traffic"), slow: t("Slow"), heavy: t("Heavy"), standing: t("Standing still"), 
   noRoads: t("The way is shown as straight lines, without roads or traffic. Open the next stop in Google Maps to be guided."), gmaps: t("Guide me in Google Maps"), gmapsHint: t("While Google Maps is on the screen, parents may stop seeing the bus move, unless the bus has a GPS tracker. Come back to this page at the stop."),
   stopDone: t("Done, next stop"), stopUndo: t("Not done yet"), done: t("Done"), again: t("Find the best order again"), signs: t("Road signs and the police always come before the map. Look at the phone only when the bus is standing."), passed: t("The bus has been at this stop."),
+  // Places by name, and Find the way (lib/places.ts, components/place-search.tsx, bus-go.tsx)
+  goNext: t("Go here next"), putOnWay: t("Put on the way"), noPlaceYet: t("Not on the map yet, so the way leaves them out:"), putThem: t("Put them on the map"),
+  typePlace: t("Type a place, school or area"), findPlace: t("Find a place by its name"), clear: t("Clear"), searching: t("Searching…"), noPlace: t("No place with this name is on the map. Try another spelling or a place near it, or tap the place on the map."), searchOff: t("The search doesn't answer. Check the internet connection."), showWay: t("Show the way"),
+  k_area: t("Area"), k_town: t("Town"), k_village: t("Village"), k_school: t("School"), k_clinic: t("Clinic or hospital"), k_market: t("Market or shop"), k_bus: t("Bus stop"), k_fuel: t("Filling station"), k_police: t("Police"), k_church: t("Place of worship"), k_hotel: t("Hotel or lodge"), k_other: "",
+  from: t("From"), whereTo: t("Where to?"), myPlace: t("Where I am now"), swap: t("Swap the two places"), onMap: t("Place on the map"), notListed: t("Not in the list? Press Map, then tap the place."), startWay: t("Start"), stopWay: t("Stop"), bestWay: t("Best way to {name}"), arrive: t("You arrive at about {time}."), guideFromHere: t("The voice guides you from where you are. Start from here?"), fromHere: t("Start from where I am"), going: t("On the way to {name}"), there: t("You have arrived."), noWay: t("No road was found, or the road service doesn't answer. This is only a straight line, and the minutes are a guess."), needPlace: t("The phone doesn't say where it is yet. Allow location for this site, or type where you start in the first box."),
   tap: t("Tap the map where the bus picks the child up, or use where this phone is now."), useHere: t("Use where I am now"), save: t("Save the pick-up point"), remove: t("Remove"), removeSure: t("Remove this pick-up point?"),
   ownRoad: t("The road your bus uses"), slowIn: t("Often slow at this time: in {km}, about {n} minutes longer."), learnedNone: t("The app learns from every trip: how long each part really takes, and the roads you use."), learnedFew: t("Learned from {k} trips so far. After about 5 the minutes are your bus's own."), learned: t("The minutes come from your bus's last trips on this route."), slowPlaces: t("Places that are often slow at this time: {k}, about {n} minutes in all."),
 });

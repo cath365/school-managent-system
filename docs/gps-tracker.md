@@ -75,11 +75,34 @@ Google's own routes can't be drawn on these maps: its terms allow them only on a
 
 Test: `node tests/routing-stub.mjs 54511 ways`, then start the app with `MAPBOX_TOKEN=test MAPBOX_TEST_URL=http://127.0.0.1:54511` on fresh demo data, and run `node tests/route.mjs <url>`.
 
+### Find the way, and places by their name
+
+**Transport → Find the way** (administrator, front office, proprietor, driver) takes a place typed by its name, or two ("Mtendere East to Helen Kaunda"), and shows up to three roads with their minutes, the names on the map, and the voice that guides there. It is not a trip: no position is sent, nothing is saved, and parents see nothing of it. Each look at the roads, and every 2 minutes on the way, is one question to the road service above.
+
+The same box finds the place where a trip starts, a pick-up point and the school. Zambia's places (about 8,700 areas, towns, villages, schools, clinics, markets, shops and bus stops) are in the app itself, `data/places-zm.tsv`, from OpenStreetMap; other spellings are forgiven. For newer places run `node scripts/places.mjs` once in a while and look at what changed. When the list has fewer than four, for the names of streets, and for schools in other countries, the app asks Photon (photon.komoot.io: OpenStreetMap, free, no key, for fair use): only the words typed and the place to look near, to about 10 km. `PLACES_URL` names your own Photon server instead, or `off`.
+
+A place that OpenStreetMap doesn't know can't be found by its name; anyone can add it at openstreetmap.org.
+
+Test: start the app as above with `PLACES_URL=off` too, on fresh demo data, and run `node tests/places.mjs <url>`.
+
+### Every route by the names of its places
+
+A trip goes by the name of each child's pick-up point: the words the school wrote for the child, or else the nearest known place ("near Victoria Hospital"). The name stands on the map beside the number, on the next stop's card, in the list of children, in the voice ("Next stop: Amina Njoroge, Mtendere East Market.") and on the page of the child's own family. When stops lie close together, a name with no free room on the map is left out until you come closer; its number stays.
+
+A name alone can't be driven to: the place must also be on the map, or the way leaves the child out. So:
+
+- **Transport → Pick-up points** shows for each route how many children have a place ("North road · 2/3"), and lists under **Found by their names** where a written name may be. Tick the right ones and press **Save the ticked places**. Nothing is saved without that press, and a guess that isn't sure is not ticked: a wrong place sends the bus, and the text to the family, to the wrong street.
+- The driver's page names the children the way leaves out. During a trip, type the place beside the child's name and press **Put on the way**. **Go here next** changes which child is next.
+
+These guesses use only the list inside the app: no child's place is sent to a search service.
+
 ## The 3D map
 
 **Where is the bus** and the driver's page open in 3D: the camera drives behind the bus, over wide roads with lane lines, houses, trees and flyovers, with the way in blue. The driver sees the next turn on a card and on the map, and when the bus gets to the stop; a parent sees how many minutes the bus is from the child's pick-up point. **Show the whole way** looks at everything from above, **Follow the bus** goes back, and the button in the corner makes the map as big as the screen. **Map** gives the flat map, and each phone remembers the choice.
 
 The streets, houses and flyovers are OpenStreetMap's, through OpenFreeMap: free, without a key. Two things are drawn for the look only: the trees, and the lane lines, because the map doesn't say how many lanes a road has. A place OpenStreetMap doesn't know well looks empty: anyone can add its streets and houses at openstreetmap.org. A phone that can't draw 3D, or gets no answer from the street map, shows the flat map by itself; a slow phone gets a softer picture with fewer trees, and a very slow one the flat map until the page is opened again. The first look uses about 0.3 MB of mobile data, and each kilometre through a town about 0.2 MB more; the phone keeps those streets, so the same way the next day uses hardly any.
+
+On both maps the bus drives along its road between two positions, turns at the corners with its nose first, and stands still when it stands, though a phone's place then jumps about: the rules are in `src/lib/bus-move.ts`, and `node tests/move.mjs <url>` measures them in a browser, on fresh demo data.
 
 The code: `src/components/bus-map-3d.tsx` (the map and its camera), `src/components/bus-3d-scene.ts` (trees, flyovers, the bus) and `src/lib/map3d.ts` (colours, road widths and rules).
 

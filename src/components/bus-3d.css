@@ -14,6 +14,7 @@
 .b3-tag i { display: grid; place-items: center; min-width: 24px; height: 24px; border-radius: 7px; color: #fff; background: #667085; font-style: normal; font-size: 13px; font-weight: 700; }
 .b3-off { visibility: hidden; }
 .b3-way { z-index: 1; padding: 4px 10px; background: #475467; color: #fff; font-weight: 700; cursor: pointer; }
+.b3-goal { z-index: 2; padding: 7px 12px 7px 8px; background: #c42a17; color: #fff; font-size: 14.5px; font-weight: 700; } .b3-goal i { background: rgb(255 255 255 / .2); }
 .b3-spot i { background: #dc4a39; } .b3-school i { background: #5b3cc4; } .b3-start i { background: #1d2939; } .b3-stop i { background: #2f6fed; border-radius: 50%; }
 .b3-tag.b3-dim:not(.b3-bus) { opacity: .78; } .b3-stop.b3-dim i { background: #1f7a4d; }
 .b3-bus { z-index: 3; padding: 5px 10px; background: #1d2939; color: #fff; font-size: 12.5px; cursor: pointer; }
@@ -22,7 +23,15 @@
 .b3-turn { z-index: 4; padding: 7px 12px 7px 8px; background: #1f6bf0; color: #fff; font-size: 14px; }
 .b3-turn i { background: transparent; } .b3-turn b { display: block; font-size: 16px; }
 .b3-turn span { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
-.b3-far .b3-turn { display: none; } .b3-far .b3-stop span, .b3-far .b3-start span { display: none; } .b3-far .b3-stop, .b3-far .b3-start { padding: 3px; border-radius: 99px; }
+.b3-far .b3-turn { display: none; } .b3-far .b3-stop span:not(.b3-place), .b3-far .b3-start span { display: none; } .b3-far .b3-stop, .b3-far .b3-start { padding: 3px; border-radius: 99px; } .b3-far .b3-start.b3-named { padding: 5px 9px 5px 6px; border-radius: 9px; } .b3-far .b3-start.b3-named span { display: inline; }
+/* the whole way: beside each number the name of its place, on the side where there is room (`apart` in bus-map-3d.tsx) */
+.b3-tag .b3-place { position: absolute; visibility: hidden; box-sizing: border-box; height: 22px; max-width: 170px; padding: 0 7px; border-radius: 6px; background: #fff; color: #1d2433; font-size: 12.5px; font-weight: 700; line-height: 22px; box-shadow: 0 1px 5px rgb(16 24 40 / .3); pointer-events: none; }
+.b3-far .b3-stop[data-side]:not([data-side=""]) .b3-place { visibility: visible; } .b3-far .b3-off .b3-place, .b3-far .b3-way.b3-bare { visibility: hidden !important; }
+.b3-stop[data-side=right] .b3-place { left: calc(100% + 3px); } .b3-stop[data-side=left] .b3-place { right: calc(100% + 3px); }
+.b3-stop[data-side^=up] .b3-place { bottom: calc(100% + 4px); } .b3-stop[data-side^=low] .b3-place { top: calc(100% + 8px); }
+.b3-stop:is([data-side=up], [data-side=low]) .b3-place { left: 50%; transform: translateX(-50%); } .b3-stop:is([data-side=upright], [data-side=lowright]) .b3-place { left: 0; } .b3-stop:is([data-side=upleft], [data-side=lowleft]) .b3-place { right: 0; }
+.b3-far .b3-stop { z-index: 2; }
+.b3-stop span, .b3-spot span, .b3-named span { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
 /* over the map: the next turn (or when the bus comes), and the buttons */
 .b3-card { position: absolute; top: .7rem; left: .7rem; z-index: 5; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: .1rem .6rem; max-width: min(20rem, calc(100% - 10rem)); padding: .6rem .85rem .6rem .7rem; border-radius: 14px; background: rgb(255 255 255 / .94); color: #101828; box-shadow: 0 3px 14px rgb(16 24 40 / .22); pointer-events: none; }
 .b3-card i { display: grid; place-items: center; color: #101828; } .b3-card[data-sign=home] i { color: #dc4a39; }

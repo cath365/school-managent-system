@@ -5,7 +5,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type * as Ml from "maplibre-gl";
 import type { Line, Mark } from "./bus-map";
 import { CARRY, EACH, Scene, flyovers, plant, type Feat } from "./bus-3d-scene";
-import { along, dirTo, far, fork, labels, milestones, moved, nearest, pxPerMetre, style3d, turnBy, type LL } from "@/lib/map3d";
+import { drive, driving, placeOf, seenOf, steer, wayOf, type Car as Moves } from "@/lib/bus-move";
+import { POI, far, fork, labels, milestones, moved, pxPerMetre, style3d, turnBy, type LL } from "@/lib/map3d";
 
 /* The bus map in 3D, seen from behind the bus as it drives: roads as wide as they are, with lane lines and flyovers, houses and trees, the way in blue,
    the next turn on a blue label. It takes the same marks and lines as the flat map (bus-map.tsx), which is shown instead when the phone can't draw this
@@ -18,10 +19,9 @@ export type Turn3D = { at: LL; text: string; far: string; side: string };
 export type Three = { driver?: boolean; card?: Card | null; turn?: Turn3D | null; words: { follow: string; whole: string; big: string; small: string } };
 type Props = Three & { marks: Mark[]; lines?: Line[]; onLine?: (n: number) => void; credit?: boolean; label: string; height?: number | string; /** never: this phone can't draw it. Else it may work another time: the street map doesn't answer, or the phone is too slow now. */ onFail?: (never: boolean) => void };
 
-type Car = { id: string; at: LL; dir: number; want: number; dim: boolean; a: LL; b: LL; line: LL[] | null; stones: number[]; from: number; to: number; t0: number; ms: number; seen: number };
-type Pin = { id: string; lat: number; lng: number; label: string; kind: Mark["kind"] | "turn" | "way"; dim?: boolean; n?: number; side?: string; far?: string; pick?: number };
-const START: LL = [-15.4167, 28.2833]; const TILT = 71; const ON_ROAD = 30; // metres: this close to the way, the bus is drawn on it
-const TREMBLE = 30; // metres: a phone's place jumps about while the bus stands; it doesn't drive backwards, so less than this isn't shown
+type Car = { id: string; at: LL; dir: number; dim: boolean; car: Moves };
+type Pin = { id: string; lat: number; lng: number; label: string; kind: Mark["kind"] | "turn" | "way"; dim?: boolean; n?: number; side?: string; far?: string; pick?: number; named?: boolean; place?: string };
+const START: LL = [-15.4167, 28.2833]; const TILT = 71;
 const TURN_AHEAD = 1200; // metres: the next turn gets its blue label on the map from here
 const BACK_AFTER = { m: 60, ms: 12_000 }; // the driver looked around, and has driven on this far for this long: back behind the bus
 /** How near the camera is, for a map this many pixels wide. */
@@ -36,7 +36,7 @@ const BIGGER = `<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2
 const SIGN: Record<Card["sign"], string> = { turn: UP, round: ROUND, flag: FLAG, home: HOME };
 const PLACE: Record<string, string> = {
   school: icon(`<path d="M14 21v-3a2 2 0 0 0-4 0v3"/><path d="M18 5v16"/><path d="m4 6 7.106-3.79a2 2 0 0 1 1.788 0L20 6"/><path d="m6 11-3.52 2.147a1 1 0 0 0-.48.854V19a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5a1 1 0 0 0-.48-.853L18 11"/><path d="M6 5v16"/><circle cx="12" cy="9" r="2"/>`),
-  spot: icon(HOME), start: icon(FLAG), done: icon(`<path d="M20 6 9 17l-5-5"/>`),
+  goal: icon(`<path d="M12 21.5s-7-6-7-11.500a7 7 0 0 1 14 0c0 5.500-7 11.500-7 11.500z"/><circle cx="12" cy="10" r="2.500"/>`), spot: icon(HOME), start: icon(FLAG), done: icon(`<path d="M20 6 9 17l-5-5"/>`),
 };
 const ARROW: Record<string, number> = { left: -90, "slight left": -45, "sharp left": -135, right: 90, "slight right": 45, "sharp right": 135, uturn: 180 };
 
@@ -48,23 +48,25 @@ function plate(shield: boolean) {
   const x = (v: number[]) => v.map((k) => k * r) as [number, number]; const data = g.getImageData(0, 0, c.width, c.height);
   return { data, options: { pixelRatio: r, stretchX: shield ? [x([10, 24])] : [x([13, 23]), x([43, 53])], stretchY: [shield ? x([10, 16]) : x([12, 22])], content: (shield ? [5, 4, 29, 22] : [8, 6, 58, 28]).map((k) => k * r) as [number, number, number, number] } };
 }
+/** The dot beside the name of a school, a clinic, a market. */
+function dot(color: string) { const n = 54, c = document.createElement("canvas"); c.width = c.height = n; const g = c.getContext("2d", { willReadFrequently: true })!; for (const [r, fill] of [[24, "rgba(20,30,50,.16)"], [22, "#fff"], [16, color]] as const) { g.fillStyle = fill; g.beginPath(); g.arc(n / 2, n / 2, r, 0, 7); g.fill(); } return g.getImageData(0, 0, n, n); }
 /** Fills a label standing on the map. */
 function write(el: HTMLElement, x: Pin) {
-  el.className = `${[...el.classList].filter((k) => k.startsWith("maplibregl") || k === "b3-off").join(" ")} b3-tag b3-${x.kind}${x.dim ? " b3-dim" : ""}`; el.dataset.mark = x.kind;
+  el.className = `${[...el.classList].filter((k) => k.startsWith("maplibregl") || k === "b3-off" || k === "b3-bare").join(" ")} b3-tag b3-${x.kind}${x.dim ? " b3-dim" : ""}${x.named ? " b3-named" : ""}`; el.dataset.mark = x.kind;
   const words = document.createElement("span"), sign = document.createElement("i"); words.textContent = x.kind === "stop" ? x.label.replace(/^\d+\. /, "") : x.label; // the number stands beside it
   if (x.kind === "turn") { sign.innerHTML = icon(UP, 22); sign.style.transform = `rotate(${ARROW[x.side ?? ""] ?? 0}deg)`; const b = document.createElement("b"); b.textContent = x.far ?? ""; words.prepend(b); }
   else if (x.kind === "stop") { if (x.dim) sign.innerHTML = PLACE.done; else sign.textContent = x.n ? String(x.n) : ""; } else sign.innerHTML = PLACE[x.kind] ?? "";
-  el.replaceChildren(...(sign.childNodes.length ? [sign, words] : [words]));
+  const place = document.createElement("span"); place.className = "b3-place"; place.textContent = x.place ?? ""; el.replaceChildren(...(sign.childNodes.length ? [sign, words] : [words]), ...(x.place ? [place] : []));
 }
 
 export function BusMap3D({ marks, lines = [], onLine, credit, label, height = 440, onFail, driver = false, card = null, turn = null, words }: Props) {
   const box = useRef<HTMLDivElement>(null), wrap = useRef<HTMLDivElement>(null); const map = useRef<Ml.Map | null>(null); const lib = useRef<typeof Ml | null>(null); const scene = useRef<Scene | null>(null); const run = useRef<() => void>(() => {});
   const [ready, setReady] = useState(false); const [again, setAgain] = useState(0); const [big, setBig] = useState(false);
-  const cars = useRef(new Map<string, Car>()); const pins = useRef(new Map<string, { m: Ml.Marker; key: string; room: number; off: boolean }>()); const eye = useRef({ zoom: 18, dir: 0, live: false, fitted: "", wide: 0, tall: 440, fresh: true, kept: { at: START, dir: 0, t: 0 }, marks }); const away = useRef<{ at: LL; t: number } | null>(null);
+  const cars = useRef(new Map<string, Car>()); const pins = useRef(new Map<string, { m: Ml.Marker; key: string; room: number; name: number; off: boolean }>()); const eye = useRef({ zoom: 18, dir: 0, live: false, fitted: "", wide: 0, tall: 440, fresh: true, kept: { at: START, dir: 0, t: 0 } }); const away = useRef<{ at: LL; t: number } | null>(null);
   // The bus the camera stays behind: the one tapped, else the only one. "all": everything in sight. "free": a finger moved the map, so it stays where it is.
   const [choice, setChoice] = useState<string>(""); const buses = marks.filter((x) => x.kind === "bus"); const only = driver || buses.length === 1;
   const follow = buses.find((x) => x.id === choice)?.id ?? (choice === "all" || choice === "free" || !only ? null : (buses[0]?.id ?? null));
-  const now = useRef({ marks, follow, onLine, onFail }); now.current = { marks, follow, onLine, onFail };
+  const now = useRef({ marks, follow, onLine, onFail, card: !!card }); now.current = { marks, follow, onLine, onFail, card: !!card };
 
   useEffect(() => { // the map itself, once
     let gone = false, frame = 0, drawn = false, some = false, bad = 0; let watch: ResizeObserver | null = null, lifting: ReturnType<typeof setTimeout> | undefined; const timers: ReturnType<typeof setTimeout>[] = [];
@@ -80,7 +82,7 @@ export function BusMap3D({ marks, lines = [], onLine, credit, label, height = 44
       /** The streets are there: the map says so when it has nothing left to do, but while the bus drives on a slow phone that may never happen (see `lift`). */
       const done = () => { if (drawn || gone) return; drawn = true; if (box.current) box.current.dataset.drawn = "1"; plantSoon(true); };
       m.on("style.load", () => { try {
-        for (const k of ["pill", "shield"]) { const p = plate(k === "shield"); m.addImage(k, p.data, p.options); } m.addLayer(sc); for (const l of labels(document.documentElement.lang || "en")) m.addLayer(l as unknown as Ml.LayerSpecification);
+        for (const k of ["pill", "shield"]) { const p = plate(k === "shield"); m.addImage(k, p.data, p.options); } for (const [k, v] of Object.entries(POI)) m.addImage(`dot-${k}`, dot(v.color), { pixelRatio: 3 }); m.addLayer(sc); for (const l of labels(document.documentElement.lang || "en")) m.addLayer(l as unknown as Ml.LayerSpecification);
         m.addImage("clear", new ImageData(8, 8)); m.addSource("keep", { type: "geojson", maxzoom: 14, data: { type: "FeatureCollection", features: [] } }); // see-through labels under our own, so that street names stay away from them
         m.addLayer({ id: "keep", type: "symbol", source: "keep", layout: { "icon-image": "clear", "icon-text-fit": "both", "text-field": ["get", "room"], "text-font": ["Noto Sans Bold"], "text-size": 14, "text-offset": [0, -1.6], "text-allow-overlap": true, "icon-allow-overlap": true, "text-rotation-alignment": "viewport", "text-pitch-alignment": "viewport" }, paint: { "text-opacity": 0 } });
         m.once("idle", done); setReady(true);
@@ -104,7 +106,7 @@ export function BusMap3D({ marks, lines = [], onLine, credit, label, height = 44
 
       // fingers: moving or turning the map lets go of the bus; zooming (two fingers) keeps it
       for (const k of ["dragstart", "rotatestart", "pitchstart"] as const) m.on(k, (e) => { const o = (e as { originalEvent?: Event }).originalEvent; if (!o) return; away.current = null; if (((o as TouchEvent).touches?.length ?? 1) > 1 && now.current.follow) S.live = false; else setChoice("free"); });
-      m.on("zoomend", () => { if (now.current.follow) S.zoom = m.getZoom(); }); m.on("zoom", () => { const z = m.getZoom(); box.current?.classList.toggle("b3-far", z < 15); const size = full * Math.min(1, Math.max(0.62, 0.62 + (z - 14) * 0.25)); if (size === sc.size) return; sc.size = size; for (const c of cars.current.values()) pins.current.get(c.id)?.m.setOffset([0, size * -0.56]); });
+      m.on("zoomend", () => { if (now.current.follow) S.zoom = m.getZoom(); }); m.on("zoom", () => { const z = m.getZoom(); box.current?.classList.toggle("b3-far", z < 15); if (z < 15) apart(); const size = full * Math.min(1, Math.max(0.62, 0.62 + (z - 14) * 0.25)); if (size === sc.size) return; sc.size = size; for (const c of cars.current.values()) pins.current.get(c.id)?.m.setOffset([0, size * -0.56]); });
       m.on("click", (e) => { const { x, y } = e.point; const bus = [...cars.current.values()].find((c) => { const q = m.project([c.at[1], c.at[0]]); return Math.hypot(q.x - x, q.y - y) < sc.size * 0.5; }); if (bus) { setChoice(bus.id); return; }
         const f = m.getLayer("other") && m.queryRenderedFeatures([[x - 14, y - 14], [x + 14, y + 14]], { layers: ["other", "other-edge"] })[0]; if (f && typeof f.properties.pick === "number") now.current.onLine?.(f.properties.pick); });
 
@@ -113,7 +115,20 @@ export function BusMap3D({ marks, lines = [], onLine, credit, label, height = 44
       const hide = () => {
         const c = m.getCenter(), a = reachOf(), b = (m.getBearing() * Math.PI) / 180, back = a * Math.sin((m.getPitch() * Math.PI) / 180), kx = 111_320 * Math.cos((c.lat * Math.PI) / 180);
         for (const p of pins.current.values()) { const l = p.m.getLngLat(), ahead = (l.lng - c.lng) * kx * Math.sin(b) + (l.lat - c.lat) * 110_574 * Math.cos(b) + back; const off = ahead < a * 0.25 || ahead > Math.max(700, a * 5); if (off !== p.off) { p.off = off; p.m.getElement().classList.toggle("b3-off", off); } }
+        if (m.getZoom() < 15) apart();
       }; m.on("move", hide);
+      /** The whole way in sight: beside its number, a stop shows the name of its place, on the first side where it covers no other label. With no room on any side only the number is left. */
+      const apart = () => {
+        type Box = [number, number, number, number]; const all = now.current.marks.filter((x) => x.kind !== "bus").map((x) => ({ x, p: pins.current.get(x.id), at: m.project([x.lng, x.lat]) })); const taken: Box[] = [[S.wide / 2 - 78, S.tall - 86, S.wide / 2 + 78, S.tall - 34], [S.wide - 58, S.tall - 96, S.wide, S.tall]]; if (now.current.card) taken.push([0, 0, S.wide - 50, 128]); // the buttons and the card over the map
+        const free = ([l, t, r, b]: Box) => l > 2 && t > 2 && r < S.wide - 2 && b < S.tall - 2 && taken.every((q) => r + 2 < q[0] || l - 2 > q[2] || b + 1 < q[1] || t - 1 > q[3]);
+        for (const { x, at } of all) { const w = x.kind === "stop" ? 15 : x.named || x.kind === "school" ? 23 + Math.min(150, x.label.length * 7) / 2 : 17; taken.push([at.x - w, at.y - 32, at.x + w, at.y + 6]); } // every number has its room first
+        for (const p of pins.current.values()) { const el = p.m.getElement(); if (el.dataset.mark !== "way") continue; const at = m.project(p.m.getLngLat()), w = el.offsetWidth / 2; const box: Box = [at.x - w, at.y - 28, at.x + w, at.y + 6], ok = free(box); el.classList.toggle("b3-bare", !ok); if (ok) taken.push(box); } // what another way costs: never on top of a stop
+        for (const { x, p, at } of all.filter((y) => y.x.kind === "stop" && y.x.place).sort((c, d) => Number(!!c.x.dim) - Number(!!d.x.dim) || (c.x.n ?? 0) - (d.x.n ?? 0))) {
+          const el = p?.m.getElement(); if (!p || !el) continue; const w = p.name, up = at.y - 56, mid = at.y - 27, low = at.y + 8;
+          const spots: Record<string, Box> = { right: [at.x + 18, mid, at.x + 18 + w, mid + 22], left: [at.x - 18 - w, mid, at.x - 18, mid + 22], up: [at.x - w / 2, up, at.x + w / 2, up + 22], upright: [at.x - 15, up, at.x - 15 + w, up + 22], upleft: [at.x + 15 - w, up, at.x + 15, up + 22], low: [at.x - w / 2, low, at.x + w / 2, low + 22], lowright: [at.x - 15, low, at.x - 15 + w, low + 22], lowleft: [at.x + 15 - w, low, at.x + 15, low + 22] };
+          const was = el.dataset.side ?? "", side = [was, ...Object.keys(spots)].find((k) => spots[k] && free(spots[k])) ?? ""; if (side) taken.push(spots[side]); if (side !== was) el.dataset.side = side; // where it was, if it still can: names that jump about can't be read
+        }
+      };
       /** Keeps the names of the streets away from our own labels, and from the ground behind the bus: there a name would be huge, and lie under the buttons. */
       const keepAway = (c: Car | undefined, t: number) => {
         const spot = (at: LL, n: number) => ({ type: "Feature" as const, properties: { room: `${"M".repeat(n)}\n${"M".repeat(n)}\nM` }, geometry: { type: "Point" as const, coordinates: [at[1], at[0]] } }); const list = [...pins.current.values()].filter((p) => !p.off).map((p) => { const l = p.m.getLngLat(); return spot([l.lat, l.lng], p.room); });
@@ -122,7 +137,7 @@ export function BusMap3D({ marks, lines = [], onLine, credit, label, height = 44
       };
 
       // the picture: each bus glides to its newest place along the road, and the camera stays behind one
-      const placeAt = (c: Car, t: number): { at: LL; dir?: number } => { const k = still ? 1 : Math.min(1, (t - c.t0) / c.ms); return c.line ? along(c.line, c.from + (c.to - c.from) * k, c.stones) : { at: [c.a[0] + (c.b[0] - c.a[0]) * k, c.a[1] + (c.b[1] - c.a[1]) * k] }; };
+      const placeAt = (c: Car, t: number) => placeOf(c.car, still ? Infinity : t);
       let last = 0, mine = false, spent = 0, counted = 0, less = 0, strained = 0, easy = 0, ups = 0; const every = most;
       /** 0: everything. 1: a softer picture. 2: fewer trees too. 3: no trees, and the softest picture. */
       const draw = (n: number) => { less = n; strained = easy = 0; m.setPixelRatio(n ? Math.min(ratio, n < 3 ? 1.25 : 1) : ratio); sc.showTrees = n < 3; most = n < 2 ? every : 500; planted = null; plantSoon(true); if (box.current) box.current.dataset.less = String(n); };
@@ -135,14 +150,14 @@ export function BusMap3D({ marks, lines = [], onLine, credit, label, height = 44
       const step = (t: number) => {
         frame = 0; if (gone) return; const past = t - last; if (last && past < FRAME) { go(); return; } const dt = last ? Math.min(100, past) : 16; if (last && drawn && past < 5000) weigh(past); last = t; let moving = false;
         for (const c of cars.current.values()) {
-          if (!still && t - c.t0 < c.ms) moving = true; const g = placeAt(c, t); c.at = g.at; c.want = g.dir ?? c.want;
-          const d = turnBy(c.dir, c.want); c.dir += still ? d : d * (1 - Math.exp(-dt / 260)); if (Math.abs(d) > 0.5) moving = true; pins.current.get(c.id)?.m.setLngLat([c.at[1], c.at[0]]);
+          if (!still && driving(c.car, t)) moving = true; const g = placeAt(c, t); c.at = g.at;
+          const d = turnBy(c.dir, g.dir); c.dir = still ? g.dir : steer(c.dir, g.dir, dt); if (Math.abs(d) > 0.5) moving = true; const pin = pins.current.get(c.id)?.m; if (pin) { pin.setLngLat([c.at[1], c.at[0]]); pin.getElement().dataset.at = `${c.at[0].toFixed(6)},${c.at[1].toFixed(6)},${Math.round(c.dir)}`; } // the last for tests
         }
         sc.things = [...cars.current.values()].map((c) => ({ id: c.id, at: c.at, dir: c.dir, dim: c.dim })); const c = now.current.follow ? cars.current.get(now.current.follow) : undefined;
         if (!c) { S.live = false; S.dir = m.getBearing(); }
         else if (!m.isMoving()) {
           const behind = (at: LL, dir: number) => ({ center: [at[1], at[0]] as [number, number], zoom: S.zoom, bearing: dir, pitch: TILT, padding: { top: S.tall * 0.48, bottom: 0, left: 0, right: 0 } }); const mid = m.getCenter();
-          if (!S.live && drawn && !still && far([mid.lat, mid.lng], c.at) < 20_000) { const g = placeAt(c, t + 800); S.dir = g.dir ?? c.dir; m.easeTo({ ...behind(g.at, S.dir), duration: 800 }); } // back to the bus, to where it will be by then
+          if (!S.live && drawn && !still && far([mid.lat, mid.lng], c.at) < 20_000) { const g = placeAt(c, t + 800); S.dir = g.dir; m.easeTo({ ...behind(g.at, S.dir), duration: 800 }); } // back to the bus, to where it will be by then
           else { const d = turnBy(S.dir, c.dir); S.dir += still || !S.live ? d : d * (1 - Math.exp(-dt / 700)); if (Math.abs(d) > 0.3) moving = true; mine = true; m.jumpTo(behind(c.at, S.dir)); mine = false; }
           S.live = true;
         }
@@ -160,6 +175,7 @@ export function BusMap3D({ marks, lines = [], onLine, credit, label, height = 44
     const fold = setTimeout(() => { const el = box.current?.querySelector(".maplibregl-ctrl-attrib"); el?.classList.remove("maplibregl-compact-show"); el?.removeAttribute("open"); }, 6000); return () => { clearTimeout(fold); if (map.current === m) m.removeControl(c); };
   }, [ready, credit]);
 
+  const was = useRef(driver); useEffect(() => { if (was.current !== driver) { was.current = driver; setChoice(""); } }, [driver]); // Find the way begins to guide: behind the bus, also when a finger had moved the map before
   useEffect(() => { const E = eye.current; E.live = false; E.fresh = true; if (follow && E.wide) E.zoom = nearFor(E.wide); }, [follow]); // another bus, or back to it: the camera goes there, as near as it was at first
 
   useEffect(() => { // while the camera is behind the bus, zooming keeps the bus where it is
@@ -174,29 +190,25 @@ export function BusMap3D({ marks, lines = [], onLine, credit, label, height = 44
 
   const tags = useMemo<Pin[]>(() => { const main = lines.find((l) => l.kind === "road" && l.pts.length > 1); return lines.flatMap((l) => { if (l.kind !== "other" || !l.label || l.pick === undefined || l.pts.length < 2) return []; const [lat, lng] = main ? fork(l.pts, main.pts, !follow) : l.pts[l.pts.length >> 1]; return [{ id: `way-${l.pick}`, lat, lng, label: l.label, kind: "way" as const, pick: l.pick }]; }); }, [drawing, follow]); // eslint-disable-line react-hooks/exhaustive-deps -- what another way costs: where it leaves this one, or halfway along it when the whole way is shown
   useEffect(() => { // the buses, and the labels on places
-    const m = map.current, ml = lib.current; if (!ready || !m || !ml) return; const t = performance.now(), E = eye.current; const plans = lines.filter((l) => (l.kind === "road" || l.kind === "plan") && l.pts.length > 1), ways = plans.filter((l) => l.kind === "road").map((l) => ({ pts: l.pts, stones: milestones(l.pts) }));
+    const m = map.current, ml = lib.current; if (!ready || !m || !ml) return; const t = performance.now(), E = eye.current; const plans = lines.filter((l) => (l.kind === "road" || l.kind === "plan") && l.pts.length > 1), ways = [...plans.filter((l) => l.kind === "road"), ...lines.filter((l) => l.kind === "other" && l.pts.length > 1)].map((l) => wayOf(l.pts)); // the roads a bus may be on
     for (const id of cars.current.keys()) if (!buses.some((x) => x.id === id)) cars.current.delete(id);
     for (const x of buses) {
-      const to: LL = [x.lat, x.lng]; const c = cars.current.get(x.id); const way = ways.map((w) => ({ ...w, ...nearest(w.pts, to, 0, w.stones) })).filter((w) => w.off < ON_ROAD).sort((a, b) => a.off - b.off)[0]; // on its road, not beside it
-      const goal = way ? along(way.pts, way.m, way.stones) : null, end = goal?.at ?? to, dir = goal?.dir ?? x.dir ?? 0;
-      if (!c || far(c.at, end) > 2500) { cars.current.set(x.id, { id: x.id, at: end, dir, want: dir, dim: !!x.dim, a: end, b: end, line: null, stones: [], from: 0, to: 0, t0: t, ms: 1, seen: t }); if (x.id === follow) E.live = false; continue; }
-      c.dim = !!x.dim; if (far(c.b, end) < 2) { if (marks !== E.marks) c.seen = t; continue; } const here = way && nearest(way.pts, c.at, 0, way.stones), on = !!here && here.off < ON_ROAD, back = on ? here.m - way.m : 0;
-      if (back > 4 && back < TREMBLE) { c.seen = t; continue; } const drive = on && back <= 4;
-      Object.assign(c, { a: c.at, b: end, line: drive ? way.pts : null, stones: way?.stones ?? [], from: here?.m ?? 0, to: way?.m ?? 0, t0: t, ms: Math.min(driver ? 2500 : 11_000, Math.max(700, (t - c.seen) * 1.05)), seen: t }); if (!drive) c.want = x.dir ?? (far(c.a, end) > 6 ? dirTo(c.a, end) : c.want);
+      const c = cars.current.get(x.id), car = drive(c?.car ?? null, seenOf(x), ways, t);
+      if (!c || (car.put && car !== c.car)) { cars.current.set(x.id, { id: x.id, at: car.goal, dir: car.nose, dim: !!x.dim, car }); if (x.id === follow) E.live = false; } else Object.assign(c, { dim: !!x.dim, car });
     }
-    E.marks = marks; const all: Pin[] = [...marks, ...tags]; const me = buses.find((x) => x.id === follow) ?? buses[0];
+    const all: Pin[] = [...marks, ...tags]; const me = buses.find((x) => x.id === follow) ?? buses[0];
     if (driver && !follow && me) { const p = (away.current ??= { at: [me.lat, me.lng], t }); if (t - p.t > BACK_AFTER.ms && far(p.at, [me.lat, me.lng]) > BACK_AFTER.m) { away.current = null; setChoice(""); } }
     if (turn && me && far([me.lat, me.lng], turn.at) < TURN_AHEAD) all.push({ id: "turn", lat: turn.at[0], lng: turn.at[1], label: turn.text, kind: "turn", side: turn.side, far: turn.far });
     for (const [id, p] of pins.current) if (!all.some((x) => x.id === id)) { p.m.remove(); pins.current.delete(id); E.fresh = true; }
     for (const x of all) {
-      const key = JSON.stringify([x.kind, x.label, x.dim, x.n, x.far, x.side]), bus = x.kind === "bus"; let p = pins.current.get(x.id);
-      if (!p) { const el = document.createElement("div"); p = { key: "", room: 0, off: false, m: new ml.Marker({ element: el, anchor: "bottom", offset: [0, bus ? (scene.current?.size ?? 100) * -0.56 : 0] }).setLngLat([x.lng, x.lat]).addTo(m) }; pins.current.set(x.id, p); if (bus) el.addEventListener("click", () => setChoice(x.id)); if (x.kind === "way") el.addEventListener("click", (e) => { e.stopPropagation(); now.current.onLine?.(x.pick!); }); }
-      if (p.key !== key) { p.key = key; write(p.m.getElement(), x); const room = Math.min(16, Math.ceil(x.label.length * 0.62) + 2); if (p.room !== room) { p.room = room; E.fresh = true; } } if (!bus) { const l = p.m.getLngLat(); if (l.lng !== x.lng || l.lat !== x.lat) { p.m.setLngLat([x.lng, x.lat]); E.fresh = true; } }
+      const key = JSON.stringify([x.kind, x.label, x.dim, x.n, x.far, x.side, x.named, x.place]), bus = x.kind === "bus"; let p = pins.current.get(x.id);
+      if (!p) { const el = document.createElement("div"); p = { key: "", room: 0, name: 0, off: false, m: new ml.Marker({ element: el, anchor: "bottom", offset: [0, bus ? (scene.current?.size ?? 100) * -0.56 : 0] }).setLngLat([x.lng, x.lat]).addTo(m) }; pins.current.set(x.id, p); if (bus) el.addEventListener("click", () => setChoice(x.id)); if (x.kind === "way") el.addEventListener("click", (e) => { e.stopPropagation(); now.current.onLine?.(x.pick!); }); }
+      if (p.key !== key) { p.key = key; write(p.m.getElement(), x); p.name = p.m.getElement().querySelector<HTMLElement>(".b3-place")?.offsetWidth ?? 0; const room = Math.min(16, Math.ceil(x.label.length * 0.62) + 2); if (p.room !== room) { p.room = room; E.fresh = true; } } if (!bus) { const l = p.m.getLngLat(); if (l.lng !== x.lng || l.lat !== x.lat) { p.m.setLngLat([x.lng, x.lat]); E.fresh = true; } }
     }
     const key = follow || choice === "free" ? "" : `${marks.map((x) => x.id).sort().join()}|${plans.length > 0}`; // everything in sight, again only when there is something new to show
     if (key && key !== E.fitted) {
       const pts = [...marks.map((x) => [x.lng, x.lat] as [number, number]), ...plans.flatMap((w) => w.pts.map(([a, b]) => [b, a] as [number, number]))]; m.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
-      if (pts.length === 1) m.easeTo({ center: pts[0], zoom: 16.5, pitch: 55 }); else if (pts.length) { const b = new ml.LngLatBounds(pts[0], pts[0]); for (const p of pts) b.extend(p); m.fitBounds(b, { padding: { top: card ? 170 : 90, bottom: 70, left: 64, right: 64 }, pitch: 38, bearing: 0, maxZoom: 16.5, duration: 900 }); }
+      if (pts.length === 1) m.easeTo({ center: pts[0], zoom: 16.5, pitch: 55 }); else if (pts.length) { const b = new ml.LngLatBounds(pts[0], pts[0]); for (const p of pts) b.extend(p); const side = Math.min(E.wide * 0.28, Math.max(64, ...marks.map((x) => (x.named && x.kind !== "stop" ? 34 + x.label.length * 4.4 : 0)))); m.fitBounds(b, { padding: { top: card ? 170 : 90, bottom: 70, left: side, right: side }, pitch: 38, bearing: 0, maxZoom: 16.5, duration: 900 }); }
     }
     E.fitted = key; run.current();
   }, [ready, marks, drawing, turn, follow, choice]); // eslint-disable-line react-hooks/exhaustive-deps

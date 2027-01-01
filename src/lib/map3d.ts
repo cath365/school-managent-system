@@ -151,13 +151,24 @@ export function style3d(lat: number, tiles = "https://tiles.openfreemap.org/plan
     sources: { omt: { type: "vector", url: tiles }, way: { type: "geojson", maxzoom: 14, data: { type: "FeatureCollection", features: [] } } }, layers } as unknown as StyleSpecification;
 }
 
-/** The names of the streets on white labels, and the road numbers, standing upright on the map. The pictures behind them ("pill", "shield") are drawn by the map. */
+/** The places with a name of their own on the map, by the street map's word for them: the colour of their dot and name, and which goes first where there is no room for all. */
+export const POI: Record<string, { color: string; first: number; of: string[] }> = {
+  clinic: { color: "#c0362c", first: 1, of: ["hospital"] }, school: { color: "#5b3cc4", first: 2, of: ["school", "college"] }, shop: { color: "#a15c07", first: 3, of: ["shop", "grocery", "clothing_store"] }, fuel: { color: "#1d4fc4", first: 3, of: ["fuel"] },
+  bus: { color: "#1a7245", first: 4, of: ["bus", "railway"] }, office: { color: "#344054", first: 4, of: ["police", "bank", "town_hall", "post", "library", "lodging", "stadium", "attraction", "museum"] }, church: { color: "#667085", first: 5, of: ["place_of_worship"] },
+};
+/** The names on the map: places (schools, clinics, markets, bus stops), streets on white labels with their numbers, and the areas, all standing upright. The pictures ("pill", "shield", "dot-...") are drawn by the map. */
 export const labels = (lang = "en") => {
   const name: Ex = ["coalesce", ["get", `name:${lang}`], ["get", "name:latin"], ["get", "name"]]; const up = { "symbol-placement": "line", "text-rotation-alignment": "viewport", "text-pitch-alignment": "viewport", "icon-rotation-alignment": "viewport", "icon-pitch-alignment": "viewport", "text-font": ["Noto Sans Bold"] };
+  const kinds = Object.entries(POI); const by = (f: (k: string) => unknown, rest: unknown): Ex => ["match", cls, ...kinds.flatMap(([k, v]) => [v.of, f(k)]), rest];
   return [
+    { id: "poi", type: "symbol", source: "omt", "source-layer": "poi", minzoom: 14.5, filter: ["all", ["has", "name"], is(...kinds.flatMap(([, v]) => v.of)), ["<=", some("rank", 1), ["step", ["zoom"], 3, 15.5, 8, 16.5, 60]]],
+      layout: { "symbol-sort-key": ["+", ["*", by((k) => POI[k].first, 9), 100], some("rank", 50)], "icon-image": by((k) => `dot-${k}`, "dot-office"), "icon-size": ["interpolate", ["linear"], ["zoom"], 14, 0.75, 18, 1], "text-field": name, "text-font": ["Noto Sans Bold"], "text-size": ["interpolate", ["linear"], ["zoom"], 14, 11, 18, 13], "text-max-width": 9, "text-variable-anchor": ["left", "right", "top"], "text-radial-offset": 0.95, "text-justify": "auto", "text-optional": false, "text-padding": 10, "icon-padding": 6 },
+      paint: { "text-color": by((k) => POI[k].color, "#344054"), "text-halo-color": "#ffffff", "text-halo-width": 1.8 } },
     { id: "ref", type: "symbol", source: "omt", "source-layer": "transportation_name", minzoom: 12, filter: ["all", ["has", "ref"], ["<=", ["get", "ref_length"], 5], is(...MAIN, "secondary")],
       layout: { ...up, "symbol-spacing": 480, "text-field": ["get", "ref"], "text-size": 12.5, "icon-image": "shield", "icon-text-fit": "both", "icon-text-fit-padding": [2, 5, 2, 5], "text-padding": 24 }, paint: { "text-color": "#ffffff" } },
     { id: "street", type: "symbol", source: "omt", "source-layer": "transportation_name", minzoom: 14, filter: ["all", ["has", "name"], is(...MAIN, ...MID, "minor")],
       layout: { ...up, "symbol-spacing": 1100, "symbol-sort-key": ["match", cls, "motorway", 0, "trunk", 1, "primary", 2, "secondary", 3, "tertiary", 4, 6], "text-field": name, "text-size": ["interpolate", ["linear"], ["zoom"], 14, 11.5, 18, 14], "text-max-width": 30, "text-anchor": "bottom", "text-offset": [0, -0.95], "icon-image": "pill", "icon-text-fit": "both", "icon-text-fit-padding": [3, 8, 3, 8], "text-padding": 14, "icon-padding": 10 }, paint: { "text-color": LOOK.label } },
+    { id: "area", type: "symbol", source: "omt", "source-layer": "place", minzoom: 5, filter: ["all", ["has", "name"], is("city", "town", "suburb", "quarter", "neighbourhood", "village", "hamlet"), ["any", is("city", "town"), [">=", ["zoom"], 11]]],
+      layout: { "symbol-sort-key": ["match", cls, "city", 0, "town", 1, "suburb", 2, "village", 3, 4], "text-field": name, "text-font": ["Noto Sans Bold"], "text-size": ["interpolate", ["linear"], ["zoom"], 6, 12, 13, 14, 17, ["match", cls, ["city", "town"], 21, 18]], "text-max-width": 8, "text-letter-spacing": 0.03, "text-padding": 16 }, paint: { "text-color": "#22406e", "text-halo-color": "#ffffff", "text-halo-width": 2.4 } },
   ];
 };

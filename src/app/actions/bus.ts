@@ -50,6 +50,17 @@ export const orderAgain = action(async (f) => {
   await planTrip(ctx.db, ctx.sid, ctx.today, trip.id, { lat: trip.lat, lng: trip.lng }, true); done(); return { ok: "The stops are in the fastest order from here." };
 });
 
+/** The driver taps a child's place: there next, then the others in the fastest order. */
+export const goNext = action(async (f) => {
+  const ctx = await requireSchool({ roles: DRIVE_ROLES, module: "transport" }); const id = str(f, "trip", 40), stop = str(f, "stop", 40); const trip = await myOpenTrip(ctx, id);
+  if (trip.lat === null || trip.lng === null) throw new UserError("Wait until the phone knows where the bus is."); const plan = await planTrip(ctx.db, ctx.sid, ctx.today, trip.id, { lat: trip.lat, lng: trip.lng }, true, stop);
+  const next = plan?.stops.find((p) => !plan.done?.includes(p.id)); if (next?.id !== stop) throw new UserError("This child has no place on the map yet."); done(); return { ok: "The bus goes there next." };
+});
+async function myOpenTrip(ctx: Awaited<ReturnType<typeof requireSchool>>, id: string) {
+  const [trip] = isUuid(id) ? await ctx.db.select().from(s.busTrips).where(and(eq(s.busTrips.id, id), eq(s.busTrips.schoolId, ctx.sid), eq(s.busTrips.driverUserId, ctx.user.id), isNull(s.busTrips.endedAt))) : [];
+  if (!trip) throw new UserError("This trip has ended."); return trip;
+}
+
 /** Where the school is on the map: the morning trip ends there and the afternoon one starts there. Empty clears it. */
 export const saveSchoolPlace = action(async (f) => {
   const ctx = await requireSchool({ roles: ["admin", "receptionist"], module: "transport" }); if (ctx.supportBy) throw new UserError("Pick-up points can't be changed during a support visit.");
@@ -75,9 +86,20 @@ export const saveSpot = action(async (f) => {
   if (!place || (ctx.role === "parent" && !ctx.children.some((c) => c.id === place.studentId))) throw new UserError("This transport place no longer exists.");
   const raw = [str(f, "lat", 20), str(f, "lng", 20)]; const clear = !raw[0] && !raw[1]; const [lat, lng] = raw.map(Number);
   if (!clear && !isPoint(lat, lng)) throw new UserError("Choose the place on the map.");
-  await ctx.db.update(T).set(clear ? { lat: null, lng: null } : { lat, lng }).where(eq(T.id, place.id));
-  await audit(ctx, clear ? "Removed a pick-up point" : "Set a pick-up point"); done(); revalidatePath("/app/bus/spots");
-  return { ok: clear ? "The pick-up point was removed." : "The pick-up point is saved." };
+  const name = str(f, "name", 90); // found by its name: that is what the driver sees and hears. A parent doesn't change what the school wrote
+  await ctx.db.update(T).set(clear ? { lat: null, lng: null } : { lat, lng, ...(name && (ctx.role !== "parent" || !place.stop?.trim()) && { stop: name }) }).where(eq(T.id, place.id));
+  await audit(ctx, clear ? "Removed a pick-up point" : "Set a pick-up point"); const trip = str(f, "trip", 40) && !clear && ctx.role !== "parent" ? await myOpenTrip(ctx, str(f, "trip", 40)) : null;
+  if (trip) await planTrip(ctx.db, ctx.sid, ctx.today, trip.id, trip.lat !== null && trip.lng !== null ? { lat: trip.lat, lng: trip.lng } : null, true); done(); revalidatePath("/app/bus/spots"); // on the road: the child is on the way from now
+  return { ok: trip ? "The child is on the way now." : clear ? "The pick-up point was removed." : "The pick-up point is saved." };
+});
+
+/** The pick-up points that were only written, found on the map by their names (lib/places.ts guessStops): the ones ticked are saved. The words of the school stay. */
+export const saveSpots = action(async (f) => {
+  const ctx = await requireSchool({ roles: DRIVE_ROLES, module: "transport" }); if (ctx.supportBy) throw new UserError("Pick-up points can't be changed during a support visit."); const T = s.transportAllocations; let n = 0;
+  const ids = [...new Set(f.getAll("ok").map(String))].filter(isUuid).slice(0, 300); if (!ids.length) throw new UserError("Tick the places that are right.");
+  for (const id of ids) { const [lat, lng] = str(f, `at-${id}`, 50).split(",").map((x) => (x ? Number(x) : NaN)); if (!isPoint(lat, lng)) continue;
+    n += (await ctx.db.update(T).set({ lat, lng }).where(and(eq(T.id, id), eq(T.schoolId, ctx.sid), isNull(T.lat))).returning({ id: T.id })).length; } // isNull: one set on the map meanwhile stays
+  await audit(ctx, "Set pick-up points by their names", String(n)); done(); revalidatePath("/app/bus/spots"); return { ok: `${ctx.t("Children put on the map:")} ${n}.` };
 });
 
 /** A bus's GPS tracker: a box's IMEI typed in, a new code for the Traccar Client app, or none. One tracker, one bus, across every school. */

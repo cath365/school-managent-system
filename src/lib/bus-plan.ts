@@ -10,6 +10,7 @@ import { BUS_KINDS, WATCH_ALL_ROLES, bestOrder, metres, straightLegs, ROAD, type
 import { ridersOf, roadsOf } from "./bus-live";
 import { realLegs, type Known } from "./bus-learn";
 import { drivenOrders, knownOf, knownWays, learnedOf, real } from "./bus-learned";
+import { stopName } from "./places";
 import { roadOrder, roadWay, waysTo, type Way } from "./routing";
 
 /* The way a trip will go, and "the bus has left". The driver chooses where the trip starts on Drive the bus (kept on the route for next
@@ -35,22 +36,24 @@ export async function fastest<T extends Point>(start: Point | null, spots: T[], 
 /** What a trip would be, before it starts: the ways to the first stop, the order of the children, and how long it all takes. Nothing is saved. */
 export async function previewTrip(db: DB, sid: string, day: string, routeId: string, kind: BusKind, start: Point, lang: string) {
   const [riders, [school]] = await Promise.all([ridersOf(db, sid, day, [routeId]), db.select({ lat: s.schools.lat, lng: s.schools.lng }).from(s.schools).where(eq(s.schools.id, sid))]);
-  const spots = riders.flatMap((r) => (r.lat !== null && r.lng !== null ? [{ id: r.id, lat: r.lat, lng: r.lng, name: `${r.name} ${r.last}` }] : [])); if (!spots.length) return null;
+  const spots = riders.flatMap((r) => (r.lat !== null && r.lng !== null ? [{ id: r.id, lat: r.lat, lng: r.lng, name: `${r.name} ${r.last}`, place: stopName(r, translator(lang)) }] : [])); if (!spots.length) return null;
   const end = kind === "pickup" && school && school.lat !== null && school.lng !== null ? { lat: school.lat, lng: school.lng } : null;
   const [known, before, learned] = await Promise.all([knownOf(db, sid, routeId, kind), drivenOrders(db, sid, routeId, kind, spots), learnedOf(db, sid, routeId, kind)]);
   const { order, way } = await fastest(start, spots, end, known, before); const points: Point[] = [start, ...order, ...(end ? [end] : [])]; const legs = way?.legs ?? realLegs(known, points, straightLegs(points), false); const first = order[0];
-  return { ways: await knownWays(db, sid, routeId, kind, start, first, await waysTo(start, first, lang), lang), learned, first, order: order.map((p) => p.name), line: way?.line ?? points.map((p) => [p.lat, p.lng] as [number, number]), road: !!way, seconds: legs.reduce((n, x) => n + x, 0),
+  return { ways: await knownWays(db, sid, routeId, kind, start, first, await waysTo(start, first, lang), lang), learned, first, order: order.map((p) => (p.place ? `${p.name} (${p.place})` : p.name)), line: way?.line ?? points.map((p) => [p.lat, p.lng] as [number, number]), road: !!way, seconds: legs.reduce((n, x) => n + x, 0),
     metres: way?.dists ? way.dists.reduce((n, x) => n + x, 0) : Math.round(points.slice(1).reduce((n, p, i) => n + metres(points[i], p) * ROAD, 0)) };
 }
 
-/** Works out the way and keeps it on the trip. With `again`, for a trip on the road: from where the bus is now, through the stops that are left. */
-export async function planTrip(db: DB, sid: string, day: string, tripId: string, from: Point | null, again = false): Promise<TripPlan | null> {
+/** Works out the way and keeps it on the trip. With `again`, for a trip on the road: from where the bus is now, through the stops that are left; `first`: this child's before the others. */
+export async function planTrip(db: DB, sid: string, day: string, tripId: string, from: Point | null, again = false, first = ""): Promise<TripPlan | null> {
   const [[trip], [school]] = await Promise.all([db.select().from(s.busTrips).where(and(eq(s.busTrips.id, tripId), eq(s.busTrips.schoolId, sid))), db.select({ lat: s.schools.lat, lng: s.schools.lng }).from(s.schools).where(eq(s.schools.id, sid))]); if (!trip) return null;
   const home = school && school.lat !== null && school.lng !== null ? { lat: school.lat, lng: school.lng } : null; const drop = trip.kind === "dropoff";
   const start = from ?? (drop ? home : null); const end = drop ? null : home; const old = again ? trip.plan : null; const done = old?.done ?? [];
   const spots = (await ridersOf(db, sid, day, [trip.routeId])).flatMap((r) => (r.lat !== null && r.lng !== null && !done.includes(r.id) ? [{ id: r.id, lat: r.lat, lng: r.lng }] : []));
   const [known, before] = await Promise.all([knownOf(db, sid, trip.routeId, trip.kind), again ? [] : drivenOrders(db, sid, trip.routeId, trip.kind, spots)]);
-  const { order, way } = await fastest(start, spots, end, known, before); const points: Point[] = [...(start ? [start] : []), ...order, ...(end ? [end] : [])]; const straight = straightLegs(points), legs = way?.legs ?? realLegs(known, points, straight, false);
+  const lead = spots.find((p) => p.id === first);
+  const led = async (p: (typeof spots)[number]) => { const rest = spots.filter((x) => x !== p); const o = [p, ...(rest.length ? (await fastest(p, rest, end, known)).order : [])]; const pts: Point[] = [...(start ? [start] : []), ...o, ...(end ? [end] : [])]; const w = pts.length > 1 ? await roadWay(pts) : null; return { order: o, way: w && real(known, pts, w) }; };
+  const { order, way } = lead ? await led(lead) : await fastest(start, spots, end, known, before); const points: Point[] = [...(start ? [start] : []), ...order, ...(end ? [end] : [])]; const straight = straightLegs(points), legs = way?.legs ?? realLegs(known, points, straight, false);
   const said = way?.base ?? straight; const rawAt = (i: number) => (start ? (again && !i ? undefined : said[i]) : said[i - 1]); // from the middle of a road isn't a whole part
   let t = 0; const stops = order.map((p, i) => { t += (start ? legs[i] : i ? legs[i - 1] : 0) ?? 0; const raw = rawAt(i); return { id: p.id, at: [p.lat, p.lng] as [number, number], s: t, ...(raw !== undefined && { raw }) }; }); const endRaw = end ? rawAt(order.length) : undefined;
   const begun = again ? old?.start ?? null : start ? [start.lat, start.lng] as [number, number] : null;

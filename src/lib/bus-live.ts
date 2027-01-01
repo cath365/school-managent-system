@@ -8,6 +8,7 @@ import { sendBusSms, smsAuto } from "./sms";
 import { translator } from "./i18n";
 import { OFF_ROAD_MS, STALE_MS, WATCH_ALL_ROLES, addToTrail, isPoint, ROAD, metres, minutesAway, nearNow, stopsHere, type Point } from "./bus";
 import { knownOf, knownWays, learn, real } from "./bus-learned";
+import { stopName } from "./places";
 import { ROADS_EVERY_MS, ROADS_FRESH_MS, roadTimes, roadWay, routing, waysTo, type Road, type Way } from "./routing";
 
 /* Where the bus is: the database side of lib/bus.ts. */
@@ -33,11 +34,11 @@ export async function myTrip(ctx: Ctx) {
 /** What this person may see now: the school sees every bus; a family only the buses of its children's routes, and its own children's pick-up points. */
 export async function liveFor(ctx: Ctx) {
   const all = WATCH_ALL_ROLES.includes(ctx.role);
-  const mine = all ? [] : ctx.children.length ? await ctx.db.select({ id: T.id, routeId: T.routeId, studentId: T.studentId, lat: T.lat, lng: T.lng }).from(T).where(and(eq(T.schoolId, ctx.sid), inArray(T.studentId, ctx.children.map((c) => c.id)), today(T, ctx.today))) : [];
+  const mine = all ? [] : ctx.children.length ? await ctx.db.select({ id: T.id, routeId: T.routeId, studentId: T.studentId, stop: T.stop, lat: T.lat, lng: T.lng }).from(T).where(and(eq(T.schoolId, ctx.sid), inArray(T.studentId, ctx.children.map((c) => c.id)), today(T, ctx.today))) : [];
   const trips = (await openTrips(ctx.db, ctx.sid, all ? undefined : [...new Set(mine.map((m) => m.routeId))])).filter((x) => all || !childrenDone(x.trip)); /* families don't follow the driver home */ const now = Date.now();
   const name = new Map(ctx.children.map((c) => [c.id, c.firstName]));
-  const riders = all && trips.length ? new Map((await ridersOf(ctx.db, ctx.sid, ctx.today, [...new Set(trips.map((x) => x.trip.routeId))])).map((r) => [r.id, r.name])) : new Map<string, string>();
-  const way = (trip: Trip) => (trip.plan ? { line: trip.plan.line, road: trip.plan.road, jams: trip.plan.jams ?? null, start: trip.plan.start, end: trip.plan.end ?? null, stops: all ? trip.plan.stops.map((p, i) => ({ id: p.id, n: i + 1, at: p.at, done: !!trip.plan!.done?.includes(p.id), name: riders.get(p.id) ?? "" })) : [] } : null); // a family sees the way, not the other children
+  const kids = all && trips.length ? await ridersOf(ctx.db, ctx.sid, ctx.today, [...new Set(trips.map((x) => x.trip.routeId))]) : []; const places = new Map(kids.map((r) => [r.id, stopName(r, ctx.t)])), riders = new Map(kids.map((r) => [r.id, [r.name, places.get(r.id)].filter(Boolean).join(" · ")])); // the child, and the name of the place
+  const way = (trip: Trip) => (trip.plan ? { line: trip.plan.line, road: trip.plan.road, jams: trip.plan.jams ?? null, start: trip.plan.start, end: trip.plan.end ?? null, stops: all ? trip.plan.stops.map((p, i) => ({ id: p.id, n: i + 1, at: p.at, done: !!trip.plan!.done?.includes(p.id), name: riders.get(p.id) ?? "", place: places.get(p.id) ?? "" })) : [] } : null); // a family sees the way, not the other children
   return {
     now, mapbox: routing()?.kind === "mapbox",
     trips: trips.map(({ trip, route, plate }) => ({ id: trip.id, routeId: trip.routeId, route, plate, kind: trip.kind, source: trip.source, plan: way(trip), driver: trip.driverName, lat: trip.lat, lng: trip.lng, speed: trip.speed, at: trip.at?.getTime() ?? null, stale: !trip.at || now - trip.at.getTime() > STALE_MS, trail: trip.trail })),
@@ -45,7 +46,7 @@ export async function liveFor(ctx: Ctx) {
       const trip = trips.find((x) => x.trip.routeId === m.routeId)?.trip; const here = m.lat !== null && m.lng !== null; const bus = trip && trip.lat !== null && trip.lng !== null ? { lat: trip.lat, lng: trip.lng } : null;
       const away = here && bus ? metres(bus, { lat: m.lat!, lng: m.lng! }) : null; const road = trip && bus && here ? byRoad(trip, m.id, now, away) : null;
       const order = trip?.plan?.stops.findIndex((p) => p.id === m.id) ?? -1;
-      return { id: m.id, passed: !!trip?.plan?.done?.includes(m.id), child: name.get(m.studentId) ?? "", routeId: m.routeId, lat: m.lat, lng: m.lng, road: !!road, stop: order >= 0 ? { n: order + 1, of: trip!.plan!.stops.length } : null, metres: road ? road.m : away === null ? null : Math.round(away), minutes: road ? road.min : away === null ? null : minutesAway(away, trip?.speed) };
+      return { id: m.id, passed: !!trip?.plan?.done?.includes(m.id), child: name.get(m.studentId) ?? "", place: stopName(m, ctx.t), routeId: m.routeId, lat: m.lat, lng: m.lng, road: !!road, stop: order >= 0 ? { n: order + 1, of: trip!.plan!.stops.length } : null, metres: road ? road.m : away === null ? null : Math.round(away), minutes: road ? road.min : away === null ? null : minutesAway(away, trip?.speed) };
     }),
   };
 }

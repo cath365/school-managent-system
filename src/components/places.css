@@ -1,0 +1,26 @@
+/* The box to find a place by its name (components/place-search.tsx), and Find the way (components/bus-go.tsx). */
+.ps { position: relative; min-width: 0; }
+.ps > label { display: block; margin-bottom: .25rem; font-weight: 600; font-size: .9rem; }
+.ps > label.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ps-box { display: flex; align-items: center; gap: .5rem; padding: 0 .35rem 0 .75rem; border: 1.5px solid var(--line, #d0d5dd); border-radius: 14px; background: #fff; color: #475467; }
+.ps-box:focus-within { border-color: #2f6fed; box-shadow: 0 0 0 3px rgb(47 111 237 / .18); }
+.ps-box svg { flex: none; }
+.ps-box input, .ps-box input:focus { flex: 1; min-width: 0; width: 100%; height: 48px; padding: 0; border: 0; outline: 0; box-shadow: none; background: transparent; color: #101828; font: inherit; font-size: 1rem; text-overflow: ellipsis; }
+.ps-box button { flex: none; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: #667085; font-size: 1.5rem; line-height: 1; cursor: pointer; }
+.ps-box button:hover { background: #f2f4f7; }
+.ps-list { position: absolute; z-index: 1200; top: calc(100% + 6px); left: 0; right: 0; max-height: min(24rem, 55dvh); margin: 0; padding: .35rem; overflow: auto; overscroll-behavior: contain; list-style: none; border-radius: 16px; background: #fff; color: #101828; box-shadow: 0 0 0 1px rgb(16 24 40 / .08), 0 14px 36px rgb(16 24 40 / .22); }
+.ps-list li { display: flex; align-items: center; gap: .75rem; min-height: 52px; padding: .45rem .65rem; border-radius: 11px; cursor: pointer; }
+.ps-list li.on { background: #eef4ff; }
+.ps-list li span { flex: 1; min-width: 0; } .ps-list li b, .ps-list li small { display: block; overflow: hidden; text-overflow: ellipsis; } .ps-list li b { font-weight: 600; line-height: 1.25; } .ps-list li small { color: #667085; font-size: .82rem; white-space: nowrap; }
+.ps-list li em { flex: none; color: #475467; font-style: normal; font-size: .85rem; font-weight: 600; }
+.ps-list li i { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: #f2f4f7; color: #475467; }
+.ps-list li i[data-kind=area], .ps-list li i[data-kind=town], .ps-list li i[data-kind=village] { background: #e8f0ff; color: #1d4fc4; } .ps-list li i[data-kind=school] { background: #efe9ff; color: #5b3cc4; } .ps-list li i[data-kind=clinic] { background: #ffe9e7; color: #c0362c; } .ps-list li i[data-kind=market] { background: #fff1dc; color: #a15c07; } .ps-list li i[data-kind=bus], .ps-list li i[data-kind=here] { background: #e3f5ea; color: #1a7245; }
+.ps-list li.ps-say { min-height: 0; padding: .75rem; color: #475467; font-size: .92rem; cursor: default; }
+.go-ask { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .75rem; align-items: center; overflow: visible; }
+.go-ask > p { grid-column: 1 / -1; margin: 0; }
+.go-boxes { display: grid; gap: .7rem; min-width: 0; }
+.go-swap { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 1.5px solid var(--line, #d0d5dd); border-radius: 50%; background: #fff; color: #1d2939; cursor: pointer; } .go-swap:disabled { opacity: .45; cursor: default; }
+.go-panel { scroll-margin-top: 4.5rem; }
+/* A child without a place, on the driver's list */
+.bus-add { display: grid; gap: .5rem; flex: 1 1 16rem; min-width: 0; }
+.bus-add .ps-box input { height: 42px; }

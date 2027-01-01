@@ -21,7 +21,9 @@ export function useGuide<T extends Followed>({ stop, title, list, pos, spoken, l
   const [on, setOn] = useState(false); const [chosen, setChosen] = useState(0); const [turn, setTurn] = useState<{ turn: Turn; to: number } | null>(null); const live = useRef(false); live.current = on;
   const f = useRef<{ stop: string; list: T[] | null; way: T | null; hand: boolean; at: number; said: number; off: number; asked: number }>({ stop: "", list: null, way: null, hand: false, at: 0, said: -1, off: 0, asked: 0 });
   const last = useRef(""); const tell = useCallback((text: string, now = false) => { last.current = text; if (live.current) speak(text, lang, now); }, [lang]);
-  useEffect(() => { let kept = "1"; try { kept = localStorage.getItem(KEY) ?? "1"; } catch { /* private window */ } if (kept === "1" && (navigator as { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive) { live.current = true; setOn(true); } return () => { try { window.speechSynthesis?.cancel(); } catch { /* no voice */ } }; }, []);
+  /** The voice begins, unless this phone switched it off: at a tap that starts the way. */
+  const wake = useCallback(() => { let kept = "1"; try { kept = localStorage.getItem(KEY) ?? "1"; } catch { /* private window */ } if (kept === "1") { live.current = true; setOn(true); } }, []);
+  useEffect(() => { if ((navigator as { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive) wake(); return () => { try { window.speechSynthesis?.cancel(); } catch { /* no voice */ } }; }, [wake]);
   useEffect(() => { // new ways: the next stop's, or this one's again
     const x = f.current; if (!list?.length || x.list === list) return; const fresh = x.stop !== stop; const wish = fresh && before && Date.now() - before.at < 10 * 60_000 ? before.way : null; if (fresh) before = null;
     const k = wish ? { pick: keepWay(wish, list, true).pick, changed: true } : fresh ? { pick: 0, changed: true } : keepWay(x.way, list, x.hand);
@@ -31,13 +33,13 @@ export function useGuide<T extends Followed>({ stop, title, list, pos, spoken, l
     else if (pos) { const g = guideNow(list[k.pick], pos, 0, -1); if (g.to > 60) x.said = g.say; } // the same way drawn again: what was said isn't said twice
   }, [list, stop, title, spoken, tell, pos]);
   useEffect(() => {
-    const x = f.current; if (!pos || !x.way || x.stop !== stop) { setTurn(null); return; } const g = guideNow(x.way, pos, x.at, x.said); setTurn(g.turn && { turn: g.turn, to: g.to });
+    const x = f.current; if (!pos || !list || !x.way || x.stop !== stop) { setTurn(null); return; } const g = guideNow(x.way, pos, x.at, x.said); setTurn(g.turn && { turn: g.turn, to: g.to });
     if (g.off) { if (pos.accuracy <= 50) x.off++; if (x.off >= 3 && Date.now() - x.asked > REROUTE_MS) { x.asked = Date.now(); reroute(); } return; }
     x.off = 0; x.at = g.at; x.said = g.say; if (g.text) tell(g.text, g.to < 150);
   }, [pos, list, chosen, stop, tell, reroute]);
   const choose = useCallback((i: number) => { const x = f.current; if (!x.list?.[i] || x.way === x.list[i]) return; Object.assign(x, { way: x.list[i], hand: true, at: 0, said: -1, off: 0 }); setChosen(i); tell(whyThis(x.list, i, spoken), true); }, [spoken, tell]);
   const toggle = () => { const v = !on; live.current = v; setOn(v); try { localStorage.setItem(KEY, v ? "1" : "0"); } catch { /* private window */ } if (v) speak(last.current || spoken.voiceOn, lang, true); else try { window.speechSynthesis?.cancel(); } catch { /* no voice */ } };
-  return { on, toggle, again: () => speak(turn ? `${nice(turn.to).replace(" km", ` ${spoken.kilometres}`).replace(/ m$/, ` ${spoken.metres}`)}. ${turn.turn.text}` : last.current, lang, true), chosen: list && chosen < list.length ? chosen : 0, faster: !!list?.[chosen] && list[chosen].legs[0] - list[0].legs[0] >= BETTER, choose, turn, tell };
+  return { on, toggle, wake, again: () => speak(turn ? `${nice(turn.to).replace(" km", ` ${spoken.kilometres}`).replace(/ m$/, ` ${spoken.metres}`)}. ${turn.turn.text}` : last.current, lang, true), chosen: list && chosen < list.length ? chosen : 0, faster: !!list?.[chosen] && list[chosen].legs[0] - list[0].legs[0] >= BETTER, choose, turn, tell };
 }
 
 export function GuideBar({ guide, why, w }: { guide: { on: boolean; toggle: () => void; again: () => void; turn: { turn: Turn; to: number } | null }; why: string; w: W }) {
