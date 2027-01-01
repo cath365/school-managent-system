@@ -9,7 +9,7 @@ import { SiteGlyph } from "@/components/site-icons";
 import { NewsCard, siteNav } from "@/components/site-news";
 import { Area, Input, Select } from "@/components/ui";
 import { fmtDay } from "@/lib/format";
-import { factsOf, hasSite, pageFor, webAddress } from "@/lib/seo";
+import { factsOf, hasSite, pageFor, publicName, webAddress } from "@/lib/seo";
 import { marked, roundish, whatsappLink, type SiteIcon } from "@/lib/site";
 import { newsCount, schoolSite, siteNews, sitePictures } from "@/lib/site-data";
 type P = { params: Promise<{ slug: string }> };
@@ -26,7 +26,7 @@ export default async function SchoolSite({ params }: P) {
   const trap = <input name="website" tabIndex={-1} autoComplete="off" aria-hidden style={{ display: "none" }} />; const span = classes.length > 1 ? `${classes[0].label} – ${classes.at(-1)!.label}` : classes[0]?.label;
   const base = await webAddress(), facts = { "@type": "School", name: x.name, url: base + home, ...(x.about && { description: x.about.slice(0, 500) }), ...(x.logoId && { logo: base + photo(x.logoId) }), ...(site.hero && { image: base + photo(site.hero) }), email: x.email, ...(x.phone && { telephone: x.phone }), ...((x.address || x.city || x.country) && { address: { "@type": "PostalAddress", ...(x.address && { streetAddress: x.address }), ...(x.city && { addressLocality: x.city }), ...(x.country && { addressCountry: x.country }) } }), ...(site.founded && { foundingDate: String(site.founded) }) }; // only what the page itself shows
   const nav = siteNav(home, t, { about, facilities: site.facilities.length > 0, programmes: site.programmes.length > 0, news: total > 0, admissions });
-  return <SiteFrame x={x} site={site} lang={lang} t={t} nav={nav} apply={admissions ? `${home}#apply` : null} programmes={site.programmes.map((p) => p.title)} by={platform.name}>
+  return <SiteFrame x={x} site={site} lang={lang} t={t} nav={nav} apply={admissions ? `${home}#apply` : null} programmes={site.programmes.map((p) => p.title)} by={publicName(platform.name)}>
     <script {...factsOf(facts)} /><section className="w-hero"><div className="w-photo">{site.hero ? <img src={photo(site.hero)} alt="" fetchPriority="high" /> : <Campus />}</div><div className="w-in"><div className="w-say"><h1>{a}<em>{gold}</em>{b}</h1><i className="w-rule" />{(site.intro || x.motto) && <p>{site.intro || x.motto}</p>}<div className="w-row">{about && <a className="w-btn" href="#about">{t("About us")}</a>}{admissions ? <a className="w-btn gold" href="#apply">{t("Apply for a place")}</a> : <a className="w-btn gold" href="#contact">{t("Contact us")}</a>}</div></div>
       {site.strengths.length > 0 && <ul className="w-strong">{site.strengths.map((y) => <li key={y.title}><SiteGlyph name={y.icon} size={26} /> {y.title}</li>)}</ul>}</div></section>
     {about && <section className="w-sec" id="about"><div className="w-in w-about">{x.about && <div>{tag(t("About us"))}<h2>{t("Welcome to")} {x.name}</h2><p className="pre">{x.about}</p>{(span || x.city) && <dl>{span && <div><dt>{t("Classes")}</dt><dd>{span}</dd></div>}{site.founded && <div><dt>{t("Opened in")}</dt><dd>{site.founded}</dd></div>}{x.city && <div><dt>{t("Where we are")}</dt><dd>{[x.city, x.country].filter(Boolean).join(", ")}</dd></div>}</dl>}</div>}

@@ -12,6 +12,10 @@ export async function webAddress() {
 }
 /** The home page in each language has an address of its own, or a search engine would only ever see the English one. proxy.ts */
 export const HOME: Record<Lang, string> = { en: "/", fr: "/fr", sw: "/sw" };
+/** The page for schools in Zambia, in English only. */
+export const ZAMBIA = "/zambia";
+/** The name on the public pages. Others abroad are called SchoolDesk too, so ours says where it is from. Inside the system, and in the terms, it is the plain name. */
+export const publicName = (name: string) => (/zambia/i.test(name) ? name : `${name} Zambia`);
 /** Signed-in pages and the addresses only machines use. */
 export const PRIVATE = ["/app/", "/app$", "/platform", "/auth/", "/momo/", "/tracker", "/email/", "/visit"];
 

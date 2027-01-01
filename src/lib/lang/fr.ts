@@ -3408,6 +3408,7 @@ export const fr: Record<string, string> = {
   "online school management system": "logiciel de gestion scolaire en ligne",
   "Students, attendance, exams and report cards, fees, payroll, library and school bus in one place. For schools in Zambia and all over the world.": "Élèves, présences, examens et bulletins, frais, paie, bibliothèque et bus scolaire en un seul endroit. Pour les écoles de Zambie et du monde entier.",
   "Questions schools ask": "Les questions des écoles",
+  "Schools in Zambia": "Écoles de Zambie",
   "What is a school management system?": "Qu'est-ce qu'un logiciel de gestion scolaire ?",
   "One place for the school's records and daily work: students, attendance, exams and report cards, fees, payroll, the library and the school bus. Staff, parents and students each see their own part.": "Un seul endroit pour les dossiers et le travail quotidien de l'école : élèves, présences, examens et bulletins, frais, paie, bibliothèque et bus scolaire. Le personnel, les parents et les élèves voient chacun leur partie.",
   "Which countries can use it?": "Dans quels pays peut-on l'utiliser ?",

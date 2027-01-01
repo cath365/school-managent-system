@@ -3408,6 +3408,7 @@ export const sw: Record<string, string> = {
   "online school management system": "mfumo wa usimamizi wa shule mtandaoni",
   "Students, attendance, exams and report cards, fees, payroll, library and school bus in one place. For schools in Zambia and all over the world.": "Wanafunzi, mahudhurio, mitihani na ripoti, ada, mishahara, maktaba na basi la shule mahali pamoja. Kwa shule za Zambia na duniani kote.",
   "Questions schools ask": "Maswali ya shule",
+  "Schools in Zambia": "Shule za Zambia",
   "What is a school management system?": "Mfumo wa usimamizi wa shule ni nini?",
   "One place for the school's records and daily work: students, attendance, exams and report cards, fees, payroll, the library and the school bus. Staff, parents and students each see their own part.": "Mahali pamoja pa kumbukumbu na kazi za kila siku za shule: wanafunzi, mahudhurio, mitihani na ripoti, ada, mishahara, maktaba na basi la shule. Wafanyakazi, wazazi na wanafunzi kila mmoja huona sehemu yake.",
   "Which countries can use it?": "Nchi gani zinaweza kuutumia?",

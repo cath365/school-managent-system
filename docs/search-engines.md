@@ -2,9 +2,11 @@
 
 Google, Bing and the others find the site by themselves, in days or weeks. What the app does for that:
 
-- `/sitemap.xml` lists every public page: the home page in English, French (`/fr`) and Swahili (`/sw`), sign up, sign in, the legal pages, and the website of every school that has written something on it, with its public news. A school whose time has ended, or with an empty website, is not in it. Nor is the demo school: schools named in `UNLISTED` (`src/lib/seo.ts`) stay open to anyone with the link, but their pages are marked `noindex`.
+- `/sitemap.xml` lists every public page: the home page in English, French (`/fr`) and Swahili (`/sw`), the page for schools in Zambia (`/zambia`, in English), sign up, sign in, the legal pages, and the website of every school that has written something on it, with its public news. A school whose time has ended, or with an empty website, is not in it. Nor is the demo school: schools named in `UNLISTED` (`src/lib/seo.ts`) stay open to anyone with the link, but their pages are marked `noindex`.
 - `/robots.txt` lets search engines read those and keeps them out of the signed-in pages, which are also marked `noindex`.
 - Every public page says what it is about, its one true address, its other languages, and the picture shown when someone shares it. `src/lib/seo.ts`
+
+Others abroad are called SchoolDesk too, so the public pages add the country to the name: `publicName` in `src/lib/seo.ts`. Inside the system, and in the text of the terms, it is the name from **Platform → Settings**.
 
 The address is `APP_URL`, so set it on the live site. With a domain of your own, set `APP_URL` to it.
 

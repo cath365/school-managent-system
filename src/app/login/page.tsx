@@ -7,9 +7,9 @@ import { SOCIAL_NOTE, SocialButtons } from "@/components/social";
 import { getLang, getPlatform, getSession, safeBack } from "@/lib/core";
 import { SOCIAL, pendingPerson } from "@/lib/social";
 import { LANGS, translator } from "@/lib/i18n";
-import { pageFor } from "@/lib/seo";
+import { pageFor, publicName } from "@/lib/seo";
 
-export const generateMetadata = async () => pageFor("/login", "Sign in", `Sign in to ${(await getPlatform()).name}: administrators, teachers, parents and students, with an email, a phone number or a student login.`);
+export const generateMetadata = async () => pageFor("/login", "Sign in", `Sign in to ${publicName((await getPlatform()).name)}: administrators, teachers, parents and students, with an email, a phone number or a student login.`);
 export default async function Login({ searchParams }: { searchParams: Promise<{ social?: string; back?: string }> }) {
   const session = await getSession(); const { back: asked } = await searchParams;
   if (session) { const area = session.user.schoolId ? "/app" : "/platform"; redirect(safeBack(asked, area) ?? area); }
@@ -17,7 +17,7 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
   const [platform, lang] = [await getPlatform(), await getLang()]; const t = translator(lang);
   const { social = "" } = await searchParams; const person = social === "connect" ? await pendingPerson() : null; const note = Object.hasOwn(SOCIAL_NOTE, social) ? SOCIAL_NOTE[social] : null;
   return <main className="gate"><div className="card stack">
-    <div className="row between"><Link href="/" className="logo"><Cap size={34} />{platform.name}</Link><div><LangSelect value={lang} options={LANGS} label={t("Language")} /></div></div>
+    <div className="row between"><Link href="/" className="logo"><Cap size={34} />{publicName(platform.name)}</Link><div><LangSelect value={lang} options={LANGS} label={t("Language")} /></div></div>
     <h1>{t("Sign in")}</h1>
     {note && <p className="note warn">{t(note)}</p>}
     {person ? <p className="note">{t("There is already a login with this email. Type its password once, and from then on you can sign in with")} {SOCIAL[person.provider]}.</p> : <SocialButtons t={t} or />}

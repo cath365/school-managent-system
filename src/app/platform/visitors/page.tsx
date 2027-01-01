@@ -9,7 +9,7 @@ import { PERIODS, visitStats, type Period } from "@/lib/visits";
 export const metadata = { title: "Visitors" };
 
 const NAMES: Record<Period, string> = { today: "Today", week: "Last 7 days", month: "Last 30 days", year: "Last 12 months" };
-const PAGES: Record<string, string> = { "/": "Front page", "/signup": "Sign-up page", "/login": "Sign-in page", "/privacy": "Privacy page", "/terms": "Terms page" };
+const PAGES: Record<string, string> = { "/": "Front page", "/zambia": "Page for Zambia", "/signup": "Sign-up page", "/login": "Sign-in page", "/privacy": "Privacy page", "/terms": "Terms page" };
 const DEVICES: Record<string, string> = { phone: "Phone", computer: "Computer", tablet: "Tablet" };
 const region = new Intl.DisplayNames(["en"], { type: "region" });
 const pageName = (path: string, school: string | null) => PAGES[path] ?? (school ? `${school} website${path.split("/").length > 3 ? `: ${path.split("/").slice(3).join(" / ")}` : ""}` : path);
