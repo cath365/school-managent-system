@@ -1,0 +1,20 @@
+import type { MetadataRoute } from "next";
+import { and, desc, eq, inArray, lte } from "drizzle-orm";
+import { getDb, s } from "@/db";
+import { rentState } from "@/lib/access";
+import { getPlatform } from "@/lib/core";
+import { today } from "@/lib/format";
+import { HOME, hasSite, webAddress } from "@/lib/seo";
+import { siteOf } from "@/lib/site";
+export const dynamic = "force-dynamic";
+/** /sitemap.xml: every page a search engine should know. The schools' own websites too, once the school has written something on it, with their public news. */
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  const [base, platform, db] = [await webAddress(), await getPlatform(), await getDb()]; const at = (p: string) => base + (p === "/" ? "" : p);
+  const languages = { ...Object.fromEntries(Object.entries(HOME).map(([k, p]) => [k, at(p)])), "x-default": at("/") };
+  const rows = await db.select().from(s.schools); const open = rows.filter((x) => rentState(x, platform.graceDays).open && hasSite(x, siteOf(x.site))); const by = new Map(open.map((x) => [x.id, x]));
+  const news = open.length ? await db.select({ id: s.notices.id, schoolId: s.notices.schoolId, on: s.notices.publishOn }).from(s.notices).where(and(eq(s.notices.audience, "public"), inArray(s.notices.schoolId, [...by.keys()]), lte(s.notices.publishOn, new Date(Date.now() + 864e5).toISOString().slice(0, 10)))).orderBy(desc(s.notices.publishOn)).limit(5000) : [];
+  return [...Object.values(HOME).map((p) => ({ url: at(p), changeFrequency: "weekly" as const, priority: p === "/" ? 1 : 0.9, alternates: { languages } })),
+    ...[["/signup", 0.8], ["/login", 0.6], ["/privacy", 0.2], ["/terms", 0.2]].map(([p, priority]) => ({ url: at(p as string), priority: priority as number })),
+    ...open.map((x) => ({ url: at(`/s/${encodeURIComponent(x.slug)}`), changeFrequency: "weekly" as const, priority: 0.7 })),
+    ...news.flatMap((y) => { const x = by.get(y.schoolId)!; return y.on <= today(x.timezone) ? [{ url: at(`/s/${encodeURIComponent(x.slug)}/news/${y.id}`), lastModified: y.on, priority: 0.4 }] : []; })];
+}

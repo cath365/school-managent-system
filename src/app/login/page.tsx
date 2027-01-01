@@ -7,8 +7,9 @@ import { SOCIAL_NOTE, SocialButtons } from "@/components/social";
 import { getLang, getPlatform, getSession, safeBack } from "@/lib/core";
 import { SOCIAL, pendingPerson } from "@/lib/social";
 import { LANGS, translator } from "@/lib/i18n";
+import { pageFor } from "@/lib/seo";
 
-export const metadata = { title: "Sign in" };
+export const generateMetadata = async () => pageFor("/login", "Sign in", `Sign in to ${(await getPlatform()).name}: administrators, teachers, parents and students, with an email, a phone number or a student login.`);
 export default async function Login({ searchParams }: { searchParams: Promise<{ social?: string; back?: string }> }) {
   const session = await getSession(); const { back: asked } = await searchParams;
   if (session) { const area = session.user.schoolId ? "/app" : "/platform"; redirect(safeBack(asked, area) ?? area); }

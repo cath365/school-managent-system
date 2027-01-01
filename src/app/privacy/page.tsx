@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { LegalPage } from "@/components/legal";
 import { getPlatform } from "@/lib/core";
+import { pageFor } from "@/lib/seo";
 
-export const metadata = { title: "Privacy policy" };
+export const generateMetadata = async () => pageFor("/privacy", "Privacy policy", `What personal information ${(await getPlatform()).name} holds for schools, why, where it is kept and who can see it.`);
 export default async function Privacy() {
   const p = await getPlatform(); const n = p.name;
   return <LegalPage name={n} title="Privacy policy" contact={p.supportEmail}>

@@ -8,7 +8,7 @@ import { addDays, today } from "@/lib/format";
 /* Visitors of the public pages, counted the privacy-friendly way: no address is kept, and the code for a visitor
    is made from a secret, the day, the address and the browser, so it changes every day and can't be turned back. */
 export const TZ = "Africa/Lusaka";
-export const PUBLIC = /^\/($|signup$|login$|privacy$|terms$|s\/[a-z0-9-]{1,60}(\/[a-z0-9-]{1,80}){0,2}$)/;
+export const PUBLIC = /^\/($|fr$|sw$|signup$|login$|privacy$|terms$|s\/[a-z0-9-]{1,60}(\/[a-z0-9-]{1,80}){0,2}$)/;
 const BOT = /bot|crawl|spider|slurp|preview|headless|lighthouse|python|curl|wget|fetch|axios|monitor|scan/i;
 const SOURCES: [RegExp, string][] = [[/(^|\.)google\./, "Google"], [/(^|\.)bing\.com$/, "Bing"], [/facebook\.com$|(^|\.)fb\.(com|me)$|messenger\.com$/, "Facebook"], [/instagram\.com$/, "Instagram"], [/whatsapp\.(com|net)$|^wa\.me$/, "WhatsApp"], [/^t\.co$|twitter\.com$|^x\.com$/, "X (Twitter)"], [/linkedin\.com$|^lnkd\.in$/, "LinkedIn"], [/tiktok\.com$/, "TikTok"], [/youtube\.com$|^youtu\.be$/, "YouTube"], [/yahoo\./, "Yahoo"]];
 export const INSIDE = "(inside)";

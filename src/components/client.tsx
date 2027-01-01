@@ -102,9 +102,10 @@ export function NavGroup({ hrefs, summary, children }: { hrefs: string[]; summar
   useEffect(() => { if (here) setOpen(true); }, [here]);
   return <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}><summary>{summary}</summary>{children}</details>;
 }
-export function LangSelect({ value, options, label }: { value: string; options: Record<string, string>; label: string }) {
+/** `homes`: the address of this page in each language, where it has one. */
+export function LangSelect({ value, options, label, homes }: { value: string; options: Record<string, string>; label: string; homes?: Record<string, string> }) {
   const router = useRouter();
-  return <select aria-label={label} defaultValue={value} onChange={(e) => { document.cookie = `lang=${e.target.value};path=/;max-age=31536000;samesite=lax`; router.refresh(); }}>{Object.entries(options).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>;
+  return <select aria-label={label} defaultValue={value} onChange={(e) => { document.cookie = `lang=${e.target.value};path=/;max-age=31536000;samesite=lax`; if (homes?.[e.target.value]) router.push(homes[e.target.value]); router.refresh(); }}>{Object.entries(options).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>;
 }
 /** Filter bar: changing a dropdown applies it straight away. */
 export function AutoForm({ children, className = "filters" }: { children: ReactNode; className?: string }) {

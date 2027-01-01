@@ -8,8 +8,9 @@ import { getLang, getPlatform } from "@/lib/core";
 import { SOCIAL, pendingPerson } from "@/lib/social";
 import { CURRENCIES } from "@/lib/currencies";
 import { translator } from "@/lib/i18n";
+import { pageFor } from "@/lib/seo";
 
-export const metadata = { title: "Start a free trial" };
+export const generateMetadata = async () => pageFor("/signup", "Start a free trial", `Create your school on ${(await getPlatform()).name} in a few minutes. Every feature is free during the trial, and no payment is needed to start.`);
 export default async function Signup({ searchParams }: { searchParams: Promise<{ social?: string }> }) {
   const [platform, lang] = [await getPlatform(), await getLang()]; const t = translator(lang);
   const person = (await searchParams).social === "new" ? await pendingPerson() : null; const fixed = !!person?.email && person.verified;

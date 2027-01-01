@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 export function Visit() {
   const path = usePathname();
   useEffect(() => {
-    if (!/^\/($|signup$|login$|privacy$|terms$|s\/)/.test(path)) return;
+    if (!/^\/($|fr$|sw$|signup$|login$|privacy$|terms$|s\/)/.test(path)) return;
     let first = false; try { first = !sessionStorage.getItem("visited"); sessionStorage.setItem("visited", "1"); } catch { /* private window */ }
     const body = JSON.stringify({ path, ref: first ? document.referrer : "", first });
     try { if (navigator.sendBeacon?.("/visit", new Blob([body], { type: "application/json" }))) return; } catch { /* send it the usual way */ }

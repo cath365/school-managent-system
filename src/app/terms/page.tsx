@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { LegalPage } from "@/components/legal";
 import { getPlatform } from "@/lib/core";
+import { pageFor } from "@/lib/seo";
 
-export const metadata = { title: "Terms of service" };
+export const generateMetadata = async () => pageFor("/terms", "Terms of service", `The terms under which schools rent and use ${(await getPlatform()).name}.`);
 export default async function Terms() {
   const p = await getPlatform(); const n = p.name;
   return <LegalPage name={n} title="Terms of service" contact={p.supportEmail}>

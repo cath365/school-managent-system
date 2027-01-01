@@ -5,7 +5,7 @@ const config: NextConfig = {
   outputFileTracingIncludes: { "/**": ["./drizzle/**/*"], "/app/bus/**": ["./data/**/*"] },
   experimental: { serverActions: { bodySizeLimit: "5mb" } },
   async headers() {
-    return [{
+    return [...["/app/:path*", "/platform/:path*", "/auth/:path*", "/momo/:path*", "/tracker", "/email/:path*", "/visit"].map((source) => ({ source, headers: [{ key: "X-Robots-Tag", value: "noindex" }] })), { // not for search engines
       source: "/sw.js",
       headers: [{ key: "Content-Type", value: "application/javascript; charset=utf-8" }, { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" }],
     }, {

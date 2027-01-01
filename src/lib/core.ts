@@ -94,7 +94,7 @@ export const getPlatform = cache(async () => {
 
 /** The language this person picked, or else their school's language. */
 export const getLang = cache(async (fallback?: string): Promise<Lang> => {
-  let v = (await cookies()).get("lang")?.value || fallback;
+  let v = (await headers()).get("x-page-lang") || (await cookies()).get("lang")?.value || fallback; // first: an address that is in one language, /fr (proxy.ts)
   if (!v) {
     const schoolId = (await getSession())?.user.schoolId;
     if (schoolId) v = (await (await getDb()).select({ lang: s.schools.lang }).from(s.schools).where(eq(s.schools.id, schoolId)))[0]?.lang;
