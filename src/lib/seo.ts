@@ -15,10 +15,14 @@ export const HOME: Record<Lang, string> = { en: "/", fr: "/fr", sw: "/sw" };
 /** Signed-in pages and the addresses only machines use. */
 export const PRIVATE = ["/app/", "/app$", "/platform", "/auth/", "/momo/", "/tracker", "/email/", "/visit"];
 
+/** Schools whose website stays open to anyone with the link but is kept out of search engines: the demo school, whose data is made up. */
+export const UNLISTED = ["denuel"];
+export const unlisted = (path: string) => UNLISTED.some((x) => path === `/s/${x}` || path.startsWith(`/s/${x}/`));
+
 /** A public page: its words, its one address, and the picture shown when someone shares it. */
 export const pageFor = (path: string, title: Metadata["title"], description: string | undefined, image?: { url: string; alt?: string } | null): Metadata => {
   const plain = typeof title === "string" ? title : title && "absolute" in title ? title.absolute ?? undefined : undefined;
-  return { title, description, alternates: { canonical: path }, openGraph: { type: "website", url: path, title: plain, description, ...(image && { images: [image] }) }, twitter: { card: "summary_large_image", title: plain, description, ...(image && { images: [image] }) } };
+  return { title, description, ...(unlisted(path) && { robots: { index: false } }), alternates: { canonical: path }, openGraph: { type: "website", url: path, title: plain, description, ...(image && { images: [image] }) }, twitter: { card: "summary_large_image", title: plain, description, ...(image && { images: [image] }) } };
 };
 /** Facts for search engines, in the form they read (schema.org). */
 export const factsOf = (x: object) => ({ type: "application/ld+json", dangerouslySetInnerHTML: { __html: JSON.stringify({ "@context": "https://schema.org", ...x }).replace(/</g, "\\u003c") } });

@@ -1,9 +1,10 @@
 import { notFound } from "next/navigation";
 import { More, SiteFrame } from "@/components/site";
 import { NewsCard, siteNav } from "@/components/site-news";
+import { unlisted } from "@/lib/seo";
 import { newsCount, schoolSite, siteNews } from "@/lib/site-data";
 type P = { params: Promise<{ slug: string }>; searchParams: Promise<{ page?: string }> };
-export async function generateMetadata({ params }: P) { const w = await schoolSite((await params).slug); return { title: { absolute: w ? `${w.t("News")} | ${w.x.name}` : "School not found" }, ...(w && { alternates: { canonical: `/s/${w.x.slug}/news` } }) }; }
+export async function generateMetadata({ params }: P) { const w = await schoolSite((await params).slug); return { title: { absolute: w ? `${w.t("News")} | ${w.x.name}` : "School not found" }, ...(w && { alternates: { canonical: `/s/${w.x.slug}/news` }, ...(unlisted(`/s/${w.x.slug}`) && { robots: { index: false } }) }) }; }
 export default async function News({ params, searchParams }: P) {
   const w = await schoolSite((await params).slug); if (!w) notFound(); const { db, x, site, front, platform, lang, t, day } = w; const home = `/s/${x.slug}`; const page = Math.max(1, Math.min(500, Math.trunc(Number((await searchParams).page)) || 1)); const [rows, total] = await Promise.all([siteNews(db, x.id, day, 9, (page - 1) * 9), newsCount(db, x.id, day)]); const open = front && x.admissionsOpen;
   return <SiteFrame x={x} site={site} lang={lang} t={t} apply={open ? `${home}#apply` : null} programmes={site.programmes.map((p) => p.title)} by={platform.name} nav={siteNav(home, t, { about: !!(x.about || site.head.text), facilities: site.facilities.length > 0, programmes: site.programmes.length > 0, news: true, admissions: open })}>
